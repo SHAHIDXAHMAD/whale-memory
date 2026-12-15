@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>留白书桌</title>
+<style>/*STYLE*/</style>
+</head>
+<body>
+<div id="shell">
+<header>
+  <button id="brand" aria-label="返回书桌">
+    <svg viewBox="0 0 44 44" width="44" height="44" aria-hidden="true"><circle cx="22" cy="22" r="21" fill="#18595a"/><path fill="#faf3db" d="M7 13Q17 13 22 19Q27 11 38 10C33 20 24 19 25 26H19C18 20 11 21 7 13"/><path fill="none" stroke="#faf3db" stroke-width="1.6" d="M7 28Q11 25 17 28T28 28T37 28M11 32Q15 30 19 32T30 32"/></svg>
+    留白书桌
+  </button>
+  <span class="label">私密书桌</span>
+  <nav><button id="clock" data-icon="calendar">我的空档</button><span></span><button id="close" data-icon="moon">合上</button></nav>
+</header>
+<main>
+  <section id="home">
+    <!--SCENE-->
+    <div class="greeting">
+      <div id="today"></div>
+      <h1>海边的书桌</h1>
+      <div class="actions">
+        <button class="outline" id="new" data-icon="pen">新建作品</button>
+        <button id="shelf" class="outline" data-icon="book">打开书架</button>
+      </div>
+    </div>
+    <div id="local" data-icon="device">仅本机隔离候选 · 由宿主私有库保存 · 请只用虚构材料</div>
+  </section>
+  <section id="library" class="panel" hidden>
+    <button id="homeFromShelf" data-icon="back">返回书桌</button>
+    <div class="bar"><h1>作品架</h1><button id="another" class="outline" data-icon="plus">新建作品</button></div>
+    <div id="items"></div>
+    <div id="empty" hidden><span data-icon="book"></span><p>书架上还没有作品</p></div>
+    <p class="note">作品由宿主私有库保存。合上页面不等于删除作品；这里只展示宿主确认的状态。</p>
+  </section>
+  <section id="editor" class="panel" hidden>
+    <div class="bar tools">
+      <button id="libraryFromEditor" data-icon="back">作品架</button>
+      <button id="history" data-icon="history">历史版本</button>
+    </div>
+    <article>
+      <div class="bar">
+        <span id="state"></span>
+        <span id="version"></span>
+      </div>
+      <input id="title" placeholder="标题（可留空）" autocomplete="off" aria-label="作品标题">
+      <textarea id="text" placeholder="正文（可留空）" aria-label="作品正文" autocomplete="off" spellcheck="false"></textarea>
+      <div class="bar controls">
+        <div id="states">
+          <button id="pause" data-icon="pause">搁置</button>
+          <button id="finish" data-icon="check">定稿</button>
+          <button class="primary" id="resume" data-icon="pen">恢复编辑</button>
+        </div>
+        <span id="draft" role="status"></span>
+        <button id="save" class="primary" data-icon="save">保存作品</button>
+      </div>
+    </article>
+    <div id="conflict" role="alert" hidden><span>作品已在其他页面更新。草稿已留在编辑框里，请先复制需要保留的文字。</span><button id="reload" class="outline">重新载入</button></div>
+    <p class="note">手动保存 · 由宿主私有库保存 · 合上页面不等于删除</p>
+  </section>
+  <section id="rest" hidden><div data-icon="moon"></div><h1>书桌已合上</h1><button class="outline" id="open">回到书桌</button></section>
+</main>
+</div>
+<dialog id="slot">
+  <div class="bar"><h2>我的空档</h2><button class="cross" aria-label="关闭" data-icon="cross"></button></div>
+  <p class="desc">只留一段时间，不绑定作品。到点由宿主调度层开放；不会主动提醒或唤醒，页面不会自动进入。</p>
+  <div id="current"></div>
+  <label>日期 · 上海时间<input type="date" id="date" required autocomplete="off"></label>
+  <div class="bar halves"><label>开始<input type="time" id="start" step="1" required autocomplete="off"></label><label>结束<input type="time" id="end" step="1" required autocomplete="off"></label></div>
+  <div class="bar"><button id="cancelSlot">撤回空档</button><button id="plan" class="primary">留出空档</button></div>
+</dialog>
+<dialog id="versions">
+  <div class="bar"><h2>历史版本</h2><button class="cross" aria-label="关闭" data-icon="cross"></button></div>
+  <div class="bar" id="pager"><button id="prev" data-icon="back">较早</button><strong id="page"></strong><button id="next">较新 →</button></div>
+  <div id="preview"></div>
+  <p class="note">这里只读。若想采用旧内容，可以复制文字回到当前稿。</p>
+</dialog>
+<dialog id="warning">
+  <h2>还没保存这次改动</h2>
+  <p class="desc">离开后，编辑框里未保存的文字将丢失。</p>
+  <div class="bar"><button id="discard">放弃改动</button><button id="stay" class="primary" autofocus>继续编辑</button></div>
+</dialog>
+<div role="status" id="toast" hidden></div>
+<script type="module">/*CODE*/</script>
+</body></html>

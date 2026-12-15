@@ -2,6 +2,12 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### Added
+
+- 新增独立 `whale-desk` 架构预览包（`packages/desk`，AGPL-3.0-only）：调度与授权、加密版本化工作区、执行守卫、只读核验、交互适配层、私有写者、浏览器页面、Electron 壳和参考宿主入口。默认套件只使用合成身份、虚构作品和合成模型；公开[她的自由契约](packages/desk/AUTONOMY.md)及对应回归，明确不出现、`noop`、拒绝、沉默、改主意、撤回和私有空间是默认权利。真实模型自主跨日续作与正式 QQ 闭环仍不在证据范围内。
+
 ## [0.41.0] - 2026-12-12
 
 ### Changed

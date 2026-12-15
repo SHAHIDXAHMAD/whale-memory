@@ -64,3 +64,27 @@ jobs:
       - name: type declarations
         if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
         run: npm run types
+  desk:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: desk architecture checks
+        run: npm --prefix packages/desk run check
+      - name: install and verify the desk tarball
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          consumer="$(mktemp -d)"
+          (cd packages/desk && npm pack --pack-destination "$consumer")
+          cd "$consumer"
+          echo '{"name":"desk-consumer","private":true}' > package.json
+          npm install --offline --no-audit --no-fund ./whale-desk-*.tgz
+          ./node_modules/.bin/whale-desk-demo

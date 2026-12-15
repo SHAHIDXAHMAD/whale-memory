@@ -1,0 +1,15 @@
+{
+  "id": "liubai-desk",
+  "name": "留白书桌",
+  "version": "1.2.0",
+  "apiVersion": 1,
+  "category": "utility",
+  "description": "本机主动回合可自选空档、进入留白页或撤回。仅开放入口，书架与写作关闭。",
+  "entry": "index.js",
+  "enabledByDefault": true,
+  "permissions": [],
+  "capabilities": [],
+  "requires": [],
+  "settings": {},
+  "configSchema": {}
+}

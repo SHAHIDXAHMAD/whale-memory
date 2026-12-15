@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "note": "Hashes of the backend files reviewed for this public architecture preview.",
+  "files": {
+    "backend/contracts.mjs": {
+      "sha256": "a3f919b84555a4d0d717b9b4ae3080963e01bbff26d645aa468fd6d579d3845f"
+    },
+    "backend/core/codes.js": {
+      "sha256": "d73801544bad0c56a05f894b6c706ac796692b87f368e51b16766407e4abef87"
+    },
+    "backend/core/seal.js": {
+      "sha256": "cecfcdcdd69aca620d133714c61cfb0844c658a188b55282c1766861307603ce"
+    },
+    "backend/core/util.js": {
+      "sha256": "39f14eb3d33739c0cc879c064e74e2e8d2a850b3b6e30a5b9cd496bc3356f8c3"
+    },
+    "backend/core/vault.mjs": {
+      "sha256": "4839a4d8963abf0eae966ae0176c2f7cbc5e948b509684f53b13e4a9979c4136"
+    },
+    "backend/core/workspace.js": {
+      "sha256": "b45eafee5252ed3da5a40eb6c3afa8f41d635dcc7dcc512489e7f72d6191e6a4"
+    },
+    "backend/desk.mjs": {
+      "sha256": "6319d10f9130423e9d96420f2c57523106d0443a6f6b891cc3f577550f8b3874"
+    },
+    "backend/entry-a.mjs": {
+      "sha256": "7bb2cc435fa19134badc583a5010aeb1bee2dd62912585c8ec814f37da0298f8"
+    },
+    "backend/entry.mjs": {
+      "sha256": "a2c1d043fc88f36cbea7ed5f47d7ec84f53480d7a3b1a7051bb52b28d39a78da"
+    },
+    "backend/evidence.mjs": {
+      "sha256": "bf478c7fab630cc273827117bb190b47637287080d2631ddd4e589737bff6fee"
+    },
+    "backend/execution-guard.mjs": {
+      "sha256": "d2e163e823537380f7d83738bc39a3f82419b0fbebd6db14d7eec6f7aca60a55"
+    },
+    "backend/gateway.mjs": {
+      "sha256": "7a388c75bc0f700613464185d1ad176d3a1873703c0ca86ef04ff2507ef62a2a"
+    },
+    "backend/grants.mjs": {
+      "sha256": "23f388c6c05f709a40d2fd5bab38e30c884824aaeff56995993525c719d3706f"
+    },
+    "backend/harness.mjs": {
+      "sha256": "95e079de016a52ad2b6d51cbb90b0e562fefec4e52e6608999081ea10d5a64cf"
+    },
+    "backend/host-environment.mjs": {
+      "sha256": "2f58dd35a54d4883439d6d6fc58303d5c60b0e1029a9731ff3b84c0e541a6cb1"
+    },
+    "backend/host-trust.mjs": {
+      "sha256": "80d4f4d8d0ab6fb9534c4a625bfbd20688df11675232cd3369353dc8b7136133"
+    },
+    "backend/lease.mjs": {
+      "sha256": "66706db6d0ecbb570382cc3be1d9376c9c4c60f27652bb93fc13037a9b51128d"
+    },
+    "backend/ordinary-entry.mjs": {
+      "sha256": "2ff57c81eef78fa711b6410c9ce40c6c6764139e2111115ad811d6d92970c9bc"
+    },
+    "backend/private-child.mjs": {
+      "sha256": "1e75180283b65e7d60d3800a2202f9e504d051f3bea6a7411aa25fde4cc14abd"
+    },
+    "backend/read-only.mjs": {
+      "sha256": "3ab0ee6bc423e15ad751d082c0c3fefc82998f89054d8fd8920cbfe9da2caac7"
+    },
+    "backend/scheduler.mjs": {
+      "sha256": "e6b90c7c56535c899219ca8809383d3b0340cf65a2aede93aab7ef56b3fabacb"
+    },
+    "backend/synthetic.mjs": {
+      "sha256": "cdf3c8bd4bcb7ea59fc1db1dbd043a30b8d381f3a20e86d785af616f4b215d7a"
+    },
+    "backend/verifier-child.mjs": {
+      "sha256": "8c02a6198d11d18e5fe94e4e1a5a144df950902c6fde5c665c738c082fbb88a2"
+    },
+    "backend/verifier.mjs": {
+      "sha256": "f3d12c3e319cb45afe03b60380fd91ece0e0ba625949c350fd977bcabc18a8bc"
+    }
+  }
+}

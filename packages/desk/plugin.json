@@ -1,0 +1,15 @@
+{
+  "id": "front-desk-wiring-fixture",
+  "name": "留白书桌前端正式接线隔离候选",
+  "version": "0.1.0-fixture",
+  "description": "仅供隔离宿主与合成验收使用。浏览器页面经受信适配层进入已签收阶段 A 后端；默认关闭。",
+  "apiVersion": 1,
+  "kind": "plugin",
+  "category": "utility",
+  "enabledByDefault": false,
+  "entry": "index.mjs",
+  "permissions": [],
+  "requires": [],
+  "capabilities": [],
+  "tools": []
+}

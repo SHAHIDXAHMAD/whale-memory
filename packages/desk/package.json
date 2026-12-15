@@ -1,0 +1,82 @@
+{
+  "name": "whale-desk",
+  "version": "0.1.0",
+  "description": "Private, scheduled, versioned writing desk architecture for an AI companion",
+  "type": "module",
+  "main": "./api.mjs",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./api.mjs"
+    },
+    "./backend/*": "./backend/*",
+    "./interactive-host": "./interactive-host.mjs",
+    "./electron/*": "./electron/*",
+    "./local-entry/*": "./local-entry/*",
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "whale-desk-demo": "./examples/quickstart.mjs"
+  },
+  "files": [
+    "api.mjs",
+    "index.d.ts",
+    "backend/",
+    "interactive-host.mjs",
+    "interactive-child.mjs",
+    "host-runner.mjs",
+    "install-candidate.mjs",
+    "index.mjs",
+    "plugin.json",
+    "test-harness.mjs",
+    "verify.mjs",
+    "browser-verify.mjs",
+    "retry-verify.mjs",
+    "time-orphan-verify.mjs",
+    "restart-cleanup-verify.mjs",
+    "build.mjs",
+    "baseline-lock.json",
+    "bridge.mjs",
+    "ui.mjs",
+    "coast.mjs",
+    "style.css",
+    "page.html",
+    "留白书桌.html",
+    "electron/",
+    "local-entry/",
+    "examples/",
+    "README.md",
+    "README.en.md",
+    "architecture-zh.md",
+    "AUTONOMY.md",
+    "RESPONSIBLE_USE.md",
+    "NOTICE",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node backend/test/run.mjs && node backend/test/readonly-proof.mjs && node time-orphan-verify.mjs && node restart-cleanup-verify.mjs && node examples/quickstart.mjs && node examples/autonomy-contract.mjs",
+    "check": "node build.mjs --check && npm test",
+    "test:host": "node verify.mjs",
+    "test:browser": "node browser-verify.mjs",
+    "test:retry": "node retry-verify.mjs",
+    "test:electron": "node electron/verify.mjs"
+  },
+  "keywords": [
+    "companion",
+    "private-workspace",
+    "append-only",
+    "scheduler",
+    "electron",
+    "memory"
+  ],
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/firefly1office/whale-memory.git",
+    "directory": "packages/desk"
+  }
+}

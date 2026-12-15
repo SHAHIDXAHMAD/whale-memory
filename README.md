@@ -86,6 +86,7 @@ npx -p whale-memory-core whale-demo
 | 用命令行读写 | `npx -y -p whale-memory-core whale-memory` 统一入口，或仓库里的 `node adapters/cli/memory-cli.mjs` |
 | 让 Python 或别的常驻进程调用 | [本机服务](adapters/http/README.md)，附零依赖的 [Python 客户端](adapters/python/whale_memory_http.py) |
 | 先跑一个能用的宿主 | [80 行参考宿主](examples/reference-host/host.mjs) |
+| 让她有自己的预约、私有书桌与版本化创作 | [留白书桌架构](packages/desk/README.md)（`whale-desk`）：调度、授权、加密版本库、交互写者、页面与 Electron 壳；Node 22.13+，0.1.x 架构预览，AGPL-3.0-only；[她的自由契约](packages/desk/AUTONOMY.md) |
 | 接到 DSH | [DSH skill 和安装说明](examples/dsh-plugin/dsh-whale-memory/README.md) |
 | 把「她」接到你自己的宿主 | [接入指南](docs/integrate-zh.md)、[v1 契约](docs/contract-v1-zh.md) |
 
@@ -115,6 +116,7 @@ npx -p whale-memory-core whale-demo
 ```sh
 npm test      # 全部测试
 npm run check # 语法、测试、隐私金丝雀、评测闸门
+npm run check:desk # 额外检查 whale-desk（需要 Node 22.13+，推荐 Node 24）
 ```
 
-本仓库采用 [MIT 许可证](LICENSE)。参与贡献前请读 [CONTRIBUTING.md](CONTRIBUTING.md)；变更见 [CHANGELOG.md](CHANGELOG.md)；隐私与安全问题见 [SECURITY.md](SECURITY.md)。
+本仓库采用 [MIT 许可证](LICENSE)；`packages/desk` 是独立书桌包，采用 [AGPL-3.0-only](packages/desk/LICENSE)，不改变其他包的授权。参与贡献前请读 [CONTRIBUTING.md](CONTRIBUTING.md)；变更见 [CHANGELOG.md](CHANGELOG.md)；隐私与安全问题见 [SECURITY.md](SECURITY.md)。
