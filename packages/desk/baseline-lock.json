@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "Hashes of the backend files reviewed for this public architecture preview.",
+  "note": "LF-normalized hashes of the reviewed backend text files.",
   "files": {
     "backend/contracts.mjs": {
       "sha256": "a3f919b84555a4d0d717b9b4ae3080963e01bbff26d645aa468fd6d579d3845f"
@@ -12,7 +12,7 @@
       "sha256": "cecfcdcdd69aca620d133714c61cfb0844c658a188b55282c1766861307603ce"
     },
     "backend/core/util.js": {
-      "sha256": "39f14eb3d33739c0cc879c064e74e2e8d2a850b3b6e30a5b9cd496bc3356f8c3"
+      "sha256": "76b7597d0fe75fa9935fb85b2de90a13fe2ecacfa33823d0e49694d44a81a656"
     },
     "backend/core/vault.mjs": {
       "sha256": "4839a4d8963abf0eae966ae0176c2f7cbc5e948b509684f53b13e4a9979c4136"
@@ -27,7 +27,7 @@
       "sha256": "7bb2cc435fa19134badc583a5010aeb1bee2dd62912585c8ec814f37da0298f8"
     },
     "backend/entry.mjs": {
-      "sha256": "a2c1d043fc88f36cbea7ed5f47d7ec84f53480d7a3b1a7051bb52b28d39a78da"
+      "sha256": "2f414484a7f987e3f02b70fa1dbf3a5701f129a31c2021568dddd59dc795f672"
     },
     "backend/evidence.mjs": {
       "sha256": "bf478c7fab630cc273827117bb190b47637287080d2631ddd4e589737bff6fee"
@@ -51,7 +51,7 @@
       "sha256": "80d4f4d8d0ab6fb9534c4a625bfbd20688df11675232cd3369353dc8b7136133"
     },
     "backend/lease.mjs": {
-      "sha256": "66706db6d0ecbb570382cc3be1d9376c9c4c60f27652bb93fc13037a9b51128d"
+      "sha256": "8f7dd54a4eeafcc6068c2ef9e2c45173bd980b03a87a9cc46114ea6aada731d8"
     },
     "backend/ordinary-entry.mjs": {
       "sha256": "2ff57c81eef78fa711b6410c9ce40c6c6764139e2111115ad811d6d92970c9bc"
