@@ -53,6 +53,7 @@
     "examples/",
     "README.md",
     "README.en.md",
+    "CHANGELOG.md",
     "architecture-zh.md",
     "AUTONOMY.md",
     "RESPONSIBLE_USE.md",
