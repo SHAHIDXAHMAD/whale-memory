@@ -2,7 +2,7 @@
 // whale-memory 的本机服务：HTTP/JSON，只听回环地址，必须带令牌。不启动它，就一个端口都不开。
 //
 //   whale-memory-serve --data <数据根目录> --token-file <文件> [--port 7411] [--host 127.0.0.1]
-//                      [--owner true] [--readonly true] [--quiet true] [--exit-on-stdin-close true]
+//                      [--owner true] [--readonly true] [--quiet true] [--exit-on-stdin-close true] [--similar-check true]
 //
 // 数据根目录下面有 plugin-data/（和 CLI、MCP 的 --data 一样）；不给就用 WHALE_DATA_DIR，再不给用 ./data。
 // 令牌：--token-file 指到一个文件（不存在就生成一个随机的写进去；不能放在数据根里面），或者环境变量
@@ -14,6 +14,8 @@
 //   - then 不可改：写下的只能追加后记（memory_revise），不能改原文
 //   - 没有记录就说没有：召回不到就返回空，不编
 //   - 封存不外露；没说出口的抽屉默认不开（--owner true 才有）
+//   - memory_write 写前比相近（0.42）在这里默认关：HTTP 的调用方常是程序，只看 ok 的程序会把
+//     「ok: true, written: false」当成写进去了。模型直接调本服务时加 --similar-check true 打开
 //   - 不提供导入、导出、删除、改提示词、改设置：这些高风险操作仍然只在 CLI 里由人来做
 //
 // 多出来的只有传输层该管的事：
@@ -72,7 +74,7 @@ export const IDEMPOTENT_TOOLS = Object.freeze(['memory_write', 'memory_revise', 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', 'localhost'])
 // Host 头整串匹配：回环名字，可带 :端口。'127.0.0.1:x@evil.com'、'[::1]evil.com'、'localhost:' 都不算
 const LOOPBACK_HOST_HEADER = /^(?:\[::1\]|127\.0\.0\.1|localhost)(?::\d{1,5})?$/i
-const KNOWN_FLAGS = new Set(['data', 'owner', 'readonly', 'lang', 'host', 'port', 'token-file', 'quiet', 'exit-on-stdin-close'])
+const KNOWN_FLAGS = new Set(['data', 'owner', 'readonly', 'lang', 'host', 'port', 'token-file', 'quiet', 'exit-on-stdin-close', 'similar-check'])
 // 各种横线：半角减号、连字符、长短破折号、减号、全角减号……只有两个半角减号开头才是开关
 const DASH_LIKE = /^[-\u2010-\u2015\u2212\u2043\uFE58\uFE63\uFF0D]/
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9_.:-]{1,128}$/
@@ -141,7 +143,7 @@ export function parseServeArgs(argv, env = process.env) {
   if (!tokenFile && !String(env.WHALE_SERVE_TOKEN || '').trim()) {
     throw new Error('A token is required: pass --token-file <path> (created if missing) or set WHALE_SERVE_TOKEN（必须有令牌：用 --token-file <文件>（不存在会生成），或者设环境变量 WHALE_SERVE_TOKEN。没有令牌就不启动）')
   }
-  return { ...base, host, port, quiet, tokenFile, exitOnStdinClose }
+  return { ...base, similarCheck: given('similar-check') ? base.similarCheck : false, host, port, quiet, tokenFile, exitOnStdinClose }
 }
 
 function checkToken(token, where) {
@@ -329,7 +331,8 @@ export function createApp(cfg, { doctor = null, tools: toolsOverride = null, now
   // 想象抽屉（0.40）第一版不走本机 HTTP：这里按工具名统计调用、记请求日志，等于在数用量；
   // 远程入口也把「谁的一对一」推得更远。不管 cfg 和 toolsOverride 怎么给，都滤掉
   // 第一版不经 HTTP 提供想象抽屉：真抽屉（带参数的那一版）换成关着的那一版（0.40.2：测试提示、不收参数、只回打开方法），工具表里照常有它
-  const tools = (toolsOverride || buildTools(cfg)).map((t) => t.name === 'memory_imagined' && Object.keys(t.inputSchema?.properties || {}).length > 0 ? imaginedOffTool() : t)
+  // 写前比相近：HTTP 这边要明确给 true 才开（见文件头）
+  const tools = (toolsOverride || buildTools({ ...cfg, similarCheck: cfg.similarCheck === true })).map((t) => t.name === 'memory_imagined' && Object.keys(t.inputSchema?.properties || {}).length > 0 ? imaginedOffTool() : t)
   const byName = new Map(tools.map((t) => [t.name, t]))
   const schemas = new Map(tools.map((t) => [t.name, httpSchema(t.name, t.inputSchema)]))
   const publicTools = tools.map(({ run, ...t }) => t)
@@ -457,8 +460,9 @@ export function createApp(cfg, { doctor = null, tools: toolsOverride = null, now
         // 「跑了，但库说不行」（目标不存在等，契约 §4-2）：仍是 200，ok 为 false——调用方一律先看 ok。
         // 只有 ok 不为 false 的回执才占幂等键：失败的那次不该在之后的重试里被重放
         out = { status: 200, body: { ok, result } }
-        if (tool.name === 'memory_write' && result?.ok === true) stats.lastMemoryWriteAt = new Date().toISOString()
-        if (cacheKey && ok) rememberIdem(cacheKey, { hash, at: now(), body: out.body })
+        if (tool.name === 'memory_write' && result?.ok === true && result?.written !== false) stats.lastMemoryWriteAt = new Date().toISOString()
+        // 「相近、这次没写」不占键：宿主按轮次给键时，同一轮里带 confirm 的那次不能撞 409
+        if (cacheKey && ok && result?.written !== false) rememberIdem(cacheKey, { hash, at: now(), body: out.body })
       }
     } catch (e) {
       const c = classify(e)

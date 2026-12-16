@@ -19,6 +19,10 @@ const passage: string | undefined = checked[0]?.hybridEvidence?.text
 console.log(passage)
 const made = selfExperience.addExperience('/tmp/whale', { text: '灯塔', weight: 'important' })
 selfExperience.reviseExperience('/tmp/whale', { id: made.id, thought: '在等船' })
+const gated = selfExperience.addExperienceChecked('/tmp/whale', { text: '灯塔' }, { similar: { threshold: 0.4 } })
+if (gated.written) console.log(gated.row.id)
+else console.log(gated.similar.id, gated.similar.secondsAgo, gated.similar.excerpt)
+selfExperience.addExperienceChecked('/tmp/whale', { text: '灯塔' }, { confirm: true, backend: 'file', similar: false })
 
 const verdict = evidencePolicy.query([], { subject: 'self', slot: 'mood' })
 const facts = evidenceFromExperience.factsFromExperiences(rows)

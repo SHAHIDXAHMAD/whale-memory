@@ -9,6 +9,12 @@
 - 新增独立 `whale-desk` 架构预览包（`packages/desk`，AGPL-3.0-only）：调度与授权、加密版本化工作区、执行守卫、只读核验、交互适配层、私有写者、浏览器页面、Electron 壳和参考宿主入口。默认套件只使用合成身份、虚构作品和合成模型；公开[她的自由契约](packages/desk/AUTONOMY.md)及对应回归，明确不出现、`noop`、拒绝、沉默、改主意、撤回和私有空间是默认权利。真实模型自主跨日续作与正式 QQ 闭环仍不在证据范围内。
 - 新增[项目愿景](VISION.md)与[英文版](VISION.en.md)：公开项目的初衷、私人书写与公共表达两条线、连续与改意、自由和隐私、证据边界，以及钥匙、备份、退出、主动选择和真实跨日等未决问题。
 - `whale-desk` 0.2.0 新增 `whale-desk-mcp` 本地 stdio 服务与 11 个工具，支持预约/撤回、作品增版、只读核验、跨重启恢复及中英客户端配置；协议细节见[书桌变更记录](packages/desk/CHANGELOG.md)。
+- 写前比相近（实验层）：`addExperienceChecked(dir, input, { confirm, similar })`。最近 10 分钟里有一条相近的经历时先不写，返回 `{ written: false, similar }`（那条的 id、几秒前、开头 80 字）；`confirm: true` 时不比、直接写。中日韩文字按相邻两字、拉丁字母按词比，Dice 系数门槛 0.30，都可调。封存了的不拿来比、原文不露；封存日志读不出或有坏行时整次不比、照常写。`addExperience` 本身不变（契约 §3.1-3：不幂等）。
+
+### Changed
+
+- MCP `memory_write`：写之前先比相近。模型在一轮里把同一件事换着说法连记十几次时（每次都成功，失败循环保护碰不到），从第二次起回执是 `ok: true, written: false`，带上最近那条和一句说明；确实是另一件事或就想再记一次，带 `confirm: true` 再调。写进去时回执形状不变。新参数 `confirm`；启动参数 `--similar-check false` 回到每次直接写。工具描述加了「一件事记一次」。
+- 本机 HTTP 服务（`whale-memory-serve`）默认**不**比：它的调用方常是只看 `ok` 的程序，会把 `written: false` 当成写进去了。由模型直接调用时加 `--similar-check true`。打开后，「相近、这次没写」的回执不占幂等键（同一轮的键带 `confirm` 再调不会 409），也不更新 `lastMemoryWriteAt`。
 
 ## [0.41.0] - 2026-12-12
 

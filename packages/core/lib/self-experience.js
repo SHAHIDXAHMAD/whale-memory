@@ -16,7 +16,8 @@ import { hybridRank } from './hybrid-recall.js'
 import { embedRank } from './embed-recall.js'
 import { expandHits } from './graph-expand.js'
 import { parseAsOf, before, dayOf } from './as-of.js'
-import { readSnapshot, appendToStore, readFromStore, recordOfStore, legacyOwnersOfStore, lastSealOfStore } from './sqlite-store.js'
+import { readSnapshot, appendToStore, readFromStore, recordOfStore, legacyOwnersOfStore, lastSealOfStore, readEvents as readStoreEvents } from './sqlite-store.js'
+import { similarOptions, pickSimilar, recentFromFile } from './similar-write.js'
 import { readLines, readLinesAsync } from './jsonl-stream.js'
 import { withWriteLock } from './file-lock.js'
 import * as metrics from './metrics.js'
@@ -948,6 +949,69 @@ export function addExperience(dir, input = {}, opts = {}) {
   const row = withWriteLock(dir, () => (target.backend === 'sqlite' ? addExperienceToStore(dir, input, target) : addExperienceInner(dir, input)))
   metrics.recordWrite({ ms: Number(process.hrtime.bigint() - t0) / 1e6 })
   return row
+}
+
+// 0.42：写之前看一眼最近有没有记过相近的一条（见 similar-write.js）。
+// addExperience 的行为一个字都没改；要这道确认的调用方（MCP 的 memory_write）改调这个。
+// 返回 { written: true, row } 或 { written: false, similar }。confirm=true 时不比，直接写。
+// 校验（空正文、超长、refs 找不到）先于比较：输入本身有错就照旧抛错，不会被"有相近的"盖住。
+// 比较和追加在同一把写锁里：两个并发的写不会都以为"最近没有相近的"。
+export function addExperienceChecked(dir, input = {}, { confirm = false, similar = {}, now, ...opts } = {}) {
+  if (carriesImagined(input)) throw Object.assign(new Error(NOT_AN_EXPERIENCE), { code: 'IMAGINED_NOT_EXPERIENCE' })
+  const check = confirm ? null : similarOptions(similar)
+  const t0 = process.hrtime.bigint()
+  const target = writeTarget(opts)
+  if (target.backend === 'file') fs.mkdirSync(dir, { recursive: true })
+  const out = withWriteLock(dir, () => {
+    const sqlite = target.backend === 'sqlite'
+    const row = buildExperienceRow(dir, input, sqlite ? 'sqlite' : 'file')
+    if (check) {
+      const at = now instanceof Date ? now : new Date(row.at)
+      const hit = findSimilarRecent(dir, row.then.text, { sqlite, now: at, ...check })
+      if (hit) return { written: false, similar: hit }
+    }
+    if (sqlite) appendToStore(dir, { record: row, fileWrite: target.dualWrite ? () => appendRecordLine(dir, row) : null })
+    else appendRecordLine(dir, row)
+    return { written: true, row }
+  })
+  if (out.written) metrics.recordWrite({ ms: Number(process.hrtime.bigint() - t0) / 1e6 })
+  return out
+}
+
+// 窗口里没封存的经历，挑最像的一条。封存状态说不清（日志读不出、有坏行）时整次不比：
+// 宁可照常写下，也不冒险把封存了的原文摆出来。
+function findSimilarRecent(dir, text, { sqlite, now, ...check }) {
+  let recent
+  let seal
+  if (sqlite) {
+    const got = readFromStore(dir, (db) => {
+      const from = new Date(now.getTime() - check.windowMs).toISOString()
+      const rows = []
+      for (const r of db.prepare('SELECT json FROM records WHERE at >= ? ORDER BY rowid').all(from)) {
+        let row
+        try { row = JSON.parse(r.json) } catch { continue }
+        if (!row || isImaginedRow(row) || !row.id || !row.then) continue
+        rows.push({ id: String(row.id), at: String(row.at), day: String(row.day || ''), text: String(row.then.text || '') })
+      }
+      return { rows, seal: readStoreEvents(db, 'seal') }
+    })
+    recent = got.rows
+    seal = got.seal
+  } else {
+    let fd
+    try {
+      fd = fs.openSync(path.join(dir, FILE), 'r')
+    } catch (error) {
+      if (error.code === 'ENOENT') return null
+      throw experienceUnreadable(error)
+    }
+    try { recent = recentFromFile(fd, { now, windowMs: check.windowMs }) } finally { fs.closeSync(fd) }
+    if (!recent.length) return null
+    try { seal = sealEvents.readAll(dir) } catch { return null }
+  }
+  if (!recent.length || seal.bad > 0) return null
+  const sealed = sealEvents.sealedFrom(seal)
+  return pickSimilar(text, recent.filter((r) => !sealed.has(r.id)), { now, ...check })
 }
 
 // file 后端（默认）：一个字都没改，还是"造好行 → 追加进 JSONL"

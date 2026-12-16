@@ -155,6 +155,36 @@ export function addExperience(dir: string, opts: {
   refs?: string[] | string
 }, writeOpts?: WriteOptions): Experience
 
+/** 最近记过的相近一条（只给没封存的；正文只给开头一段） */
+export interface SimilarRecent {
+  id: string
+  at: string
+  day: string
+  secondsAgo: number
+  /** 0–1，Dice 系数（中日韩按相邻两字、拉丁字母按词） */
+  score: number
+  excerpt: string
+}
+
+export interface SimilarCheckOptions {
+  /** 只看最近多久写下的，毫秒，默认 10 分钟 */
+  windowMs?: number
+  /** 相似度门槛 (0, 1]，默认 0.30 */
+  threshold?: number
+  /** 窗口里最多比最近几条，默认 50 */
+  maxCompare?: number
+  /** 摆出来的原文最多几个字，默认 80 */
+  excerptChars?: number
+}
+
+/**
+ * 实验层（0.42）：写之前看一眼最近有没有记过相近的一条。有就不写，返回那一条；
+ * confirm=true 时不比，直接写。similar=false 关掉比较。addExperience 本身行为不变。
+ */
+export function addExperienceChecked(dir: string, opts: Parameters<typeof addExperience>[1],
+  checkOpts?: WriteOptions & { confirm?: boolean; similar?: SimilarCheckOptions | false; now?: Date }
+): { written: true; row: Experience } | { written: false; similar: SimilarRecent }
+
 export function reviseExperience(dir: string, opts: { id: string; thought: string; reason?: string; feeling?: string[] | string }, writeOpts?: WriteOptions): {
   ok: boolean
   id?: string

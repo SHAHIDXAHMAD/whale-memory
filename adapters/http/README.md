@@ -32,6 +32,7 @@ node packages/core/bin/whale-memory-serve.mjs --data /path/to/data --token-file 
 | `--owner true` | 打开**没说出口的抽屉**（`memory_unsaid`）。只在你自己的机器上、给角色自己用时才打开 |
 | `--quiet true` | 不打请求日志。日志本来也只有时间、方法、路由、状态、耗时。500 类错误的原始消息照样写 stderr |
 | `--exit-on-stdin-close true` | stdin 读到结尾就优雅停止（见下面「停止」）。要求父进程用管道接 stdin，不是管道就不启动 |
+| `--similar-check true` | 打开 `memory_write` 的写前比相近（0.42）：最近 10 分钟记过相近的一条时，这次不写，回 `ok: true, written: false` 和那一条；带 `confirm: true` 再调才写。**这里默认关**：调用方是程序、只看 `ok` 时，会把没写当成写了。由模型直接调本服务时再打开。详见 [MCP 说明](../mcp/README.md#一件事记一次) |
 
 不认识的开关直接报错，不会悄悄忽略。开关只认两个半角减号开头（`--name value` 或 `--name=value`）：单横线（`-readonly`）、长破折号（`—readonly`）、全角减号（`－－readonly`）、少了横线（`readonly=true`）、多出来的参数、同一个开关写两次，都报错退出（退出码 2）。`whale-memory serve …` 转发时一样。布尔开关要写清楚 `true` 或 `false`。
 
@@ -186,6 +187,7 @@ curl -sS http://127.0.0.1:7411/v1/tools/memory_read \
 - 同一个键配同一组参数：重放上次的响应，带 `Idempotent-Replay: true`。
 - 同一个键配不同参数：`409 idempotency_conflict`。
 - 只有成功的回执占键。抛错的失败、`503 busy`、以及 200 但 `ok:false` 的业务回执都不占键：同键重试会真的再跑一次。
+- 打开 `--similar-check true` 时，`memory_write` 的「相近、这次没写」（`written: false`）也不占键：同一个键带 `confirm: true` 再调会真的写，不会 409。
 - 键要全局唯一（比如 UUID）：多个宿主共用一个令牌时，键在同一个空间里。
 - 只在进程内记。重启就忘。
 - 读工具和 `memory_waking` 不认。它们的返回里有正文，不值得为了重放在内存里多留一份。

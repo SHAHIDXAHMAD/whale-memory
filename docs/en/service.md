@@ -31,6 +31,7 @@ node packages/core/bin/whale-memory-serve.mjs --data /path/to/data --token-file 
 | `--readonly true` | Read tools only. Write tools are not exposed; calling one gives `unknown_tool` |
 | `--owner true` | Opens the **unsaid drawer** (`memory_unsaid`). Open it only on your own machine, for the character herself |
 | `--quiet true` | No request logs. Logs normally contain only time, method, route, status, and duration. Raw messages of 500-class errors still go to stderr |
+| `--similar-check true` | Turn on the similar-write check for `memory_write` (0.42): if something similar was written in the last 10 minutes, this call is not written and returns `ok: true, written: false` with that entry; call again with `confirm: true` to write it. **Off by default here**: a program that only checks `ok` would treat an unwritten call as written. Turn it on when a model calls this service directly |
 | `--exit-on-stdin-close true` | Stop gracefully when stdin reaches its end (see “Stopping” below). The parent must give the service a pipe as stdin; if stdin is not a pipe, the service does not start |
 
 Unknown options are rejected; they are never silently ignored. Options must start with two ASCII hyphens (`--name value` or `--name=value`): a single hyphen (`-readonly`), an em dash (`—readonly`), full-width hyphens (`－－readonly`), a missing prefix (`readonly=true`), extra arguments, and repeating an option all fail with exit code 2. The same holds when forwarded through `whale-memory serve …`. Boolean switches need an explicit `true` or `false`.
@@ -73,7 +74,7 @@ Every route except `GET /healthz` requires a token. `GET /healthz` needs no toke
 | `GET /v1/tools` | Yes | Tool table: names, descriptions, input schemas, annotations. Same tools as MCP |
 | `POST /v1/tools/<tool>` | Yes | Calls one tool. The body is the arguments as JSON |
 | `GET /v1/doctor` | Yes | Runs a read-only check on the memory directory and returns `report` (without `dir`; the directory inside check details is written as `<memory-dir>`, never as a local absolute path). Returns `501 not_available` if this process has no doctor wired in |
-| `GET /v1/metrics` | Yes | HTTP counters and tool timings. `http.lastMemoryWriteAt` gives the UTC time of the last successful new `memory_write` on this service instance, or `null` since startup. Replayed responses and failed writes leave it unchanged. |
+| `GET /v1/metrics` | Yes | HTTP counters and tool timings. `http.lastMemoryWriteAt` gives the UTC time of the last successful new `memory_write` on this service instance, or `null` since startup. Replayed responses, failed writes and calls not written because of a similar entry leave it unchanged. |
 
 A wrong method returns `405` with an `Allow` header. An unknown path returns `404 not_found`. An unknown tool, or a tool switched off by `--readonly` / `--owner`, returns `404 unknown_tool`.
 
@@ -186,6 +187,7 @@ The `list` action of `memory_unsaid` does not accept it. The currently enabled t
 - Same key with the same arguments: replay the previous response with `Idempotent-Replay: true`.
 - Same key with different arguments: `409 idempotency_conflict`.
 - Only successful receipts occupy a key. Thrown failures, `503 busy`, and a 200 with `ok:false` do not: a retry with the same key really runs again.
+- With `--similar-check true`, a `memory_write` that was not written because of a similar entry (`written: false`) does not occupy a key either: the same key with `confirm: true` really writes and does not get a 409.
 - Keys must be globally unique (for example, UUIDs): when several hosts share one token, their keys share one space.
 - Memory only. A restart forgets everything.
 - Read tools and `memory_waking` do not accept it. Their responses contain text, and keeping another copy in memory for replay is not worth it.

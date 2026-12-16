@@ -19,6 +19,7 @@ npx -y whale-memory-mcp
 | `--owner true` | 打开**没说出口的抽屉**（`memory_unsaid`），按 `local:owner` 处理。只在你自己的机器上、给角色自己用时才打开 |
 | `--imagined true` | 再打开**想象的抽屉**（`memory_imagined`，0.40 起，测试功能），要和 `--owner true` 一起用。默认关闭：工具表里有它，但只是关着的一版（不收参数、不存东西，调用只返回测试提示和打开方法）；已经开着 `--owner` 的连接升级后也不会自动打开。打开之前，先按 [宿主边界](../../docs/host-boundary-zh.md) 第四节做到「整次调用不进会话下游」 |
 | `--readonly true` | 只给读的工具；醒来块只看，不占用当天那一次 |
+| `--similar-check false` | 关掉 `memory_write` 的写前比相近（默认开着，见下面「一件事记一次」） |
 
 ## 接到 Claude Code
 
@@ -40,7 +41,7 @@ claude mcp add whale-memory -- npx -y whale-memory-mcp
 | `memory_chapters` | 读 | 人生章节，以及每章有几条经历 |
 | `memory_book` | 读 | 按章节排成的书（Markdown），封存的不收 |
 | `memory_waking` | 读* | 今天第一次醒来时看的那一段；每天只出一次，`peek` 只看不占用 |
-| `memory_write` | 写 | 记下一段经历。写下后原文永远不改 |
+| `memory_write` | 写 | 记下一段经历。写下后原文永远不改。最近记过相近的一条时先不写、请它确认（`confirm`） |
 | `memory_revise` | 写 | 改主意了：追加今天的想法和现在的感觉 |
 | `memory_unfinished` | 写 | 没弄完的事：`done` 想通 / `shelved` 先放下 / `reopen` 再接着想 |
 | `memory_seal` | 写 | 封存 / 解封。不删除，只是不再被主动提起 |
@@ -52,6 +53,16 @@ claude mcp add whale-memory -- npx -y whale-memory-mcp
 所有工具都有 `annotations`（`readOnlyHint` 等），结果里同时有文字和 `structuredContent`。`ok: false` 的结果会标 `isError: true`。
 
 **故意不提供**：导入、导出、删除、改提示词、改设置。这些是高风险或不可逆的操作，留在 [CLI](../cli/memory-cli.mjs) 里由人来做。
+
+## 一件事记一次
+
+模型有时会在一轮里把同一件事换着说法连记很多次：每次措辞不同、每次都成功。0.42 起 `memory_write` 写之前先看最近 10 分钟里有没有记过相近的一条：
+
+- 没有：照常写，回执和以前一样（`{ ok, id, day }`）。
+- 有：这次**不写**，回执是 `{ ok: true, written: false, similar: { id, day, secondsAgo, text }, note }`，`text` 是那条的开头 80 字。
+- 看过以后确实是另一件事，或者就想再记一次：同样的参数加上 `confirm: true` 再调，就写进去。不问理由。
+
+只比字面，分不开「同一件事换个说法」和「同一句式写的另一件事」（比如给两个人各抽了一张签），所以只是请它确认，不替它判断。封存了的经历不拿来比，原文也不会出现在回执里。不想要这一步：启动时加 `--similar-check false`。
 
 ## 安全边界
 

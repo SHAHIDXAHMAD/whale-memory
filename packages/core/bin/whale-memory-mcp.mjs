@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // whale-memory MCP 服务器，默认 stdio，可选本机 Streamable HTTP。
 //
-//   whale-memory-mcp --data <数据根目录> [--owner true] [--imagined true] [--readonly true]
+//   whale-memory-mcp --data <数据根目录> [--owner true] [--imagined true] [--readonly true] [--similar-check false]
 //
 // 数据根目录下面有 plugin-data/（和 CLI 的 --data 一样）；不给就用 WHALE_DATA_DIR，再不给优先沿用已有的 ./data/plugin-data，否则用 ~/.whale-memory/data。
 //
@@ -15,6 +15,8 @@
 //     「整次调用不进会话下游」，再自己打开。0.40.2 起没打开时工具表里也有它（测试功能），只是关着的
 //     一版：带测试提示、不收参数、不碰抽屉文件，调用只回打开方法
 //   - 不提供导入、导出、删除、改提示词、改设置：这些高风险操作留在 CLI 里由人来做
+//   - 写之前看一眼（0.42）：memory_write 发现最近 10 分钟里记过相近的一条时，先不写，把那条摆出来请它确认；
+//     带 confirm: true 再调就写进去，不问理由。--similar-check false 关掉这一步（回到每次直接写）
 //
 // 协议：JSON-RPC 2.0，一行一条消息（MCP stdio 传输）。stdout 只写协议消息，日志写 stderr。
 import fs from 'node:fs'
@@ -73,7 +75,7 @@ export function parseArgs(argv, defaultData) {
   const owner = bool('owner')
   const imaginedOn = bool('imagined')
   if (imaginedOn && !owner) throw new Error('--imagined true needs --owner true: the imagined drawer only opens for the owner.（--imagined true 要和 --owner true 一起用：想象抽屉只给主人自己打开。）')
-  return { http, tokenFile, profile, data, mem: path.join(data, 'plugin-data', 'biomimetic-memory'), owner, imagined: imaginedOn, readonly: bool('readonly'), lang }
+  return { http, tokenFile, profile, data, mem: path.join(data, 'plugin-data', 'biomimetic-memory'), owner, imagined: imaginedOn, readonly: bool('readonly'), similarCheck: given('similar-check') ? bool('similar-check') : true, lang }
 }
 
 // ── 工具 ────────────────────────────────────────────────────────────────
@@ -217,23 +219,38 @@ export function buildTools(cfg) {
   if (!cfg.readonly) tools.push(
     {
       name: 'memory_write', title: '记下一段经历', annotations: WRITE,
-      description: 'Record what happened in your own time: what you read, thought or did. First person, written to yourself. Once written, the original text never changes; if your view changes, append with memory_revise.（把自己时间里发生的事记下来：读了什么、想了什么、做了什么。第一人称，写给自己。写下以后原文永远不改；想法变了用 memory_revise 追加。）',
+      description: 'Record what happened in your own time: what you read, thought or did. First person, written to yourself. One thing is written once; once written, the original text never changes, and if your view changes, append with memory_revise. If something similar was written in the last few minutes, the reply shows it and nothing is written yet; call again with confirm: true if it really is a separate thing or you want it twice.（把自己时间里发生的事记下来：读了什么、想了什么、做了什么。第一人称，写给自己。一件事记一次；写下以后原文永远不改，想法变了用 memory_revise 追加。最近几分钟记过相近的一条时，回执会把它摆出来、这次先不写；确实是另一件事或就想再记一次，带 confirm: true 再调。）',
       inputSchema: S({
         text: str('做了什么、读了什么、想了什么'), scene: str('当时的场景，可不填'), thought: str('当时的想法，可不填'),
         feeling: strs('当时的感觉词，1–3 个'), unfinished: str('还没弄完的事，可不填'),
         quote: { type: 'object', properties: { text: str('原文'), source: str('出处') }, required: ['text'], additionalProperties: false, description: '当时读到的原文锚，可不填' },
         weight: { type: 'string', enum: ['important', 'normal', 'minor'] }, kind: str('读书 / 发呆 / 写东西 / 想事 / 回想 / 其它'),
-        refs: strs('这段是从哪几段经历想到的（id），可不填')
+        refs: strs('这段是从哪几段经历想到的（id），可不填'),
+        confirm: { type: 'boolean', description: '回执说最近记过相近的一条、你看过后仍要写下时填 true；平时不填' }
       }, ['text']),
       run: (a) => {
         // 0.40：先看原始参数。下面会挑字段重组再交给 addExperience，imagined 标记在重组时就丢了
         if (carriesImagined(a)) throw new Error(NOT_AN_EXPERIENCE)
         if (a.weight !== undefined && !['important', 'normal', 'minor'].includes(a.weight)) throw new Error('weight must be important / normal / minor（weight 只能是 important / normal / minor）')
-        const row = exp.addExperience(M, {
+        if (a.confirm !== undefined && typeof a.confirm !== 'boolean') throw new Error('confirm must be true or false（confirm 只能是 true 或 false）')
+        const input = {
           text: need(a.text, 'text'), scene: a.scene || '', thought: a.thought || '', feeling: list(a.feeling), unfinished: a.unfinished || '',
           quote: a.quote && a.quote.text ? { text: String(a.quote.text), source: String(a.quote.source || '') } : null,
           weight: a.weight || 'normal', kind: a.kind || '其它', refs: list(a.refs).join(',')
-        })
+        }
+        // 0.42：先看最近有没有记过相近的一条（--similar-check false 时跳过，和以前一样每次直接写）
+        const res = exp.addExperienceChecked(M, input, { confirm: a.confirm === true || cfg.similarCheck === false })
+        if (!res.written) {
+          const s = res.similar
+          return {
+            ok: true, written: false,
+            similar: { id: s.id, day: s.day, secondsAgo: s.secondsAgo, text: s.excerpt },
+            note: cfg.lang === 'en'
+              ? 'Not written: ' + s.secondsAgo + 's ago you wrote something similar (see similar). If it is the same thing, there is no need to write it again; to add a later thought use memory_revise. If it is a separate thing, or you want it written twice, call again with confirm: true.'
+              : '这次没写：' + s.secondsAgo + ' 秒前刚记过相近的一条（见 similar）。是同一件事就不用再记，想补后来的想法用 memory_revise；是另一件事、或者就想再记一次，带上 confirm: true 再调一次。'
+          }
+        }
+        const row = res.row
         return { ok: true, id: row.id, day: row.day, ...(row.then.refs ? { refs: row.then.refs } : {}) }
       }
     },
