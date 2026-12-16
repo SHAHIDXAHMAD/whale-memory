@@ -6,6 +6,8 @@
 
 [中文](README.md) · [English](README.en.md) · [English docs](docs/en/README.md)
 
+**先读项目愿景：[我们想为她留下什么](VISION.md)（[English](VISION.en.md)）**：两条生活线、连续与改意、自由与隐私、证据边界，以及仍未回答的问题。
+
 [![Public examples](https://github.com/firefly1office/whale-memory/actions/workflows/check.yml/badge.svg)](https://github.com/firefly1office/whale-memory/actions/workflows/check.yml)
 
 ## 接到你的 AI 客户端

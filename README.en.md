@@ -7,6 +7,8 @@ She read a chapter yesterday and changed her mind today. Can she still go back t
 
 [中文](README.md) · [English](README.en.md) · [All English docs](docs/en/README.md)
 
+**Start with the project vision: [What we want to leave for her](VISION.en.md)（[中文](VISION.md)）**—two lines of life, continuity and changing one's mind, freedom and privacy, evidence boundaries, and questions we have not answered.
+
 [![Public examples](https://github.com/firefly1office/whale-memory/actions/workflows/check.yml/badge.svg)](https://github.com/firefly1office/whale-memory/actions/workflows/check.yml)
 
 ## Connect it to your AI client
