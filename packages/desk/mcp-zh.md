@@ -1,0 +1,77 @@
+# 用 MCP 接入 whale-desk
+
+`whale-desk-mcp` 让支持 MCP 的客户端使用书桌的预约、撤回、作品和核验能力。它提供 stdio，不启动公网服务，也不是 `whale-memory-mcp` 的另一种记忆召回接口。
+
+## 启动
+
+Node.js 22.13+，推荐 Node.js 24：
+
+```sh
+npx -y -p whale-desk@0.2.0 whale-desk-mcp --data ./my-desk-data
+```
+
+不传 `--data` 时，数据放在用户主目录的 `.whale-memory/desk`。不要把数据目录放在程序安装目录里。
+
+Claude Code 示例：
+
+```sh
+claude mcp add whale-desk -- npx -y -p whale-desk@0.2.0 whale-desk-mcp
+```
+
+通用 MCP 客户端配置：
+
+```json
+{
+  "mcpServers": {
+    "whale-desk": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "-p",
+        "whale-desk@0.2.0",
+        "whale-desk-mcp",
+        "--data",
+        "C:\\Users\\YOUR_NAME\\whale-desk-data"
+      ]
+    }
+  }
+}
+```
+
+macOS / Linux 可把最后的 `--data` 值换成 `/home/YOUR_NAME/whale-desk-data`。
+
+## 一次完整使用
+
+1. `desk_status`：读取当前计划与 `version`。
+2. `desk_time_set`：用当前 `baseVersion` 预约一段时间。
+3. `desk_wait`：等到 `offered`。它只等待，不启动写者。
+4. `desk_workspace_create`：新建一件作品；或者 `desk_workspace_list` 查看已有作品。
+5. `desk_workspace_read`：读取正文及当前 `revision` / `version`。
+6. `desk_workspace_save`：用读到的基线增版；`desk_workspace_set_status` 可改为 `active` / `paused` / `done`。
+7. `desk_time_cancel`：明确撤回时段。
+8. `desk_verify`：只读核验，期望为 `match`；`indeterminate` 不能当成匹配。
+
+`operationId` 是幂等键：只有原样重试才沿用；换正文、标题或动作时必须换号。`desk_noop` 不创建预约、作品或证据，是合法结果。
+
+## 工具表
+
+| 工具 | 用途 |
+|---|---|
+| `desk_status` | 当前计划、状态、版本、可否改约/撤回 |
+| `desk_wait` | 等待空档开放，不自动进入 |
+| `desk_time_set` | 预约或改约 |
+| `desk_time_cancel` | 明确撤回 |
+| `desk_workspace_list` | 作品 ID、标题和状态 |
+| `desk_workspace_read` | 正文、状态、revision/version |
+| `desk_workspace_create` | 新建作品 |
+| `desk_workspace_save` | 保留旧版的增版 |
+| `desk_workspace_set_status` | 更新作品状态 |
+| `desk_verify` | 只读证据核验 |
+| `desk_noop` | 明确什么也不做 |
+
+## 隐私与授权边界
+
+- MCP 客户端会收到它请求的状态、标题和正文，并可能记录这些内容。书桌的私有边界不包括调用它的 MCP 客户端本身；请使用你信任的本地客户端，不要把回执转发到无关通道。
+- 当前适配器使用合成宿主夹具身份和本地夹具钥匙，证明通用协议与存储行为。它不提供正式本人授权、独立密钥托管或生产级长期密钥方案。正式部署应由宿主提供真实授权、存储、备份和密钥管理。
+- 数据跨重启保存在 `--data` 目录，`current.json` 只记录当前夹具目录。关闭客户端不自动等于撤回预约，撤回使用 `desk_time_cancel`。
+- 真实模型是否选择进入、写作或 `noop`，由客户端自己决定；服务器不会替它生成作品。

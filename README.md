@@ -88,7 +88,7 @@ npx -p whale-memory-core whale-demo
 | 用命令行读写 | `npx -y -p whale-memory-core whale-memory` 统一入口，或仓库里的 `node adapters/cli/memory-cli.mjs` |
 | 让 Python 或别的常驻进程调用 | [本机服务](adapters/http/README.md)，附零依赖的 [Python 客户端](adapters/python/whale_memory_http.py) |
 | 先跑一个能用的宿主 | [80 行参考宿主](examples/reference-host/host.mjs) |
-| 让她有自己的预约、私有书桌与版本化创作 | [留白书桌架构](packages/desk/README.md)（`whale-desk`）：调度、授权、加密版本库、交互写者、页面与 Electron 壳；Node 22.13+，0.1.x 架构预览，AGPL-3.0-only；[她的自由契约](packages/desk/AUTONOMY.md) |
+| 让她有自己的预约、私有书桌与版本化创作 | [留白书桌架构](packages/desk/README.md)（`whale-desk`）：调度、授权、加密版本库、交互写者、页面与 Electron 壳；Node 22.13+，0.2.x 架构预览，AGPL-3.0-only；[她的自由契约](packages/desk/AUTONOMY.md) |
 | 接到 DSH | [DSH skill 和安装说明](examples/dsh-plugin/dsh-whale-memory/README.md) |
 | 把「她」接到你自己的宿主 | [接入指南](docs/integrate-zh.md)、[v1 契约](docs/contract-v1-zh.md) |
 

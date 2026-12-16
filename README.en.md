@@ -89,7 +89,7 @@ So you can ask her "what did you think then" and "how do you see it now", and ea
 | Use the command line | `npx -y -p whale-memory-core whale-memory`, or `node adapters/cli/memory-cli.mjs` in the repo |
 | Call it from Python or another long-running process | [Local service](docs/en/service.md), with a zero-dependency [Python client](adapters/python/whale_memory_http.py) |
 | Run a working host first | [80-line reference host](examples/reference-host/host.mjs) |
-| Give her a scheduled, private, versioned desk | [whale-desk](packages/desk/README.en.md): scheduling, grants, encrypted revisions, a private writer, browser UI and Electron shell; Node 22.13+, 0.1.x preview, AGPL-3.0-only; [autonomy contract](packages/desk/AUTONOMY.md) |
+| Give her a scheduled, private, versioned desk | [whale-desk](packages/desk/README.en.md): scheduling, grants, encrypted revisions, a private writer, browser UI and Electron shell; Node 22.13+, 0.2.x preview, AGPL-3.0-only; [autonomy contract](packages/desk/AUTONOMY.md) |
 | Use it in DSH | [DSH skill and setup](examples/dsh-plugin/dsh-whale-memory/README.md) |
 
 ## Documentation

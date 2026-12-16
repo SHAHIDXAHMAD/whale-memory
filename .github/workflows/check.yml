@@ -88,3 +88,6 @@ jobs:
           echo '{"name":"desk-consumer","private":true}' > package.json
           npm install --offline --no-audit --no-fund ./whale-desk-*.tgz
           ./node_modules/.bin/whale-desk-demo
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}' |
+            ./node_modules/.bin/whale-desk-mcp --data "$consumer/desk-data" > desk-init.json
+          node -e "const a=require('node:assert/strict'),r=require('./desk-init.json');a.equal(r.result.serverInfo.name,'whale-desk');a.equal(r.result.serverInfo.version,require('./node_modules/whale-desk/package.json').version)"

@@ -13,6 +13,7 @@
 | 执行与证据 | `backend/execution-guard.mjs`、`gateway.mjs`、`evidence.mjs` | 工具/环境/提示摘要、预算、动作回执和效果记录 |
 | 只读核验 | `backend/read-only.mjs`、`verifier.mjs`、`verifier-child.mjs` | 在写者互斥下核对操作证据与封存结果；未知不伪报匹配 |
 | 宿主适配 | `index.mjs`、`host-runner.mjs`、`install-candidate.mjs` | 可选宿主进程接口；宿主路径必须显式给出 |
+| MCP 接入 | `mcp.mjs` | 本地 stdio 客户端、计划/作品工具、跨重启数据指针和只读核验 |
 | 空白入口 | `local-entry/` | 本机主动回合、单独确认、选时与撤回的参考实现，不含书架和写作 |
 | 合成驱动 | `backend/harness.mjs`、`backend/synthetic.mjs` | 虚构时钟、身份、作品和模型脚本，仅用于测试与演示 |
 
