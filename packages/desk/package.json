@@ -17,8 +17,8 @@
     "./package.json": "./package.json"
   },
   "bin": {
-    "whale-desk-demo": "./examples/quickstart.mjs",
-    "whale-desk-mcp": "./mcp.mjs"
+    "whale-desk-demo": "examples/quickstart.mjs",
+    "whale-desk-mcp": "mcp.mjs"
   },
   "files": [
     "api.mjs",
