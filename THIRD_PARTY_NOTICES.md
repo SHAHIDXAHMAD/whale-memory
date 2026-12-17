@@ -72,6 +72,38 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+### LongMemEval
+
+- 来源：<https://github.com/xiaowu0162/LongMemEval>（MIT）。
+- 用在哪：`tools/lib/longmemeval-metrics.mjs` 的 `dcg`、`ndcgAny`、`evaluateRetrieval`，从官方 `src/retrieval/eval_utils.py` 的同名公式移植；`tools/lib/longmemeval-corpus.mjs` 的会话正文和 `answer`/`noans` 处理对应官方 `process_item_flat_index`。
+- 改了什么：Python/NumPy 改写为无依赖 JavaScript；输出从位置参数元组改为带指标名的对象。公式、k 截断和理想 DCG 口径不变。
+- 数据集不随仓库分发。报告只记录本地数据文件的 SHA-256 和聚合指标。
+- 验证它的测试：`tests/eval-longmemeval.test.mjs`。
+
+```
+MIT License
+
+Copyright (c) 2024 Di Wu
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## 只参考了做法，没有取代码
 
 这一类只看过项目的 README，源码没有打开过，也没有复制任何一行；实现是照 README 里描述的做法自己写的。

@@ -2,6 +2,12 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### Added
+
+- LongMemEval 召回评测 `tools/eval-longmemeval.mjs`：在公开基准 LongMemEval 上按会话粒度量召回。指标照官方（`recall_any@k`、`recall_all@k`、`ndcg_any@k`），量四种排序（只看排序的 `bm25`、`fusion`，以及默认召回和 `hybrid`），另报空返回率和首位错率，支持 `dev` / `holdout` 分组和分层抽样；不联网、不调模型。配套 `tools/longmemeval-to-jsonl.mjs`（把官方大 JSON 流式转成一行一题）和 `tools/render-longmemeval-report.mjs`（报告表格由结果 JSON 生成）。结果和复现步骤见 [docs/reports/longmemeval-zh.md](docs/reports/longmemeval-zh.md)。npm 包没有变化。
+
 ## [0.42.0] - 2026-12-16
 
 ### Added
