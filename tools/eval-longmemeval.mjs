@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline'
+import { once } from 'node:events'
 import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import * as exp from '../packages/core/lib/self-experience.js'
@@ -112,7 +113,12 @@ export async function* readJsonl(file, shouldRead = () => true) {
     }
   } finally {
     rl.close()
-    input.destroy()
+    // 等文件句柄真正关掉再返回：Windows 上句柄没放开时，调用方紧接着删目录会失败（ENOTEMPTY）
+    if (!input.closed) {
+      const closed = once(input, 'close').catch(() => {})
+      input.destroy()
+      await closed
+    }
   }
 }
 

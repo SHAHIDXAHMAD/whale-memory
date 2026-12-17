@@ -322,7 +322,8 @@ test('LongMemEval 命令行：零指标分母在普通输出显示 N/A，JSON �
 
 test('LongMemEval 命令行：--limit 1 不读取解析第二题，提前停止和解析失败都销毁流', async (t) => {
   const dir = tmpDir('whale-longmemeval-limit-')
-  t.after(() => safeRemove(dir))
+  // Windows 上文件句柄释放有延迟，删目录给几次重试
+  t.after(() => safeRemove(dir, { maxRetries: 5, retryDelay: 100 }))
   const input = path.join(dir, 'limit.jsonl')
   fs.writeFileSync(input, JSON.stringify(fixture[0]) + '\n{bad\n')
   const res = runEval(input, ['--rankers', 'bm25', '--limit', '1', '--json'])
@@ -344,6 +345,7 @@ test('LongMemEval 命令行：--limit 1 不读取解析第二题，提前停止�
     fs.createReadStream = originalCreate
   }
   assert.equal(stream.destroyed, true, '提前停止后底层 ReadStream 已销毁')
+  assert.equal(stream.closed, true, '提前停止后文件句柄已真正关闭')
 
   fs.createReadStream = (...args) => {
     stream = originalCreate(...args)
@@ -357,6 +359,7 @@ test('LongMemEval 命令行：--limit 1 不读取解析第二题，提前停止�
     fs.createReadStream = originalCreate
   }
   assert.equal(stream.destroyed, true, '解析失败后底层 ReadStream 已销毁')
+  assert.equal(stream.closed, true, '解析失败后文件句柄已真正关闭')
 })
 
 test('LongMemEval 分组：question_id 哈希首位分 dev/holdout，all 不丢题', (t) => {
