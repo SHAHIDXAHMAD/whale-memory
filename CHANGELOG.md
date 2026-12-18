@@ -8,6 +8,13 @@
 
 - LongMemEval 召回评测 `tools/eval-longmemeval.mjs`：在公开基准 LongMemEval 上按会话粒度量召回。指标照官方（`recall_any@k`、`recall_all@k`、`ndcg_any@k`），量四种排序（只看排序的 `bm25`、`fusion`，以及默认召回和 `hybrid`），另报空返回率和首位错率，支持 `dev` / `holdout` 分组和分层抽样；不联网、不调模型。配套 `tools/longmemeval-to-jsonl.mjs`（把官方大 JSON 流式转成一行一题）和 `tools/render-longmemeval-report.mjs`（报告表格由结果 JSON 生成）。结果和复现步骤见 [docs/reports/longmemeval-zh.md](docs/reports/longmemeval-zh.md)。npm 包没有变化。
 
+### Changed
+
+- MCP `memory_recall` 的查空提示 `note` 现在跟着语言设置走（`--lang`、`WHALE_LANG` 或系统语言），以前英文环境拿到的也是中文。提示只说这次没找到相关的经历，可以说不确定或请对方补充，但不要编造：只回一个空列表时，作答模型可能自己编出一段经历。工具说明里讲查空的那句也改成同样的意思。
+- `memory_recall` 带 `limit: 0` 时不再返回 `note`，因为那是调用方要零条，不是没找到。开了 `candidates`、只有候选没有正式命中时，`note` 换成「没有确认匹配，先核对候选原文」；候选为空时不再返回 `candidateNote`。
+- `memory_waking` 没有可提醒内容时的 `note` 也跟着语言设置走。
+- 兼容：中文普通查空的 `note` 里仍有「没有找到相关的经历」这半句，但现在以「这次」开头，按开头匹配或整句比较的调用方会失效；只有候选时的 `note` 也换了。召回有没有结果请看 `items`、`candidates` 和请求的 `limit`，醒来有没有内容请看 `block`，不要依赖 `note` 的文字。
+
 ## [0.42.0] - 2026-12-16
 
 ### Added

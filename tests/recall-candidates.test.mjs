@@ -76,8 +76,12 @@ test('candidate gate, ordering, cap, and MCP opt-in contract', t => {
     const normal = tool.run({ query })
     assert.deepEqual(normal, tool.run({ query, candidates: false }))
     assert.deepEqual(Object.keys(normal), ['ok','items','note'])
-    const { candidates: c, candidateNote, ...rest } = tool.run({ query, candidates: true })
-    assert.deepEqual(rest, normal)
+    const { candidates: c, candidateNote, note, ...rest } = tool.run({ query, candidates: true })
+    const { note: normalNote, ...normalRest } = normal
+    assert.deepEqual(rest, normalRest)
+    // 开了候选、只有候选没有正式命中时，note 换成「先核对候选原文」那句；其余字段跟不开候选时一样
+    assert.notEqual(note, normalNote)
+    assert.match(note, lang === 'en' ? /no confirmed matches/ : /没有确认匹配/)
     assert.deepEqual(c, candidates.slice(0,3))
     assert.match(candidateNote, /memory_read/)
   }

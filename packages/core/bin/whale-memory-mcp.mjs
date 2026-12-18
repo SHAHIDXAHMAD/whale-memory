@@ -118,6 +118,19 @@ export const imaginedOffTool = () => ({
 // 想象抽屉工具的说明：一句事实，不引导。改它要同时改测试（tests/imagined.test.mjs）
 export const IMAGINED_TOOL_DESCRIPTION = 'Keep the futures you imagine: what you hope for, what you fear, what you just wonder about. leave = write one down, list = open and look, letgo = let it go. It never comes up by itself; you have to open it. Nothing in it can show that something happened. The text is stored as plain text on this machine. Something you let go of is hidden by default but still there when you list all. Single items cannot be deleted yet.（放你想象的以后：盼的、怕的、随便想想的。leave=写下，list=打开看，letgo=放下。不会自己出现，要你自己打开；不能拿来证明事情发生过。原文以明文存在本机；放下后默认不显示，查看全部时还在；目前不能单条删除。）'
 
+// memory_recall 查空时给模型的话。英文那句在 LongMemEval 的 335 道查空题上比较过四种写法：采用这版后，
+// 23 道拒答题全部答对，25 道偏好题里有 20 道仍给出一般性建议（更强硬的「none means none」写法只有 14 道）。
+// 中文按英文翻译，没有单独评测。改它要同时改测试（tests/empty-recall-note.test.mjs）
+export const EMPTY_RECALL_NOTE = Object.freeze({
+  en: "This search found no matching experiences. You can say you're unsure or ask for more context. Don't invent details.",
+  zh: '这次没有找到相关的经历。可以说不确定，或者请对方补充，但不要编造。'
+})
+// 没有正式命中、只有字面相关的候选时：先核对候选原文，别把候选当成确认过的经历
+export const CANDIDATES_ONLY_NOTE = Object.freeze({
+  en: "This search found no confirmed matches. The candidates only share wording; check their sources before using them. Don't invent details.",
+  zh: '这次没有确认匹配的经历。候选只是字面相关，先核对原文再用，不要编造细节。'
+})
+
 export function buildTools(cfg) {
   const M = cfg.mem
   const tools = [
@@ -129,7 +142,7 @@ export function buildTools(cfg) {
     },
     {
       name: 'memory_recall', title: '想起', annotations: READ,
-      description: 'Recall your own experiences. For paraphrases choose hybrid. For follow-ups supply the previous topic as context. An empty result means this search found nothing: none means none, do not make anything up. Sealed experiences are never recalled. Empty queries list recent experiences only with the literal ranker. Optional candidates are unconfirmed textual matches; read their sources before using them.（从自己的经历里回想。换说法可用 hybrid，追问可带上一轮的话题。查空不要编。封存的经历不召回。字面检索时空查询列出最近几条。可选候选只表示字面相关，使用前请翻原文核实。）',
+      description: 'Recall your own experiences. For paraphrases choose hybrid. For follow-ups supply the previous topic as context. An empty result means this search found nothing: you can say you are unsure or ask for more context, but do not invent details. Sealed experiences are never recalled. Empty queries list recent experiences only with the literal ranker. Optional candidates are unconfirmed textual matches; read their sources before using them.（从自己的经历里回想。换说法可用 hybrid，追问可带上一轮的话题。查空只说明这次没找到：可以说不确定或请对方补充，但不要编。封存的经历不召回。字面检索时空查询列出最近几条。可选候选只表示字面相关，使用前请翻原文核实。）',
       inputSchema: S({
         query: str('想找什么，一句话'), candidates: { type: 'boolean', description: '附上字面相关、尚待查证的记录' }, excerptChars: { type: 'integer', minimum: 80, description: '每段原文的节选字数' }, limit: num('最多几条，默认 3'),
         mode: { type: 'string', enum: ['strict', 'loose'], description: '字面检索的门槛，默认 strict' },
@@ -151,13 +164,20 @@ export function buildTools(cfg) {
         const options = { limit: n, mode, asOf: a.asOf || null, ranker, context: a.context }
         const related = a.candidates ? recallWithCandidates(M, query, { ...options, includeSealed: a.includeSealed }) : null
         const rows = n === 0 ? [] : related?.hits ?? exp.recall(M, query, options)
+        const candidates = related?.candidates ?? []
+        // 查空时的 note 跟着 lang 走：只说「这次」没找到，可以说不确定、请对方补充，但不要编。
+        // 只回一个空列表时，作答模型可能自己编出一段经历（LongMemEval 端到端实验里抽查到过）。
+        // limit: 0 是调用方要零条，不是没找到，不带 note；没有正式命中但有候选时，提示先核对候选原文。
+        const lang = cfg.lang === 'en' ? 'en' : 'zh'
+        const note = n === 0 || rows.length ? null : (candidates.length ? CANDIDATES_ONLY_NOTE : EMPTY_RECALL_NOTE)[lang]
         return { ok: true, ...(a.asOf ? { asOf: a.asOf } : {}), items: rows.map((r) => ({
           id: r.id, day: r.day, weight: r.weight, ...(r.hybridEvidence ? { evidence: r.hybridEvidence } : {}),
           text: exp.renderTwoPart(r, { lang: cfg.lang, excerpt: a.excerptChars === undefined ? undefined : { query: a.query || '', maxChars: a.excerptChars } })
-        })), ...(rows.length ? {} : { note: '没有找到相关的经历。' }),
-          ...(related ? { candidates: related.candidates, candidateNote: cfg.lang === 'en'
+        })), ...(note ? { note } : {}),
+          // 候选为空时不再附「这些记录字面相关」那句说明
+          ...(related ? { candidates, ...(candidates.length ? { candidateNote: cfg.lang === 'en'
             ? 'These records share wording with the query. The event is unconfirmed. Use only details supported by the original; use memory_read with the id to check.'
-            : '这些只是字面上沾边的记录，没确认就是你问的那件事。只有原文明确写到的才能说；需要时用 memory_read 按 id 看全文。' } : {}) }
+            : '这些只是字面上沾边的记录，没确认就是你问的那件事。只有原文明确写到的才能说；需要时用 memory_read 按 id 看全文。' } : {}) } : {}) }
       }
     },
     {
@@ -212,7 +232,9 @@ export function buildTools(cfg) {
       run: (a) => {
         const block = waking.buildWakingBlock(cfg.data, OWNER_KEY, { lang: cfg.lang })
         if (block && a.peek !== true && !cfg.readonly) waking.consumeWaking(cfg.data, OWNER_KEY)   // 只读模式只看不占用
-        return { ok: true, block: block || '', ...(block ? {} : { note: '今天已经醒来过了，或者没有要提醒的。' }) }
+        return { ok: true, block: block || '', ...(block ? {} : { note: cfg.lang === 'en'
+          ? 'You have already woken up today, or there is nothing to remind you of.'
+          : '今天已经醒来过了，或者没有要提醒的。' }) }
       }
     }
   ]

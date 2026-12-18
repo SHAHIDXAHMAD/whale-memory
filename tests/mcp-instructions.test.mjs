@@ -19,5 +19,8 @@ test('tools/list 里 recall 的描述写明空结果不代表同意', () => {
   const handle = createServer(cfg)
   const res = handle({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} })
   const recall = res.result.tools.find((x) => x.name === 'memory_recall')
-  assert.ok(recall.description.includes('none means none'))
+  // 只说「这次」没找到；可以说不确定或请对方补充，但不要编（跟查空时的 note 同一个意思）
+  assert.ok(recall.description.includes('this search found nothing'))
+  assert.ok(recall.description.includes('do not invent details'))
+  assert.ok(recall.description.includes('查空只说明这次没找到'))
 })
