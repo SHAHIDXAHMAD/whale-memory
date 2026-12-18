@@ -44,6 +44,7 @@ function parseArgs(argv) {
       throw new Error(`未知参数：${arg}\n${usage()}`)
     }
     const key = match[1]
+    if (key === 'data' && out.data !== undefined) throw new Error('--data 只能指定一次；LongMemEval 只支持一个输入文件')
     const value = match[2] !== undefined ? match[2] : argv[++i]
     if (value === undefined || value.startsWith('--')) throw new Error(`--${key} 缺参数`)
     out[key] = value

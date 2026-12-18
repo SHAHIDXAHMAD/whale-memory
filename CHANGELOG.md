@@ -6,6 +6,7 @@
 
 ### Added
 
+- LoCoMo 召回评测 `tools/eval-locomo.mjs`：完整评测 10 段英文多人对话，按会话量 `recall_any@k`、`recall_all@k` 和 `ndcg_any@k`，支持 `bm25`、`fusion`、默认召回与 `hybrid`；对抗题单独报空返回率，异常证据单独计数。配套报告生成器和实测结果见 [docs/reports/locomo-zh.md](docs/reports/locomo-zh.md)。评测不联网、不调模型；CC BY-NC 4.0 数据不随仓库分发。
 - LongMemEval 召回评测 `tools/eval-longmemeval.mjs`：在公开基准 LongMemEval 上按会话粒度量召回。指标照官方（`recall_any@k`、`recall_all@k`、`ndcg_any@k`），量四种排序（只看排序的 `bm25`、`fusion`，以及默认召回和 `hybrid`），另报空返回率和首位错率，支持 `dev` / `holdout` 分组和分层抽样；不联网、不调模型。配套 `tools/longmemeval-to-jsonl.mjs`（把官方大 JSON 流式转成一行一题）和 `tools/render-longmemeval-report.mjs`（报告表格由结果 JSON 生成）。结果和复现步骤见 [docs/reports/longmemeval-zh.md](docs/reports/longmemeval-zh.md)。npm 包没有变化。
 
 ### Changed

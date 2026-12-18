@@ -1,9 +1,10 @@
 # 第三方声明
 
-whale-memory 自身的许可见根目录的 [LICENSE](LICENSE)（MIT）。这个文件登记从别的项目取来的东西，分两类：
+whale-memory 自身的许可见根目录的 [LICENSE](LICENSE)（MIT）。这个文件登记从别的项目取来的东西和仅用于外部评测的数据集，分三类：
 
 - **取了代码或直接移植**：附上完整的许可文本。许可证要求这样做，也让每个用这个包的人知道来源。
 - **只参考了做法，没有取代码**：列出来是为了让来源查得清。许可证不要求，是我们自己的规矩。
+- **仅用于外部评测的数据集**：不随仓库分发，只记录来源、许可证、用途和验证方式。
 
 ## 取了代码或直接移植
 
@@ -113,5 +114,15 @@ SOFTWARE.
 | [SuperLocalMemory](https://github.com/qualixar/superlocalmemory) | AGPL-3.0-or-later | README 里的按客户端选择工具集 | `packages/core/bin/whale-memory-mcp.mjs` 精简档 |
 | [Mnemosyne](https://github.com/mnemosyne-oss/mnemosyne) | MIT | README 里的变更前预览 | `packages/core/lib/self-experience.js`、`packages/core/lib/seal-events.js` 及 CLI、MCP 封存入口 |
 | [aiduMEI](https://github.com/monkey2jack/aiduMEI) | MIT | 同一个工具用同样的参数连续失败时，在回执里提醒。它的做法是拦下，这里只提醒。另参考 README 的最近宿主写入时间，在已认证 HTTP 指标中记录本实例的新增经历时间 | `packages/core/bin/whale-memory-mcp.mjs`、`packages/core/bin/whale-memory-serve.mjs` |
+
+## 仅用于外部评测的数据集
+
+### LoCoMo
+
+- 来源：<https://github.com/snap-research/locomo>，数据许可证为 **CC BY-NC 4.0**。
+- 用在哪：`tools/eval-locomo.mjs` 的会话召回评测；题型编号对照官方 `evaluation.py`，指标实现复用本仓库的 LongMemEval 指标函数，没有移植 LoCoMo 的作答评分代码。
+- 数据只用于内部评测，不随仓库分发，也不进入测试夹具。测试使用自行编写的虚构 LoCoMo 格式数据；结果 JSON 和报告只保存输入文件名、字节数、SHA-256 与聚合统计。
+- 许可证全文：<https://creativecommons.org/licenses/by-nc/4.0/legalcode>。
+- 验证它的测试：`tests/eval-locomo.test.mjs`。
 
 AGPL、自定义许可和没有许可证的项目，源码没有下载过，也没有打开过。

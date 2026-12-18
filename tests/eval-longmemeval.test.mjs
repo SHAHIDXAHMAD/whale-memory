@@ -278,6 +278,30 @@ function inventedQuestion(id, docs, type = 'single-session-user') {
   }
 }
 
+test('LongMemEval 命令行：重复 --data 立即报错，两个输入文件都保持原样', (t) => {
+  const dir = tmpDir('whale-longmemeval-duplicate-data-')
+  t.after(() => safeRemove(dir))
+  const first = path.join(dir, 'first.jsonl')
+  const second = path.join(dir, 'second.jsonl')
+  writeJsonl(first, [fixture[0]])
+  writeJsonl(second, [fixture[1]])
+  const beforeFirst = fs.readFileSync(first, 'utf8')
+  const beforeSecond = fs.readFileSync(second, 'utf8')
+  const script = path.join(root, 'tools/eval-longmemeval.mjs')
+  for (const args of [
+    ['--data', first, '--data', second],
+    [`--data=${first}`, `--data=${second}`],
+    ['--data', first, `--data=${second}`],
+    [`--data=${first}`, '--data', second]
+  ]) {
+    const res = spawnSync(process.execPath, [script, ...args, '--out', first, '--rankers', 'bm25'], { encoding: 'utf8', timeout: 30000 })
+    assert.notEqual(res.status, 0)
+    assert.match(res.stderr, /--data 只能指定一次/)
+    assert.equal(fs.readFileSync(first, 'utf8'), beforeFirst)
+    assert.equal(fs.readFileSync(second, 'utf8'), beforeSecond)
+  }
+})
+
 test('LongMemEval 命令行：拒绝覆盖输入，包括规范化路径、符号链接和硬链接', (t) => {
   const dir = tmpDir('whale-longmemeval-path-')
   t.after(() => safeRemove(dir))
