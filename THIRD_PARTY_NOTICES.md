@@ -115,6 +115,8 @@ SOFTWARE.
 | [Mnemosyne](https://github.com/mnemosyne-oss/mnemosyne) | MIT | README 里的变更前预览 | `packages/core/lib/self-experience.js`、`packages/core/lib/seal-events.js` 及 CLI、MCP 封存入口 |
 | [aiduMEI](https://github.com/monkey2jack/aiduMEI) | MIT | 同一个工具用同样的参数连续失败时，在回执里提醒。它的做法是拦下，这里只提醒。另参考 README 的最近宿主写入时间，在已认证 HTTP 指标中记录本实例的新增经历时间 | `packages/core/bin/whale-memory-mcp.mjs`、`packages/core/bin/whale-memory-serve.mjs` |
 
+AGPL、自定义许可和没有许可证的项目，源码没有下载过，也没有打开过。
+
 ## 仅用于外部评测的数据集
 
 ### LoCoMo
@@ -125,4 +127,33 @@ SOFTWARE.
 - 许可证全文：<https://creativecommons.org/licenses/by-nc/4.0/legalcode>。
 - 验证它的测试：`tests/eval-locomo.test.mjs`。
 
-AGPL、自定义许可和没有许可证的项目，源码没有下载过，也没有打开过。
+### pa-mem-bench
+
+- 来源：<https://github.com/Tobi1chi/pa-mem-bench>（MIT）。
+- 用在哪：`tools/eval-pa-mem-bench.mjs` 读取它的 `seedFacts` / `cases` 数据格式和本地数据，做中文事实召回评测。
+- 没有移植它的评测代码。数据不复制进本仓库，也不随仓库分发；结果只保留聚合指标、文件名、字节数和 SHA-256。
+- 验证它的测试：`tests/eval-pa-mem-bench.test.mjs`，测试数据全部是另行编写的虚构中文小集。
+
+```
+MIT License
+
+Copyright (c) 2026 pa-mem contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

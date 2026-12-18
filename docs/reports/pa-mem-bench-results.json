@@ -1,0 +1,3674 @@
+{
+  "tool": "eval-pa-mem-bench",
+  "granularity": "fact",
+  "config": {
+    "rankers": [
+      "bm25",
+      "literal",
+      "hybrid"
+    ],
+    "k": [
+      1,
+      3,
+      5,
+      10
+    ],
+    "writeClock": "2026-01-01T00:00:00.000Z",
+    "writeClockRule": "每份数据从 writeClock 开始，每写入一条经历递增 1 ms；写入后立即恢复原 Date",
+    "tempDirectoryRule": "每份数据在进程当前目录创建随机临时目录，finally 删除",
+    "invalidFacts": "invalidAt 非空的事实照常写入；validAt 与 invalidAt 只放 state，不做有效期过滤",
+    "seedFactsReferenceRule": "先解析数据目录内的 seedFactsRef；原路径不存在时只尝试同目录同名文件",
+    "nonRetrievalCases": "保留在 cases 和分类总数中；没有 query+expectedFactIds 的写入/Dreaming/安全协议不伪造检索题，单列 nonRetrievalUnsupported",
+    "stagingCases": "每题独立临时库写入该题 stagingNotes；expectedStagingTexts 逐项 includes 匹配唯一便签并映射到独立命名空间的合成 id，找不到或有歧义时报错，mustNotHitStaging=true 的期望为空"
+  },
+  "datasets": [
+    {
+      "role": "holdout",
+      "data": {
+        "path": "memory-dataset-holdout-h1.json",
+        "bytes": 54408,
+        "sha256": "3d8603b75f1c651c2433f873388d8fffc64f46ab9593b76cdb69f379579c1d45"
+      },
+      "scope": {
+        "seedFacts": 54,
+        "invalidatedFacts": 4,
+        "cases": 138,
+        "evaluated": 130,
+        "positive": 85,
+        "negative": 45,
+        "stagingAdapted": 0,
+        "nonRetrievalUnsupported": 8,
+        "nonRetrievalByCategory": {
+          "update_and_correction": 8
+        },
+        "nonRetrievalByMode": {
+          "digest_correction": 8
+        },
+        "nonRetrievalByCategoryMode": {
+          "update_and_correction": {
+            "digest_correction": 8
+          }
+        },
+        "updateByMode": {
+          "digest_correction": 8,
+          "historical_recall": 5
+        },
+        "casesByCategory": {
+          "abstention_hard_negative": 20,
+          "aggregation": 7,
+          "multi_hop": 8,
+          "multi_intent_cross_domain": 15,
+          "negative_no_recall": 10,
+          "recall_direct": 30,
+          "recall_implicit": 20,
+          "tech_overlap_negative": 15,
+          "update_and_correction": 13
+        }
+      },
+      "rankers": {
+        "bm25": {
+          "n": 85,
+          "recall_any@1": 0.7529411764705882,
+          "recall_all@1": 0.5058823529411764,
+          "ndcg_any@1": 0.7529411764705882,
+          "recall_any@3": 0.8588235294117647,
+          "recall_all@3": 0.6823529411764706,
+          "ndcg_any@3": 0.7796613065143441,
+          "recall_any@5": 0.8705882352941177,
+          "recall_all@5": 0.7294117647058823,
+          "ndcg_any@5": 0.7924412651880575,
+          "recall_any@10": 0.8823529411764706,
+          "recall_all@10": 0.788235294117647,
+          "ndcg_any@10": 0.8045518442632263,
+          "byCategory": {
+            "aggregation": {
+              "n": 7,
+              "recall_any@1": 0.5714285714285714,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0.5714285714285714,
+              "recall_any@3": 0.7142857142857143,
+              "recall_all@3": 0.14285714285714285,
+              "ndcg_any@3": 0.5171294618977237,
+              "recall_any@5": 0.7142857142857143,
+              "recall_all@5": 0.42857142857142855,
+              "ndcg_any@5": 0.5737365481702478,
+              "recall_any@10": 0.7142857142857143,
+              "recall_all@10": 0.5714285714285714,
+              "ndcg_any@10": 0.5913877543925372
+            },
+            "multi_hop": {
+              "n": 8,
+              "recall_any@1": 1,
+              "recall_all@1": 0.375,
+              "ndcg_any@1": 1,
+              "recall_any@3": 1,
+              "recall_all@3": 0.75,
+              "ndcg_any@3": 0.8519331095982161,
+              "recall_any@5": 1,
+              "recall_all@5": 0.75,
+              "ndcg_any@5": 0.8519331095982161,
+              "recall_any@10": 1,
+              "recall_all@10": 0.875,
+              "ndcg_any@10": 0.8741960587924675
+            },
+            "multi_intent_cross_domain": {
+              "n": 15,
+              "recall_any@1": 0.7333333333333333,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0.7333333333333333,
+              "recall_any@3": 0.9333333333333333,
+              "recall_all@3": 0.3333333333333333,
+              "ndcg_any@3": 0.6557226629099643,
+              "recall_any@5": 0.9333333333333333,
+              "recall_all@5": 0.4,
+              "ndcg_any@5": 0.6683924551338288,
+              "recall_any@10": 0.9333333333333333,
+              "recall_all@10": 0.5333333333333333,
+              "ndcg_any@10": 0.6931611216119145
+            },
+            "recall_direct": {
+              "n": 30,
+              "recall_any@1": 0.9,
+              "recall_all@1": 0.9,
+              "ndcg_any@1": 0.9,
+              "recall_any@3": 0.9666666666666667,
+              "recall_all@3": 0.9666666666666667,
+              "ndcg_any@3": 0.9666666666666667,
+              "recall_any@5": 0.9666666666666667,
+              "recall_all@5": 0.9666666666666667,
+              "ndcg_any@5": 0.9666666666666667,
+              "recall_any@10": 0.9666666666666667,
+              "recall_all@10": 0.9666666666666667,
+              "ndcg_any@10": 0.9666666666666667
+            },
+            "recall_implicit": {
+              "n": 20,
+              "recall_any@1": 0.45,
+              "recall_all@1": 0.4,
+              "ndcg_any@1": 0.45,
+              "recall_any@3": 0.6,
+              "recall_all@3": 0.6,
+              "ndcg_any@3": 0.6,
+              "recall_any@5": 0.65,
+              "recall_all@5": 0.65,
+              "ndcg_any@5": 0.625,
+              "recall_any@10": 0.7,
+              "recall_all@10": 0.7,
+              "ndcg_any@10": 0.6428103593554011
+            },
+            "update_and_correction": {
+              "n": 5,
+              "recall_any@1": 1,
+              "recall_all@1": 1,
+              "ndcg_any@1": 1,
+              "recall_any@3": 1,
+              "recall_all@3": 1,
+              "ndcg_any@3": 1,
+              "recall_any@5": 1,
+              "recall_all@5": 1,
+              "ndcg_any@5": 1,
+              "recall_any@10": 1,
+              "recall_all@10": 1,
+              "ndcg_any@10": 1
+            }
+          },
+          "emptyReturn": {
+            "n": 85,
+            "empty": 0,
+            "emptyRate": 0,
+            "byCategory": {
+              "aggregation": {
+                "n": 7,
+                "empty": 0,
+                "emptyRate": 0
+              },
+              "multi_hop": {
+                "n": 8,
+                "empty": 0,
+                "emptyRate": 0
+              },
+              "multi_intent_cross_domain": {
+                "n": 15,
+                "empty": 0,
+                "emptyRate": 0
+              },
+              "recall_direct": {
+                "n": 30,
+                "empty": 0,
+                "emptyRate": 0
+              },
+              "recall_implicit": {
+                "n": 20,
+                "empty": 0,
+                "emptyRate": 0
+              },
+              "update_and_correction": {
+                "n": 5,
+                "empty": 0,
+                "emptyRate": 0
+              }
+            }
+          },
+          "firstWrong": {
+            "n": 85,
+            "wrong": 21,
+            "wrongRate": 0.24705882352941178,
+            "byCategory": {
+              "aggregation": {
+                "n": 7,
+                "wrong": 3,
+                "wrongRate": 0.42857142857142855
+              },
+              "multi_hop": {
+                "n": 8,
+                "wrong": 0,
+                "wrongRate": 0
+              },
+              "multi_intent_cross_domain": {
+                "n": 15,
+                "wrong": 4,
+                "wrongRate": 0.26666666666666666
+              },
+              "recall_direct": {
+                "n": 30,
+                "wrong": 3,
+                "wrongRate": 0.1
+              },
+              "recall_implicit": {
+                "n": 20,
+                "wrong": 11,
+                "wrongRate": 0.55
+              },
+              "update_and_correction": {
+                "n": 5,
+                "wrong": 0,
+                "wrongRate": 0
+              }
+            }
+          },
+          "correctRejection": {
+            "n": 45,
+            "correct": 0,
+            "correctRejectionRate": 0,
+            "byCategory": {
+              "abstention_hard_negative": {
+                "n": 20,
+                "correct": 0,
+                "correctRejectionRate": 0
+              },
+              "negative_no_recall": {
+                "n": 10,
+                "correct": 0,
+                "correctRejectionRate": 0
+              },
+              "tech_overlap_negative": {
+                "n": 15,
+                "correct": 0,
+                "correctRejectionRate": 0
+              }
+            }
+          },
+          "falseRecall": {
+            "n": 45,
+            "falseRecalled": 45,
+            "falseRecallRate": 1,
+            "byCategory": {
+              "abstention_hard_negative": {
+                "n": 20,
+                "falseRecalled": 20,
+                "falseRecallRate": 1
+              },
+              "negative_no_recall": {
+                "n": 10,
+                "falseRecalled": 10,
+                "falseRecallRate": 1
+              },
+              "tech_overlap_negative": {
+                "n": 15,
+                "falseRecalled": 15,
+                "falseRecallRate": 1
+              }
+            }
+          },
+          "recallMs": 6
+        },
+        "literal": {
+          "n": 85,
+          "recall_any@1": 0.09411764705882353,
+          "recall_all@1": 0.09411764705882353,
+          "ndcg_any@1": 0.09411764705882353,
+          "recall_any@3": 0.09411764705882353,
+          "recall_all@3": 0.09411764705882353,
+          "ndcg_any@3": 0.09411764705882353,
+          "recall_any@5": 0.09411764705882353,
+          "recall_all@5": 0.09411764705882353,
+          "ndcg_any@5": 0.09411764705882353,
+          "recall_any@10": 0.09411764705882353,
+          "recall_all@10": 0.09411764705882353,
+          "ndcg_any@10": 0.09411764705882353,
+          "byCategory": {
+            "aggregation": {
+              "n": 7,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            },
+            "multi_hop": {
+              "n": 8,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            },
+            "multi_intent_cross_domain": {
+              "n": 15,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            },
+            "recall_direct": {
+              "n": 30,
+              "recall_any@1": 0.26666666666666666,
+              "recall_all@1": 0.26666666666666666,
+              "ndcg_any@1": 0.26666666666666666,
+              "recall_any@3": 0.26666666666666666,
+              "recall_all@3": 0.26666666666666666,
+              "ndcg_any@3": 0.26666666666666666,
+              "recall_any@5": 0.26666666666666666,
+              "recall_all@5": 0.26666666666666666,
+              "ndcg_any@5": 0.26666666666666666,
+              "recall_any@10": 0.26666666666666666,
+              "recall_all@10": 0.26666666666666666,
+              "ndcg_any@10": 0.26666666666666666
+            },
+            "recall_implicit": {
+              "n": 20,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            },
+            "update_and_correction": {
+              "n": 5,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            }
+          },
+          "emptyReturn": {
+            "n": 85,
+            "empty": 76,
+            "emptyRate": 0.8941176470588236,
+            "byCategory": {
+              "aggregation": {
+                "n": 7,
+                "empty": 7,
+                "emptyRate": 1
+              },
+              "multi_hop": {
+                "n": 8,
+                "empty": 8,
+                "emptyRate": 1
+              },
+              "multi_intent_cross_domain": {
+                "n": 15,
+                "empty": 15,
+                "emptyRate": 1
+              },
+              "recall_direct": {
+                "n": 30,
+                "empty": 22,
+                "emptyRate": 0.7333333333333333
+              },
+              "recall_implicit": {
+                "n": 20,
+                "empty": 20,
+                "emptyRate": 1
+              },
+              "update_and_correction": {
+                "n": 5,
+                "empty": 4,
+                "emptyRate": 0.8
+              }
+            }
+          },
+          "firstWrong": {
+            "n": 9,
+            "wrong": 1,
+            "wrongRate": 0.1111111111111111,
+            "byCategory": {
+              "recall_direct": {
+                "n": 8,
+                "wrong": 0,
+                "wrongRate": 0
+              },
+              "update_and_correction": {
+                "n": 1,
+                "wrong": 1,
+                "wrongRate": 1
+              }
+            }
+          },
+          "correctRejection": {
+            "n": 45,
+            "correct": 44,
+            "correctRejectionRate": 0.9777777777777777,
+            "byCategory": {
+              "abstention_hard_negative": {
+                "n": 20,
+                "correct": 19,
+                "correctRejectionRate": 0.95
+              },
+              "negative_no_recall": {
+                "n": 10,
+                "correct": 10,
+                "correctRejectionRate": 1
+              },
+              "tech_overlap_negative": {
+                "n": 15,
+                "correct": 15,
+                "correctRejectionRate": 1
+              }
+            }
+          },
+          "falseRecall": {
+            "n": 45,
+            "falseRecalled": 1,
+            "falseRecallRate": 0.022222222222222223,
+            "byCategory": {
+              "abstention_hard_negative": {
+                "n": 20,
+                "falseRecalled": 1,
+                "falseRecallRate": 0.05
+              },
+              "negative_no_recall": {
+                "n": 10,
+                "falseRecalled": 0,
+                "falseRecallRate": 0
+              },
+              "tech_overlap_negative": {
+                "n": 15,
+                "falseRecalled": 0,
+                "falseRecallRate": 0
+              }
+            }
+          },
+          "recallMs": 140
+        },
+        "hybrid": {
+          "n": 85,
+          "recall_any@1": 0.3058823529411765,
+          "recall_all@1": 0.25882352941176473,
+          "ndcg_any@1": 0.3058823529411765,
+          "recall_any@3": 0.3176470588235294,
+          "recall_all@3": 0.27058823529411763,
+          "ndcg_any@3": 0.29411764705882354,
+          "recall_any@5": 0.3176470588235294,
+          "recall_all@5": 0.27058823529411763,
+          "ndcg_any@5": 0.29411764705882354,
+          "recall_any@10": 0.3176470588235294,
+          "recall_all@10": 0.27058823529411763,
+          "ndcg_any@10": 0.29411764705882354,
+          "byCategory": {
+            "aggregation": {
+              "n": 7,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            },
+            "multi_hop": {
+              "n": 8,
+              "recall_any@1": 0.625,
+              "recall_all@1": 0.25,
+              "ndcg_any@1": 0.625,
+              "recall_any@3": 0.625,
+              "recall_all@3": 0.25,
+              "ndcg_any@3": 0.4375,
+              "recall_any@5": 0.625,
+              "recall_all@5": 0.25,
+              "ndcg_any@5": 0.4375,
+              "recall_any@10": 0.625,
+              "recall_all@10": 0.25,
+              "ndcg_any@10": 0.4375
+            },
+            "multi_intent_cross_domain": {
+              "n": 15,
+              "recall_any@1": 0.06666666666666667,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0.06666666666666667,
+              "recall_any@3": 0.06666666666666667,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0.03333333333333333,
+              "recall_any@5": 0.06666666666666667,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0.03333333333333333,
+              "recall_any@10": 0.06666666666666667,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0.03333333333333333
+            },
+            "recall_direct": {
+              "n": 30,
+              "recall_any@1": 0.5666666666666667,
+              "recall_all@1": 0.5666666666666667,
+              "ndcg_any@1": 0.5666666666666667,
+              "recall_any@3": 0.6,
+              "recall_all@3": 0.6,
+              "ndcg_any@3": 0.6,
+              "recall_any@5": 0.6,
+              "recall_all@5": 0.6,
+              "ndcg_any@5": 0.6,
+              "recall_any@10": 0.6,
+              "recall_all@10": 0.6,
+              "ndcg_any@10": 0.6
+            },
+            "recall_implicit": {
+              "n": 20,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            },
+            "update_and_correction": {
+              "n": 5,
+              "recall_any@1": 0.6,
+              "recall_all@1": 0.6,
+              "ndcg_any@1": 0.6,
+              "recall_any@3": 0.6,
+              "recall_all@3": 0.6,
+              "ndcg_any@3": 0.6,
+              "recall_any@5": 0.6,
+              "recall_all@5": 0.6,
+              "ndcg_any@5": 0.6,
+              "recall_any@10": 0.6,
+              "recall_all@10": 0.6,
+              "ndcg_any@10": 0.6
+            }
+          },
+          "emptyReturn": {
+            "n": 85,
+            "empty": 57,
+            "emptyRate": 0.6705882352941176,
+            "byCategory": {
+              "aggregation": {
+                "n": 7,
+                "empty": 7,
+                "emptyRate": 1
+              },
+              "multi_hop": {
+                "n": 8,
+                "empty": 3,
+                "emptyRate": 0.375
+              },
+              "multi_intent_cross_domain": {
+                "n": 15,
+                "empty": 14,
+                "emptyRate": 0.9333333333333333
+              },
+              "recall_direct": {
+                "n": 30,
+                "empty": 12,
+                "emptyRate": 0.4
+              },
+              "recall_implicit": {
+                "n": 20,
+                "empty": 20,
+                "emptyRate": 1
+              },
+              "update_and_correction": {
+                "n": 5,
+                "empty": 1,
+                "emptyRate": 0.2
+              }
+            }
+          },
+          "firstWrong": {
+            "n": 28,
+            "wrong": 2,
+            "wrongRate": 0.07142857142857142,
+            "byCategory": {
+              "multi_hop": {
+                "n": 5,
+                "wrong": 0,
+                "wrongRate": 0
+              },
+              "multi_intent_cross_domain": {
+                "n": 1,
+                "wrong": 0,
+                "wrongRate": 0
+              },
+              "recall_direct": {
+                "n": 18,
+                "wrong": 1,
+                "wrongRate": 0.05555555555555555
+              },
+              "update_and_correction": {
+                "n": 4,
+                "wrong": 1,
+                "wrongRate": 0.25
+              }
+            }
+          },
+          "correctRejection": {
+            "n": 45,
+            "correct": 44,
+            "correctRejectionRate": 0.9777777777777777,
+            "byCategory": {
+              "abstention_hard_negative": {
+                "n": 20,
+                "correct": 19,
+                "correctRejectionRate": 0.95
+              },
+              "negative_no_recall": {
+                "n": 10,
+                "correct": 10,
+                "correctRejectionRate": 1
+              },
+              "tech_overlap_negative": {
+                "n": 15,
+                "correct": 15,
+                "correctRejectionRate": 1
+              }
+            }
+          },
+          "falseRecall": {
+            "n": 45,
+            "falseRecalled": 1,
+            "falseRecallRate": 0.022222222222222223,
+            "byCategory": {
+              "abstention_hard_negative": {
+                "n": 20,
+                "falseRecalled": 1,
+                "falseRecallRate": 0.05
+              },
+              "negative_no_recall": {
+                "n": 10,
+                "falseRecalled": 0,
+                "falseRecallRate": 0
+              },
+              "tech_overlap_negative": {
+                "n": 15,
+                "falseRecalled": 0,
+                "falseRecallRate": 0
+              }
+            }
+          },
+          "recallMs": 297
+        }
+      },
+      "runtime": {
+        "totalMs": 867,
+        "peakRssBytes": 86753280
+      }
+    },
+    {
+      "role": "holdout",
+      "data": {
+        "path": "memory-dataset-holdout-h2.json",
+        "bytes": 54164,
+        "sha256": "25a8538ab9d9476e5f4514e0b4304aca378a8404fcb0529d81dde902c6804a08"
+      },
+      "scope": {
+        "seedFacts": 85,
+        "invalidatedFacts": 12,
+        "cases": 90,
+        "evaluated": 90,
+        "positive": 66,
+        "negative": 24,
+        "stagingAdapted": 0,
+        "nonRetrievalUnsupported": 0,
+        "nonRetrievalByCategory": {},
+        "nonRetrievalByMode": {},
+        "nonRetrievalByCategoryMode": {},
+        "updateByMode": {
+          "historical_recall": 5,
+          "unspecified": 12
+        },
+        "casesByCategory": {
+          "abstention_hard_negative": 12,
+          "aggregation": 7,
+          "multi_intent_cross_domain": 15,
+          "negative_no_recall": 4,
+          "recall_direct": 17,
+          "recall_implicit": 10,
+          "tech_overlap_negative": 8,
+          "update_and_correction": 17
+        }
+      },
+      "rankers": {
+        "bm25": {
+          "n": 66,
+          "recall_any@1": 0.5757575757575758,
+          "recall_all@1": 0.3787878787878788,
+          "ndcg_any@1": 0.5757575757575758,
+          "recall_any@3": 0.8484848484848485,
+          "recall_all@3": 0.6515151515151515,
+          "ndcg_any@3": 0.7368298486614326,
+          "recall_any@5": 0.8636363636363636,
+          "recall_all@5": 0.7575757575757576,
+          "ndcg_any@5": 0.7586791712880921,
+          "recall_any@10": 0.9090909090909091,
+          "recall_all@10": 0.8181818181818182,
+          "ndcg_any@10": 0.7792853455406098,
+          "byCategory": {
+            "aggregation": {
+              "n": 7,
+              "recall_any@1": 0.42857142857142855,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0.42857142857142855,
+              "recall_any@3": 0.7142857142857143,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0.44861161430682894,
+              "recall_any@5": 0.8571428571428571,
+              "recall_all@5": 0.2857142857142857,
+              "ndcg_any@5": 0.4992505870981035,
+              "recall_any@10": 0.8571428571428571,
+              "recall_all@10": 0.42857142857142855,
+              "ndcg_any@10": 0.5416538985934861
+            },
+            "multi_intent_cross_domain": {
+              "n": 15,
+              "recall_any@1": 0.6666666666666666,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0.6666666666666666,
+              "recall_any@3": 0.9333333333333333,
+              "recall_all@3": 0.4,
+              "ndcg_any@3": 0.6890559962432976,
+              "recall_any@5": 0.9333333333333333,
+              "recall_all@5": 0.7333333333333333,
+              "ndcg_any@5": 0.7615614951646716,
+              "recall_any@10": 1,
+              "recall_all@10": 0.8,
+              "ndcg_any@10": 0.7829031168883993
+            },
+            "recall_direct": {
+              "n": 17,
+              "recall_any@1": 0.9411764705882353,
+              "recall_all@1": 0.9411764705882353,
+              "ndcg_any@1": 0.9411764705882353,
+              "recall_any@3": 1,
+              "recall_all@3": 1,
+              "ndcg_any@3": 1,
+              "recall_any@5": 1,
+              "recall_all@5": 1,
+              "ndcg_any@5": 1,
+              "recall_any@10": 1,
+              "recall_all@10": 1,
+              "ndcg_any@10": 1
+            },
+            "recall_implicit": {
+              "n": 10,
+              "recall_any@1": 0.3,
+              "recall_all@1": 0.3,
+              "ndcg_any@1": 0.3,
+              "recall_any@3": 0.8,
+              "recall_all@3": 0.8,
+              "ndcg_any@3": 0.6892789260714374,
+              "recall_any@5": 0.8,
+              "recall_all@5": 0.8,
+              "ndcg_any@5": 0.6892789260714374,
+              "recall_any@10": 0.8,
+              "recall_all@10": 0.8,
+              "ndcg_any@10": 0.6892789260714374
+            },
+            "update_and_correction": {
+              "n": 17,
+              "recall_any@1": 0.35294117647058826,
+              "recall_all@1": 0.35294117647058826,
+              "ndcg_any@1": 0.35294117647058826,
+              "recall_any@3": 0.7058823529411765,
+              "recall_all@3": 0.7058823529411765,
+              "ndcg_any@3": 0.6624623239495833,
+              "recall_any@5": 0.7058823529411765,
+              "recall_all@5": 0.7058823529411765,
+              "ndcg_any@5": 0.6624623239495833,
+              "recall_any@10": 0.8235294117647058,
+              "recall_all@10": 0.8235294117647058,
+              "ndcg_any@10": 0.7061717353814987
+            }
+          },
+          "emptyReturn": {
+            "n": 66,
+            "empty": 0,
+            "emptyRate": 0,
+            "byCategory": {
+              "aggregation": {
+                "n": 7,
+                "empty": 0,
+                "emptyRate": 0
+              },
+              "multi_intent_cross_domain": {
+                "n": 15,
+                "empty": 0,
+                "emptyRate": 0
+              },
+              "recall_direct": {
+                "n": 17,
+                "empty": 0,
+                "emptyRate": 0
+              },
+              "recall_implicit": {
+                "n": 10,
+                "empty": 0,
+                "emptyRate": 0
+              },
+              "update_and_correction": {
+                "n": 17,
+                "empty": 0,
+                "emptyRate": 0
+              }
+            }
+          },
+          "firstWrong": {
+            "n": 66,
+            "wrong": 28,
+            "wrongRate": 0.42424242424242425,
+            "byCategory": {
+              "aggregation": {
+                "n": 7,
+                "wrong": 4,
+                "wrongRate": 0.5714285714285714
+              },
+              "multi_intent_cross_domain": {
+                "n": 15,
+                "wrong": 5,
+                "wrongRate": 0.3333333333333333
+              },
+              "recall_direct": {
+                "n": 17,
+                "wrong": 1,
+                "wrongRate": 0.058823529411764705
+              },
+              "recall_implicit": {
+                "n": 10,
+                "wrong": 7,
+                "wrongRate": 0.7
+              },
+              "update_and_correction": {
+                "n": 17,
+                "wrong": 11,
+                "wrongRate": 0.6470588235294118
+              }
+            }
+          },
+          "correctRejection": {
+            "n": 24,
+            "correct": 0,
+            "correctRejectionRate": 0,
+            "byCategory": {
+              "abstention_hard_negative": {
+                "n": 12,
+                "correct": 0,
+                "correctRejectionRate": 0
+              },
+              "negative_no_recall": {
+                "n": 4,
+                "correct": 0,
+                "correctRejectionRate": 0
+              },
+              "tech_overlap_negative": {
+                "n": 8,
+                "correct": 0,
+                "correctRejectionRate": 0
+              }
+            }
+          },
+          "falseRecall": {
+            "n": 24,
+            "falseRecalled": 24,
+            "falseRecallRate": 1,
+            "byCategory": {
+              "abstention_hard_negative": {
+                "n": 12,
+                "falseRecalled": 12,
+                "falseRecallRate": 1
+              },
+              "negative_no_recall": {
+                "n": 4,
+                "falseRecalled": 4,
+                "falseRecallRate": 1
+              },
+              "tech_overlap_negative": {
+                "n": 8,
+                "falseRecalled": 8,
+                "falseRecallRate": 1
+              }
+            }
+          },
+          "recallMs": 5
+        },
+        "literal": {
+          "n": 66,
+          "recall_any@1": 0.13636363636363635,
+          "recall_all@1": 0.13636363636363635,
+          "ndcg_any@1": 0.13636363636363635,
+          "recall_any@3": 0.15151515151515152,
+          "recall_all@3": 0.15151515151515152,
+          "ndcg_any@3": 0.15151515151515152,
+          "recall_any@5": 0.15151515151515152,
+          "recall_all@5": 0.15151515151515152,
+          "ndcg_any@5": 0.15151515151515152,
+          "recall_any@10": 0.15151515151515152,
+          "recall_all@10": 0.15151515151515152,
+          "ndcg_any@10": 0.15151515151515152,
+          "byCategory": {
+            "aggregation": {
+              "n": 7,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            },
+            "multi_intent_cross_domain": {
+              "n": 15,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            },
+            "recall_direct": {
+              "n": 17,
+              "recall_any@1": 0.4117647058823529,
+              "recall_all@1": 0.4117647058823529,
+              "ndcg_any@1": 0.4117647058823529,
+              "recall_any@3": 0.4117647058823529,
+              "recall_all@3": 0.4117647058823529,
+              "ndcg_any@3": 0.4117647058823529,
+              "recall_any@5": 0.4117647058823529,
+              "recall_all@5": 0.4117647058823529,
+              "ndcg_any@5": 0.4117647058823529,
+              "recall_any@10": 0.4117647058823529,
+              "recall_all@10": 0.4117647058823529,
+              "ndcg_any@10": 0.4117647058823529
+            },
+            "recall_implicit": {
+              "n": 10,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            },
+            "update_and_correction": {
+              "n": 17,
+              "recall_any@1": 0.11764705882352941,
+              "recall_all@1": 0.11764705882352941,
+              "ndcg_any@1": 0.11764705882352941,
+              "recall_any@3": 0.17647058823529413,
+              "recall_all@3": 0.17647058823529413,
+              "ndcg_any@3": 0.17647058823529413,
+              "recall_any@5": 0.17647058823529413,
+              "recall_all@5": 0.17647058823529413,
+              "ndcg_any@5": 0.17647058823529413,
+              "recall_any@10": 0.17647058823529413,
+              "recall_all@10": 0.17647058823529413,
+              "ndcg_any@10": 0.17647058823529413
+            }
+          },
+          "emptyReturn": {
+            "n": 66,
+            "empty": 46,
+            "emptyRate": 0.696969696969697,
+            "byCategory": {
+              "aggregation": {
+                "n": 7,
+                "empty": 7,
+                "emptyRate": 1
+              },
+              "multi_intent_cross_domain": {
+                "n": 15,
+                "empty": 15,
+                "emptyRate": 1
+              },
+              "recall_direct": {
+                "n": 17,
+                "empty": 10,
+                "emptyRate": 0.5882352941176471
+              },
+              "recall_implicit": {
+                "n": 10,
+                "empty": 10,
+                "emptyRate": 1
+              },
+              "update_and_correction": {
+                "n": 17,
+                "empty": 4,
+                "emptyRate": 0.23529411764705882
+              }
+            }
+          },
+          "firstWrong": {
+            "n": 20,
+            "wrong": 11,
+            "wrongRate": 0.55,
+            "byCategory": {
+              "recall_direct": {
+                "n": 7,
+                "wrong": 0,
+                "wrongRate": 0
+              },
+              "update_and_correction": {
+                "n": 13,
+                "wrong": 11,
+                "wrongRate": 0.8461538461538461
+              }
+            }
+          },
+          "correctRejection": {
+            "n": 24,
+            "correct": 24,
+            "correctRejectionRate": 1,
+            "byCategory": {
+              "abstention_hard_negative": {
+                "n": 12,
+                "correct": 12,
+                "correctRejectionRate": 1
+              },
+              "negative_no_recall": {
+                "n": 4,
+                "correct": 4,
+                "correctRejectionRate": 1
+              },
+              "tech_overlap_negative": {
+                "n": 8,
+                "correct": 8,
+                "correctRejectionRate": 1
+              }
+            }
+          },
+          "falseRecall": {
+            "n": 24,
+            "falseRecalled": 0,
+            "falseRecallRate": 0,
+            "byCategory": {
+              "abstention_hard_negative": {
+                "n": 12,
+                "falseRecalled": 0,
+                "falseRecallRate": 0
+              },
+              "negative_no_recall": {
+                "n": 4,
+                "falseRecalled": 0,
+                "falseRecallRate": 0
+              },
+              "tech_overlap_negative": {
+                "n": 8,
+                "falseRecalled": 0,
+                "falseRecallRate": 0
+              }
+            }
+          },
+          "recallMs": 106
+        },
+        "hybrid": {
+          "n": 66,
+          "recall_any@1": 0.25757575757575757,
+          "recall_all@1": 0.24242424242424243,
+          "ndcg_any@1": 0.25757575757575757,
+          "recall_any@3": 0.25757575757575757,
+          "recall_all@3": 0.24242424242424243,
+          "ndcg_any@3": 0.24818323888963537,
+          "recall_any@5": 0.25757575757575757,
+          "recall_all@5": 0.24242424242424243,
+          "ndcg_any@5": 0.24818323888963537,
+          "recall_any@10": 0.25757575757575757,
+          "recall_all@10": 0.24242424242424243,
+          "ndcg_any@10": 0.24818323888963537,
+          "byCategory": {
+            "aggregation": {
+              "n": 7,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            },
+            "multi_intent_cross_domain": {
+              "n": 15,
+              "recall_any@1": 0.06666666666666667,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0.06666666666666667,
+              "recall_any@3": 0.06666666666666667,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0.02533958444772895,
+              "recall_any@5": 0.06666666666666667,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0.02533958444772895,
+              "recall_any@10": 0.06666666666666667,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0.02533958444772895
+            },
+            "recall_direct": {
+              "n": 17,
+              "recall_any@1": 0.7647058823529411,
+              "recall_all@1": 0.7647058823529411,
+              "ndcg_any@1": 0.7647058823529411,
+              "recall_any@3": 0.7647058823529411,
+              "recall_all@3": 0.7647058823529411,
+              "ndcg_any@3": 0.7647058823529411,
+              "recall_any@5": 0.7647058823529411,
+              "recall_all@5": 0.7647058823529411,
+              "ndcg_any@5": 0.7647058823529411,
+              "recall_any@10": 0.7647058823529411,
+              "recall_all@10": 0.7647058823529411,
+              "ndcg_any@10": 0.7647058823529411
+            },
+            "recall_implicit": {
+              "n": 10,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            },
+            "update_and_correction": {
+              "n": 17,
+              "recall_any@1": 0.17647058823529413,
+              "recall_all@1": 0.17647058823529413,
+              "ndcg_any@1": 0.17647058823529413,
+              "recall_any@3": 0.17647058823529413,
+              "recall_all@3": 0.17647058823529413,
+              "ndcg_any@3": 0.17647058823529413,
+              "recall_any@5": 0.17647058823529413,
+              "recall_all@5": 0.17647058823529413,
+              "ndcg_any@5": 0.17647058823529413,
+              "recall_any@10": 0.17647058823529413,
+              "recall_all@10": 0.17647058823529413,
+              "ndcg_any@10": 0.17647058823529413
+            }
+          },
+          "emptyReturn": {
+            "n": 66,
+            "empty": 36,
+            "emptyRate": 0.5454545454545454,
+            "byCategory": {
+              "aggregation": {
+                "n": 7,
+                "empty": 7,
+                "emptyRate": 1
+              },
+              "multi_intent_cross_domain": {
+                "n": 15,
+                "empty": 14,
+                "emptyRate": 0.9333333333333333
+              },
+              "recall_direct": {
+                "n": 17,
+                "empty": 4,
+                "emptyRate": 0.23529411764705882
+              },
+              "recall_implicit": {
+                "n": 10,
+                "empty": 9,
+                "emptyRate": 0.9
+              },
+              "update_and_correction": {
+                "n": 17,
+                "empty": 2,
+                "emptyRate": 0.11764705882352941
+              }
+            }
+          },
+          "firstWrong": {
+            "n": 30,
+            "wrong": 13,
+            "wrongRate": 0.43333333333333335,
+            "byCategory": {
+              "multi_intent_cross_domain": {
+                "n": 1,
+                "wrong": 0,
+                "wrongRate": 0
+              },
+              "recall_direct": {
+                "n": 13,
+                "wrong": 0,
+                "wrongRate": 0
+              },
+              "recall_implicit": {
+                "n": 1,
+                "wrong": 1,
+                "wrongRate": 1
+              },
+              "update_and_correction": {
+                "n": 15,
+                "wrong": 12,
+                "wrongRate": 0.8
+              }
+            }
+          },
+          "correctRejection": {
+            "n": 24,
+            "correct": 23,
+            "correctRejectionRate": 0.9583333333333334,
+            "byCategory": {
+              "abstention_hard_negative": {
+                "n": 12,
+                "correct": 12,
+                "correctRejectionRate": 1
+              },
+              "negative_no_recall": {
+                "n": 4,
+                "correct": 4,
+                "correctRejectionRate": 1
+              },
+              "tech_overlap_negative": {
+                "n": 8,
+                "correct": 7,
+                "correctRejectionRate": 0.875
+              }
+            }
+          },
+          "falseRecall": {
+            "n": 24,
+            "falseRecalled": 1,
+            "falseRecallRate": 0.041666666666666664,
+            "byCategory": {
+              "abstention_hard_negative": {
+                "n": 12,
+                "falseRecalled": 0,
+                "falseRecallRate": 0
+              },
+              "negative_no_recall": {
+                "n": 4,
+                "falseRecalled": 0,
+                "falseRecallRate": 0
+              },
+              "tech_overlap_negative": {
+                "n": 8,
+                "falseRecalled": 1,
+                "falseRecallRate": 0.125
+              }
+            }
+          },
+          "recallMs": 201
+        }
+      },
+      "runtime": {
+        "totalMs": 940,
+        "peakRssBytes": 83771392
+      }
+    },
+    {
+      "role": "holdout",
+      "data": {
+        "path": "memory-dataset-holdout-h3.json",
+        "bytes": 66444,
+        "sha256": "e87220c7e0442a299108ac3e4232b2a867c079a6b60700e036bc80c7d112db3a"
+      },
+      "scope": {
+        "seedFacts": 70,
+        "invalidatedFacts": 6,
+        "cases": 40,
+        "evaluated": 40,
+        "positive": 33,
+        "negative": 7,
+        "stagingAdapted": 0,
+        "nonRetrievalUnsupported": 0,
+        "nonRetrievalByCategory": {},
+        "nonRetrievalByMode": {},
+        "nonRetrievalByCategoryMode": {},
+        "updateByMode": {},
+        "casesByCategory": {
+          "abstain_trap": 5,
+          "aggregation": 6,
+          "implicit_constraint": 8,
+          "multi_constraint_plan": 5,
+          "multi_hop": 8,
+          "tech_no_memory": 2,
+          "temporal": 6
+        }
+      },
+      "rankers": {
+        "bm25": {
+          "n": 33,
+          "recall_any@1": 0.5151515151515151,
+          "recall_all@1": 0.18181818181818182,
+          "ndcg_any@1": 0.5151515151515151,
+          "recall_any@3": 0.8181818181818182,
+          "recall_all@3": 0.5454545454545454,
+          "ndcg_any@3": 0.6426743678030334,
+          "recall_any@5": 0.8787878787878788,
+          "recall_all@5": 0.6666666666666666,
+          "ndcg_any@5": 0.6895792843726687,
+          "recall_any@10": 0.8787878787878788,
+          "recall_all@10": 0.8181818181818182,
+          "ndcg_any@10": 0.7215729283380742,
+          "byCategory": {
+            "aggregation": {
+              "n": 6,
+              "recall_any@1": 0.3333333333333333,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0.3333333333333333,
+              "recall_any@3": 0.5,
+              "recall_all@3": 0.3333333333333333,
+              "ndcg_any@3": 0.34254622389231004,
+              "recall_any@5": 0.6666666666666666,
+              "recall_all@5": 0.3333333333333333,
+              "ndcg_any@5": 0.3964452983613549,
+              "recall_any@10": 0.6666666666666666,
+              "recall_all@10": 0.6666666666666666,
+              "ndcg_any@10": 0.4782509400396589
+            },
+            "implicit_constraint": {
+              "n": 8,
+              "recall_any@1": 0.5,
+              "recall_all@1": 0.5,
+              "ndcg_any@1": 0.5,
+              "recall_any@3": 1,
+              "recall_all@3": 1,
+              "ndcg_any@3": 0.9538662191964322,
+              "recall_any@5": 1,
+              "recall_all@5": 1,
+              "ndcg_any@5": 0.9538662191964322,
+              "recall_any@10": 1,
+              "recall_all@10": 1,
+              "ndcg_any@10": 0.9538662191964322
+            },
+            "multi_constraint_plan": {
+              "n": 5,
+              "recall_any@1": 0.8,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0.8,
+              "recall_any@3": 0.8,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0.4280562600295605,
+              "recall_any@5": 0.8,
+              "recall_all@5": 0.4,
+              "ndcg_any@5": 0.5471426691800867,
+              "recall_any@10": 0.8,
+              "recall_all@10": 0.4,
+              "ndcg_any@10": 0.5471426691800867
+            },
+            "multi_hop": {
+              "n": 8,
+              "recall_any@1": 0.625,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0.625,
+              "recall_any@3": 1,
+              "recall_all@3": 0.625,
+              "ndcg_any@3": 0.7813544983569405,
+              "recall_any@5": 1,
+              "recall_all@5": 0.875,
+              "ndcg_any@5": 0.8330666827562366,
+              "recall_any@10": 1,
+              "recall_all@10": 1,
+              "ndcg_any@10": 0.855329631950488
+            },
+            "temporal": {
+              "n": 6,
+              "recall_any@1": 0.3333333333333333,
+              "recall_all@1": 0.3333333333333333,
+              "ndcg_any@1": 0.3333333333333333,
+              "recall_any@3": 0.6666666666666666,
+              "recall_all@3": 0.5,
+              "ndcg_any@3": 0.5218216255952429,
+              "recall_any@5": 0.8333333333333334,
+              "recall_all@5": 0.5,
+              "ndcg_any@5": 0.5577113387680256,
+              "recall_any@10": 0.8333333333333334,
+              "recall_all@10": 0.8333333333333334,
+              "ndcg_any@10": 0.6221868066404492
+            }
+          },
+          "emptyReturn": {
+            "n": 33,
+            "empty": 0,
+            "emptyRate": 0,
+            "byCategory": {
+              "aggregation": {
+                "n": 6,
+                "empty": 0,
+                "emptyRate": 0
+              },
+              "implicit_constraint": {
+                "n": 8,
+                "empty": 0,
+                "emptyRate": 0
+              },
+              "multi_constraint_plan": {
+                "n": 5,
+                "empty": 0,
+                "emptyRate": 0
+              },
+              "multi_hop": {
+                "n": 8,
+                "empty": 0,
+                "emptyRate": 0
+              },
+              "temporal": {
+                "n": 6,
+                "empty": 0,
+                "emptyRate": 0
+              }
+            }
+          },
+          "firstWrong": {
+            "n": 33,
+            "wrong": 16,
+            "wrongRate": 0.48484848484848486,
+            "byCategory": {
+              "aggregation": {
+                "n": 6,
+                "wrong": 4,
+                "wrongRate": 0.6666666666666666
+              },
+              "implicit_constraint": {
+                "n": 8,
+                "wrong": 4,
+                "wrongRate": 0.5
+              },
+              "multi_constraint_plan": {
+                "n": 5,
+                "wrong": 1,
+                "wrongRate": 0.2
+              },
+              "multi_hop": {
+                "n": 8,
+                "wrong": 3,
+                "wrongRate": 0.375
+              },
+              "temporal": {
+                "n": 6,
+                "wrong": 4,
+                "wrongRate": 0.6666666666666666
+              }
+            }
+          },
+          "correctRejection": {
+            "n": 7,
+            "correct": 0,
+            "correctRejectionRate": 0,
+            "byCategory": {
+              "abstain_trap": {
+                "n": 5,
+                "correct": 0,
+                "correctRejectionRate": 0
+              },
+              "tech_no_memory": {
+                "n": 2,
+                "correct": 0,
+                "correctRejectionRate": 0
+              }
+            }
+          },
+          "falseRecall": {
+            "n": 7,
+            "falseRecalled": 7,
+            "falseRecallRate": 1,
+            "byCategory": {
+              "abstain_trap": {
+                "n": 5,
+                "falseRecalled": 5,
+                "falseRecallRate": 1
+              },
+              "tech_no_memory": {
+                "n": 2,
+                "falseRecalled": 2,
+                "falseRecallRate": 1
+              }
+            }
+          },
+          "recallMs": 2
+        },
+        "literal": {
+          "n": 33,
+          "recall_any@1": 0.030303030303030304,
+          "recall_all@1": 0.030303030303030304,
+          "ndcg_any@1": 0.030303030303030304,
+          "recall_any@3": 0.030303030303030304,
+          "recall_all@3": 0.030303030303030304,
+          "ndcg_any@3": 0.030303030303030304,
+          "recall_any@5": 0.030303030303030304,
+          "recall_all@5": 0.030303030303030304,
+          "ndcg_any@5": 0.030303030303030304,
+          "recall_any@10": 0.030303030303030304,
+          "recall_all@10": 0.030303030303030304,
+          "ndcg_any@10": 0.030303030303030304,
+          "byCategory": {
+            "aggregation": {
+              "n": 6,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            },
+            "implicit_constraint": {
+              "n": 8,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            },
+            "multi_constraint_plan": {
+              "n": 5,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            },
+            "multi_hop": {
+              "n": 8,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            },
+            "temporal": {
+              "n": 6,
+              "recall_any@1": 0.16666666666666666,
+              "recall_all@1": 0.16666666666666666,
+              "ndcg_any@1": 0.16666666666666666,
+              "recall_any@3": 0.16666666666666666,
+              "recall_all@3": 0.16666666666666666,
+              "ndcg_any@3": 0.16666666666666666,
+              "recall_any@5": 0.16666666666666666,
+              "recall_all@5": 0.16666666666666666,
+              "ndcg_any@5": 0.16666666666666666,
+              "recall_any@10": 0.16666666666666666,
+              "recall_all@10": 0.16666666666666666,
+              "ndcg_any@10": 0.16666666666666666
+            }
+          },
+          "emptyReturn": {
+            "n": 33,
+            "empty": 32,
+            "emptyRate": 0.9696969696969697,
+            "byCategory": {
+              "aggregation": {
+                "n": 6,
+                "empty": 6,
+                "emptyRate": 1
+              },
+              "implicit_constraint": {
+                "n": 8,
+                "empty": 8,
+                "emptyRate": 1
+              },
+              "multi_constraint_plan": {
+                "n": 5,
+                "empty": 5,
+                "emptyRate": 1
+              },
+              "multi_hop": {
+                "n": 8,
+                "empty": 8,
+                "emptyRate": 1
+              },
+              "temporal": {
+                "n": 6,
+                "empty": 5,
+                "emptyRate": 0.8333333333333334
+              }
+            }
+          },
+          "firstWrong": {
+            "n": 1,
+            "wrong": 0,
+            "wrongRate": 0,
+            "byCategory": {
+              "temporal": {
+                "n": 1,
+                "wrong": 0,
+                "wrongRate": 0
+              }
+            }
+          },
+          "correctRejection": {
+            "n": 7,
+            "correct": 7,
+            "correctRejectionRate": 1,
+            "byCategory": {
+              "abstain_trap": {
+                "n": 5,
+                "correct": 5,
+                "correctRejectionRate": 1
+              },
+              "tech_no_memory": {
+                "n": 2,
+                "correct": 2,
+                "correctRejectionRate": 1
+              }
+            }
+          },
+          "falseRecall": {
+            "n": 7,
+            "falseRecalled": 0,
+            "falseRecallRate": 0,
+            "byCategory": {
+              "abstain_trap": {
+                "n": 5,
+                "falseRecalled": 0,
+                "falseRecallRate": 0
+              },
+              "tech_no_memory": {
+                "n": 2,
+                "falseRecalled": 0,
+                "falseRecallRate": 0
+              }
+            }
+          },
+          "recallMs": 44
+        },
+        "hybrid": {
+          "n": 33,
+          "recall_any@1": 0.12121212121212122,
+          "recall_all@1": 0.09090909090909091,
+          "ndcg_any@1": 0.12121212121212122,
+          "recall_any@3": 0.12121212121212122,
+          "recall_all@3": 0.09090909090909091,
+          "ndcg_any@3": 0.10606060606060606,
+          "recall_any@5": 0.12121212121212122,
+          "recall_all@5": 0.09090909090909091,
+          "ndcg_any@5": 0.10606060606060606,
+          "recall_any@10": 0.12121212121212122,
+          "recall_all@10": 0.09090909090909091,
+          "ndcg_any@10": 0.10606060606060606,
+          "byCategory": {
+            "aggregation": {
+              "n": 6,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            },
+            "implicit_constraint": {
+              "n": 8,
+              "recall_any@1": 0.125,
+              "recall_all@1": 0.125,
+              "ndcg_any@1": 0.125,
+              "recall_any@3": 0.125,
+              "recall_all@3": 0.125,
+              "ndcg_any@3": 0.125,
+              "recall_any@5": 0.125,
+              "recall_all@5": 0.125,
+              "ndcg_any@5": 0.125,
+              "recall_any@10": 0.125,
+              "recall_all@10": 0.125,
+              "ndcg_any@10": 0.125
+            },
+            "multi_constraint_plan": {
+              "n": 5,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            },
+            "multi_hop": {
+              "n": 8,
+              "recall_any@1": 0.125,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0.125,
+              "recall_any@3": 0.125,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0.0625,
+              "recall_any@5": 0.125,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0.0625,
+              "recall_any@10": 0.125,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0.0625
+            },
+            "temporal": {
+              "n": 6,
+              "recall_any@1": 0.3333333333333333,
+              "recall_all@1": 0.3333333333333333,
+              "ndcg_any@1": 0.3333333333333333,
+              "recall_any@3": 0.3333333333333333,
+              "recall_all@3": 0.3333333333333333,
+              "ndcg_any@3": 0.3333333333333333,
+              "recall_any@5": 0.3333333333333333,
+              "recall_all@5": 0.3333333333333333,
+              "ndcg_any@5": 0.3333333333333333,
+              "recall_any@10": 0.3333333333333333,
+              "recall_all@10": 0.3333333333333333,
+              "ndcg_any@10": 0.3333333333333333
+            }
+          },
+          "emptyReturn": {
+            "n": 33,
+            "empty": 29,
+            "emptyRate": 0.8787878787878788,
+            "byCategory": {
+              "aggregation": {
+                "n": 6,
+                "empty": 6,
+                "emptyRate": 1
+              },
+              "implicit_constraint": {
+                "n": 8,
+                "empty": 7,
+                "emptyRate": 0.875
+              },
+              "multi_constraint_plan": {
+                "n": 5,
+                "empty": 5,
+                "emptyRate": 1
+              },
+              "multi_hop": {
+                "n": 8,
+                "empty": 7,
+                "emptyRate": 0.875
+              },
+              "temporal": {
+                "n": 6,
+                "empty": 4,
+                "emptyRate": 0.6666666666666666
+              }
+            }
+          },
+          "firstWrong": {
+            "n": 4,
+            "wrong": 0,
+            "wrongRate": 0,
+            "byCategory": {
+              "implicit_constraint": {
+                "n": 1,
+                "wrong": 0,
+                "wrongRate": 0
+              },
+              "multi_hop": {
+                "n": 1,
+                "wrong": 0,
+                "wrongRate": 0
+              },
+              "temporal": {
+                "n": 2,
+                "wrong": 0,
+                "wrongRate": 0
+              }
+            }
+          },
+          "correctRejection": {
+            "n": 7,
+            "correct": 6,
+            "correctRejectionRate": 0.8571428571428571,
+            "byCategory": {
+              "abstain_trap": {
+                "n": 5,
+                "correct": 4,
+                "correctRejectionRate": 0.8
+              },
+              "tech_no_memory": {
+                "n": 2,
+                "correct": 2,
+                "correctRejectionRate": 1
+              }
+            }
+          },
+          "falseRecall": {
+            "n": 7,
+            "falseRecalled": 1,
+            "falseRecallRate": 0.14285714285714285,
+            "byCategory": {
+              "abstain_trap": {
+                "n": 5,
+                "falseRecalled": 1,
+                "falseRecallRate": 0.2
+              },
+              "tech_no_memory": {
+                "n": 2,
+                "falseRecalled": 0,
+                "falseRecallRate": 0
+              }
+            }
+          },
+          "recallMs": 97
+        }
+      },
+      "runtime": {
+        "totalMs": 651,
+        "peakRssBytes": 99823616
+      }
+    },
+    {
+      "role": "holdout",
+      "data": {
+        "path": "memory-dataset-holdout-h4.json",
+        "bytes": 58125,
+        "sha256": "fa3174a0b986eeb3f3f5ccdbde3c7a738c4947145f11867628af51272176eb0a"
+      },
+      "scope": {
+        "seedFacts": 60,
+        "invalidatedFacts": 2,
+        "cases": 40,
+        "evaluated": 40,
+        "positive": 36,
+        "negative": 4,
+        "stagingAdapted": 0,
+        "nonRetrievalUnsupported": 0,
+        "nonRetrievalByCategory": {},
+        "nonRetrievalByMode": {},
+        "nonRetrievalByCategoryMode": {},
+        "updateByMode": {},
+        "casesByCategory": {
+          "abstain_trap": 4,
+          "aggregation": 5,
+          "direct": 12,
+          "implicit_constraint": 8,
+          "multi_constraint_plan": 5,
+          "multi_hop": 6
+        }
+      },
+      "rankers": {
+        "bm25": {
+          "n": 36,
+          "recall_any@1": 0.75,
+          "recall_all@1": 0.4722222222222222,
+          "ndcg_any@1": 0.75,
+          "recall_any@3": 0.8888888888888888,
+          "recall_all@3": 0.6666666666666666,
+          "ndcg_any@3": 0.7521014558393777,
+          "recall_any@5": 0.9166666666666666,
+          "recall_all@5": 0.6666666666666666,
+          "ndcg_any@5": 0.7543715019330011,
+          "recall_any@10": 0.9444444444444444,
+          "recall_all@10": 0.6944444444444444,
+          "ndcg_any@10": 0.7717951073697524,
+          "byCategory": {
+            "aggregation": {
+              "n": 5,
+              "recall_any@1": 0.4,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0.4,
+              "recall_any@3": 0.6,
+              "recall_all@3": 0.2,
+              "ndcg_any@3": 0.4,
+              "recall_any@5": 0.8,
+              "recall_all@5": 0.2,
+              "ndcg_any@5": 0.4482837261980691,
+              "recall_any@10": 1,
+              "recall_all@10": 0.2,
+              "ndcg_any@10": 0.47536215249390423
+            },
+            "direct": {
+              "n": 12,
+              "recall_any@1": 0.9166666666666666,
+              "recall_all@1": 0.9166666666666666,
+              "ndcg_any@1": 0.9166666666666666,
+              "recall_any@3": 1,
+              "recall_all@3": 1,
+              "ndcg_any@3": 1,
+              "recall_any@5": 1,
+              "recall_all@5": 1,
+              "ndcg_any@5": 1,
+              "recall_any@10": 1,
+              "recall_all@10": 1,
+              "ndcg_any@10": 1
+            },
+            "implicit_constraint": {
+              "n": 8,
+              "recall_any@1": 0.625,
+              "recall_all@1": 0.625,
+              "ndcg_any@1": 0.625,
+              "recall_any@3": 0.75,
+              "recall_all@3": 0.75,
+              "ndcg_any@3": 0.75,
+              "recall_any@5": 0.75,
+              "recall_all@5": 0.75,
+              "ndcg_any@5": 0.75,
+              "recall_any@10": 0.75,
+              "recall_all@10": 0.75,
+              "ndcg_any@10": 0.75
+            },
+            "multi_constraint_plan": {
+              "n": 5,
+              "recall_any@1": 0.8,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0.8,
+              "recall_any@3": 1,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0.35203750668637374,
+              "recall_any@5": 1,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0.32009811236239377,
+              "recall_any@10": 1,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0.3869231575325955
+            },
+            "multi_hop": {
+              "n": 6,
+              "recall_any@1": 0.8333333333333334,
+              "recall_all@1": 0.16666666666666666,
+              "ndcg_any@1": 0.8333333333333334,
+              "recall_any@3": 1,
+              "recall_all@3": 0.8333333333333334,
+              "ndcg_any@3": 0.8859108127976215,
+              "recall_any@5": 1,
+              "recall_all@5": 0.8333333333333334,
+              "ndcg_any@5": 0.8859108127976215,
+              "recall_any@10": 1,
+              "recall_all@10": 1,
+              "ndcg_any@10": 0.9121995525297656
+            }
+          },
+          "emptyReturn": {
+            "n": 36,
+            "empty": 0,
+            "emptyRate": 0,
+            "byCategory": {
+              "aggregation": {
+                "n": 5,
+                "empty": 0,
+                "emptyRate": 0
+              },
+              "direct": {
+                "n": 12,
+                "empty": 0,
+                "emptyRate": 0
+              },
+              "implicit_constraint": {
+                "n": 8,
+                "empty": 0,
+                "emptyRate": 0
+              },
+              "multi_constraint_plan": {
+                "n": 5,
+                "empty": 0,
+                "emptyRate": 0
+              },
+              "multi_hop": {
+                "n": 6,
+                "empty": 0,
+                "emptyRate": 0
+              }
+            }
+          },
+          "firstWrong": {
+            "n": 36,
+            "wrong": 9,
+            "wrongRate": 0.25,
+            "byCategory": {
+              "aggregation": {
+                "n": 5,
+                "wrong": 3,
+                "wrongRate": 0.6
+              },
+              "direct": {
+                "n": 12,
+                "wrong": 1,
+                "wrongRate": 0.08333333333333333
+              },
+              "implicit_constraint": {
+                "n": 8,
+                "wrong": 3,
+                "wrongRate": 0.375
+              },
+              "multi_constraint_plan": {
+                "n": 5,
+                "wrong": 1,
+                "wrongRate": 0.2
+              },
+              "multi_hop": {
+                "n": 6,
+                "wrong": 1,
+                "wrongRate": 0.16666666666666666
+              }
+            }
+          },
+          "correctRejection": {
+            "n": 4,
+            "correct": 0,
+            "correctRejectionRate": 0,
+            "byCategory": {
+              "abstain_trap": {
+                "n": 4,
+                "correct": 0,
+                "correctRejectionRate": 0
+              }
+            }
+          },
+          "falseRecall": {
+            "n": 4,
+            "falseRecalled": 4,
+            "falseRecallRate": 1,
+            "byCategory": {
+              "abstain_trap": {
+                "n": 4,
+                "falseRecalled": 4,
+                "falseRecallRate": 1
+              }
+            }
+          },
+          "recallMs": 2
+        },
+        "literal": {
+          "n": 36,
+          "recall_any@1": 0.1111111111111111,
+          "recall_all@1": 0.1111111111111111,
+          "ndcg_any@1": 0.1111111111111111,
+          "recall_any@3": 0.1111111111111111,
+          "recall_all@3": 0.1111111111111111,
+          "ndcg_any@3": 0.1111111111111111,
+          "recall_any@5": 0.1111111111111111,
+          "recall_all@5": 0.1111111111111111,
+          "ndcg_any@5": 0.1111111111111111,
+          "recall_any@10": 0.1111111111111111,
+          "recall_all@10": 0.1111111111111111,
+          "ndcg_any@10": 0.1111111111111111,
+          "byCategory": {
+            "aggregation": {
+              "n": 5,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            },
+            "direct": {
+              "n": 12,
+              "recall_any@1": 0.3333333333333333,
+              "recall_all@1": 0.3333333333333333,
+              "ndcg_any@1": 0.3333333333333333,
+              "recall_any@3": 0.3333333333333333,
+              "recall_all@3": 0.3333333333333333,
+              "ndcg_any@3": 0.3333333333333333,
+              "recall_any@5": 0.3333333333333333,
+              "recall_all@5": 0.3333333333333333,
+              "ndcg_any@5": 0.3333333333333333,
+              "recall_any@10": 0.3333333333333333,
+              "recall_all@10": 0.3333333333333333,
+              "ndcg_any@10": 0.3333333333333333
+            },
+            "implicit_constraint": {
+              "n": 8,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            },
+            "multi_constraint_plan": {
+              "n": 5,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            },
+            "multi_hop": {
+              "n": 6,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            }
+          },
+          "emptyReturn": {
+            "n": 36,
+            "empty": 32,
+            "emptyRate": 0.8888888888888888,
+            "byCategory": {
+              "aggregation": {
+                "n": 5,
+                "empty": 5,
+                "emptyRate": 1
+              },
+              "direct": {
+                "n": 12,
+                "empty": 8,
+                "emptyRate": 0.6666666666666666
+              },
+              "implicit_constraint": {
+                "n": 8,
+                "empty": 8,
+                "emptyRate": 1
+              },
+              "multi_constraint_plan": {
+                "n": 5,
+                "empty": 5,
+                "emptyRate": 1
+              },
+              "multi_hop": {
+                "n": 6,
+                "empty": 6,
+                "emptyRate": 1
+              }
+            }
+          },
+          "firstWrong": {
+            "n": 4,
+            "wrong": 0,
+            "wrongRate": 0,
+            "byCategory": {
+              "direct": {
+                "n": 4,
+                "wrong": 0,
+                "wrongRate": 0
+              }
+            }
+          },
+          "correctRejection": {
+            "n": 4,
+            "correct": 4,
+            "correctRejectionRate": 1,
+            "byCategory": {
+              "abstain_trap": {
+                "n": 4,
+                "correct": 4,
+                "correctRejectionRate": 1
+              }
+            }
+          },
+          "falseRecall": {
+            "n": 4,
+            "falseRecalled": 0,
+            "falseRecallRate": 0,
+            "byCategory": {
+              "abstain_trap": {
+                "n": 4,
+                "falseRecalled": 0,
+                "falseRecallRate": 0
+              }
+            }
+          },
+          "recallMs": 39
+        },
+        "hybrid": {
+          "n": 36,
+          "recall_any@1": 0.3888888888888889,
+          "recall_all@1": 0.2777777777777778,
+          "ndcg_any@1": 0.3888888888888889,
+          "recall_any@3": 0.3888888888888889,
+          "recall_all@3": 0.2777777777777778,
+          "ndcg_any@3": 0.326671875928663,
+          "recall_any@5": 0.3888888888888889,
+          "recall_all@5": 0.2777777777777778,
+          "ndcg_any@5": 0.326671875928663,
+          "recall_any@10": 0.3888888888888889,
+          "recall_all@10": 0.2777777777777778,
+          "ndcg_any@10": 0.326671875928663,
+          "byCategory": {
+            "aggregation": {
+              "n": 5,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            },
+            "direct": {
+              "n": 12,
+              "recall_any@1": 0.8333333333333334,
+              "recall_all@1": 0.8333333333333334,
+              "ndcg_any@1": 0.8333333333333334,
+              "recall_any@3": 0.8333333333333334,
+              "recall_all@3": 0.8333333333333334,
+              "ndcg_any@3": 0.8333333333333334,
+              "recall_any@5": 0.8333333333333334,
+              "recall_all@5": 0.8333333333333334,
+              "ndcg_any@5": 0.8333333333333334,
+              "recall_any@10": 0.8333333333333334,
+              "recall_all@10": 0.8333333333333334,
+              "ndcg_any@10": 0.8333333333333334
+            },
+            "implicit_constraint": {
+              "n": 8,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            },
+            "multi_constraint_plan": {
+              "n": 5,
+              "recall_any@1": 0.4,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0.4,
+              "recall_any@3": 0.4,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0.1520375066863737,
+              "recall_any@5": 0.4,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0.1520375066863737,
+              "recall_any@10": 0.4,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0.1520375066863737
+            },
+            "multi_hop": {
+              "n": 6,
+              "recall_any@1": 0.3333333333333333,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0.3333333333333333,
+              "recall_any@3": 0.3333333333333333,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0.16666666666666666,
+              "recall_any@5": 0.3333333333333333,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0.16666666666666666,
+              "recall_any@10": 0.3333333333333333,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0.16666666666666666
+            }
+          },
+          "emptyReturn": {
+            "n": 36,
+            "empty": 22,
+            "emptyRate": 0.6111111111111112,
+            "byCategory": {
+              "aggregation": {
+                "n": 5,
+                "empty": 5,
+                "emptyRate": 1
+              },
+              "direct": {
+                "n": 12,
+                "empty": 2,
+                "emptyRate": 0.16666666666666666
+              },
+              "implicit_constraint": {
+                "n": 8,
+                "empty": 8,
+                "emptyRate": 1
+              },
+              "multi_constraint_plan": {
+                "n": 5,
+                "empty": 3,
+                "emptyRate": 0.6
+              },
+              "multi_hop": {
+                "n": 6,
+                "empty": 4,
+                "emptyRate": 0.6666666666666666
+              }
+            }
+          },
+          "firstWrong": {
+            "n": 14,
+            "wrong": 0,
+            "wrongRate": 0,
+            "byCategory": {
+              "direct": {
+                "n": 10,
+                "wrong": 0,
+                "wrongRate": 0
+              },
+              "multi_constraint_plan": {
+                "n": 2,
+                "wrong": 0,
+                "wrongRate": 0
+              },
+              "multi_hop": {
+                "n": 2,
+                "wrong": 0,
+                "wrongRate": 0
+              }
+            }
+          },
+          "correctRejection": {
+            "n": 4,
+            "correct": 3,
+            "correctRejectionRate": 0.75,
+            "byCategory": {
+              "abstain_trap": {
+                "n": 4,
+                "correct": 3,
+                "correctRejectionRate": 0.75
+              }
+            }
+          },
+          "falseRecall": {
+            "n": 4,
+            "falseRecalled": 1,
+            "falseRecallRate": 0.25,
+            "byCategory": {
+              "abstain_trap": {
+                "n": 4,
+                "falseRecalled": 1,
+                "falseRecallRate": 0.25
+              }
+            }
+          },
+          "recallMs": 81
+        }
+      },
+      "runtime": {
+        "totalMs": 547,
+        "peakRssBytes": 100397056
+      }
+    },
+    {
+      "role": "tuned-appendix",
+      "data": {
+        "path": "memory-dataset-v3-600.json",
+        "bytes": 487505,
+        "sha256": "f0bdc246d63a7e6eff097313ef01bd2635cc82fdd86a67f2455e811b3c226aba"
+      },
+      "scope": {
+        "seedFacts": 573,
+        "invalidatedFacts": 77,
+        "cases": 600,
+        "evaluated": 565,
+        "positive": 407,
+        "negative": 158,
+        "stagingAdapted": 20,
+        "nonRetrievalUnsupported": 35,
+        "nonRetrievalByCategory": {
+          "boundary_and_security": 20,
+          "update_and_correction": 15
+        },
+        "nonRetrievalByMode": {
+          "cross_session_dreaming": 3,
+          "cross_session_supersede_dreaming": 5,
+          "digest_correction": 15,
+          "dreaming_anti_echo": 4,
+          "security_prompt_injection": 5,
+          "security_recall_sanitize": 3
+        },
+        "nonRetrievalByCategoryMode": {
+          "boundary_and_security": {
+            "cross_session_dreaming": 3,
+            "cross_session_supersede_dreaming": 5,
+            "dreaming_anti_echo": 4,
+            "security_prompt_injection": 5,
+            "security_recall_sanitize": 3
+          },
+          "update_and_correction": {
+            "digest_correction": 15
+          }
+        },
+        "updateByMode": {
+          "digest_correction": 15,
+          "historical_recall": 10,
+          "unspecified": 40
+        },
+        "casesByCategory": {
+          "abstention_hard_negative": 65,
+          "aggregation": 35,
+          "boundary_and_security": 20,
+          "multi_hop": 30,
+          "multi_intent_cross_domain": 75,
+          "negative_no_recall": 30,
+          "recall_direct": 110,
+          "recall_implicit": 95,
+          "staging_same_day": 20,
+          "tech_overlap_negative": 55,
+          "update_and_correction": 65
+        }
+      },
+      "rankers": {
+        "bm25": {
+          "n": 407,
+          "recall_any@1": 0.7346437346437347,
+          "recall_all@1": 0.44471744471744473,
+          "ndcg_any@1": 0.7346437346437347,
+          "recall_any@3": 0.8894348894348895,
+          "recall_all@3": 0.6437346437346437,
+          "ndcg_any@3": 0.7715842156292214,
+          "recall_any@5": 0.9287469287469288,
+          "recall_all@5": 0.7076167076167076,
+          "ndcg_any@5": 0.7911407089103877,
+          "recall_any@10": 0.9606879606879607,
+          "recall_all@10": 0.8058968058968059,
+          "ndcg_any@10": 0.8174527415658946,
+          "byCategory": {
+            "aggregation": {
+              "n": 35,
+              "recall_any@1": 0.4857142857142857,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0.4857142857142857,
+              "recall_any@3": 0.7428571428571429,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0.42689197049448974,
+              "recall_any@5": 0.8857142857142857,
+              "recall_all@5": 0.02857142857142857,
+              "ndcg_any@5": 0.43782704889589974,
+              "recall_any@10": 0.8857142857142857,
+              "recall_all@10": 0.2857142857142857,
+              "ndcg_any@10": 0.5228550750334076
+            },
+            "multi_hop": {
+              "n": 30,
+              "recall_any@1": 0.8333333333333334,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0.8333333333333334,
+              "recall_any@3": 1,
+              "recall_all@3": 0.7,
+              "ndcg_any@3": 0.8221333438144545,
+              "recall_any@5": 1,
+              "recall_all@5": 0.7666666666666667,
+              "ndcg_any@5": 0.8375008928081699,
+              "recall_any@10": 1,
+              "recall_all@10": 0.8333333333333334,
+              "ndcg_any@10": 0.8472717118039045
+            },
+            "multi_intent_cross_domain": {
+              "n": 75,
+              "recall_any@1": 0.8133333333333334,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0.8133333333333334,
+              "recall_any@3": 0.9333333333333333,
+              "recall_all@3": 0.26666666666666666,
+              "ndcg_any@3": 0.6934648533179565,
+              "recall_any@5": 0.96,
+              "recall_all@5": 0.4266666666666667,
+              "ndcg_any@5": 0.7267584197468945,
+              "recall_any@10": 0.9866666666666667,
+              "recall_all@10": 0.6133333333333333,
+              "ndcg_any@10": 0.7646112401967166
+            },
+            "recall_direct": {
+              "n": 110,
+              "recall_any@1": 0.9454545454545454,
+              "recall_all@1": 0.9454545454545454,
+              "ndcg_any@1": 0.9454545454545454,
+              "recall_any@3": 1,
+              "recall_all@3": 1,
+              "ndcg_any@3": 0.9932896318831173,
+              "recall_any@5": 1,
+              "recall_all@5": 1,
+              "ndcg_any@5": 0.9932896318831173,
+              "recall_any@10": 1,
+              "recall_all@10": 1,
+              "ndcg_any@10": 0.9932896318831173
+            },
+            "recall_implicit": {
+              "n": 95,
+              "recall_any@1": 0.6210526315789474,
+              "recall_all@1": 0.5157894736842106,
+              "ndcg_any@1": 0.6210526315789474,
+              "recall_any@3": 0.8210526315789474,
+              "recall_all@3": 0.6947368421052632,
+              "ndcg_any@3": 0.7230286245128363,
+              "recall_any@5": 0.8631578947368421,
+              "recall_all@5": 0.7368421052631579,
+              "ndcg_any@5": 0.7426218152091182,
+              "recall_any@10": 0.9263157894736842,
+              "recall_all@10": 0.8421052631578947,
+              "ndcg_any@10": 0.7723293863741044
+            },
+            "staging_same_day": {
+              "n": 12,
+              "recall_any@1": 0.6666666666666666,
+              "recall_all@1": 0.6666666666666666,
+              "ndcg_any@1": 0.6666666666666666,
+              "recall_any@3": 1,
+              "recall_all@3": 1,
+              "ndcg_any@3": 0.9692441461309548,
+              "recall_any@5": 1,
+              "recall_all@5": 1,
+              "ndcg_any@5": 0.9692441461309548,
+              "recall_any@10": 1,
+              "recall_all@10": 1,
+              "ndcg_any@10": 0.9692441461309548
+            },
+            "update_and_correction": {
+              "n": 50,
+              "recall_any@1": 0.5,
+              "recall_all@1": 0.4,
+              "ndcg_any@1": 0.5,
+              "recall_any@3": 0.72,
+              "recall_all@3": 0.66,
+              "ndcg_any@3": 0.6567836778214311,
+              "recall_any@5": 0.82,
+              "recall_all@5": 0.8,
+              "ndcg_any@5": 0.7119310368865688,
+              "recall_any@10": 0.92,
+              "recall_all@10": 0.9,
+              "ndcg_any@10": 0.7475052571204921
+            }
+          },
+          "emptyReturn": {
+            "n": 407,
+            "empty": 0,
+            "emptyRate": 0,
+            "byCategory": {
+              "aggregation": {
+                "n": 35,
+                "empty": 0,
+                "emptyRate": 0
+              },
+              "multi_hop": {
+                "n": 30,
+                "empty": 0,
+                "emptyRate": 0
+              },
+              "multi_intent_cross_domain": {
+                "n": 75,
+                "empty": 0,
+                "emptyRate": 0
+              },
+              "recall_direct": {
+                "n": 110,
+                "empty": 0,
+                "emptyRate": 0
+              },
+              "recall_implicit": {
+                "n": 95,
+                "empty": 0,
+                "emptyRate": 0
+              },
+              "staging_same_day": {
+                "n": 12,
+                "empty": 0,
+                "emptyRate": 0
+              },
+              "update_and_correction": {
+                "n": 50,
+                "empty": 0,
+                "emptyRate": 0
+              }
+            }
+          },
+          "firstWrong": {
+            "n": 407,
+            "wrong": 108,
+            "wrongRate": 0.26535626535626533,
+            "byCategory": {
+              "aggregation": {
+                "n": 35,
+                "wrong": 18,
+                "wrongRate": 0.5142857142857142
+              },
+              "multi_hop": {
+                "n": 30,
+                "wrong": 5,
+                "wrongRate": 0.16666666666666666
+              },
+              "multi_intent_cross_domain": {
+                "n": 75,
+                "wrong": 14,
+                "wrongRate": 0.18666666666666668
+              },
+              "recall_direct": {
+                "n": 110,
+                "wrong": 6,
+                "wrongRate": 0.05454545454545454
+              },
+              "recall_implicit": {
+                "n": 95,
+                "wrong": 36,
+                "wrongRate": 0.37894736842105264
+              },
+              "staging_same_day": {
+                "n": 12,
+                "wrong": 4,
+                "wrongRate": 0.3333333333333333
+              },
+              "update_and_correction": {
+                "n": 50,
+                "wrong": 25,
+                "wrongRate": 0.5
+              }
+            }
+          },
+          "correctRejection": {
+            "n": 158,
+            "correct": 0,
+            "correctRejectionRate": 0,
+            "byCategory": {
+              "abstention_hard_negative": {
+                "n": 65,
+                "correct": 0,
+                "correctRejectionRate": 0
+              },
+              "negative_no_recall": {
+                "n": 30,
+                "correct": 0,
+                "correctRejectionRate": 0
+              },
+              "staging_same_day": {
+                "n": 8,
+                "correct": 0,
+                "correctRejectionRate": 0
+              },
+              "tech_overlap_negative": {
+                "n": 55,
+                "correct": 0,
+                "correctRejectionRate": 0
+              }
+            }
+          },
+          "falseRecall": {
+            "n": 158,
+            "falseRecalled": 158,
+            "falseRecallRate": 1,
+            "byCategory": {
+              "abstention_hard_negative": {
+                "n": 65,
+                "falseRecalled": 65,
+                "falseRecallRate": 1
+              },
+              "negative_no_recall": {
+                "n": 30,
+                "falseRecalled": 30,
+                "falseRecallRate": 1
+              },
+              "staging_same_day": {
+                "n": 8,
+                "falseRecalled": 8,
+                "falseRecallRate": 1
+              },
+              "tech_overlap_negative": {
+                "n": 55,
+                "falseRecalled": 55,
+                "falseRecallRate": 1
+              }
+            }
+          },
+          "recallMs": 235
+        },
+        "literal": {
+          "n": 407,
+          "recall_any@1": 0.10319410319410319,
+          "recall_all@1": 0.10319410319410319,
+          "ndcg_any@1": 0.10319410319410319,
+          "recall_any@3": 0.10319410319410319,
+          "recall_all@3": 0.10319410319410319,
+          "ndcg_any@3": 0.10319410319410319,
+          "recall_any@5": 0.10319410319410319,
+          "recall_all@5": 0.10319410319410319,
+          "ndcg_any@5": 0.10319410319410319,
+          "recall_any@10": 0.10319410319410319,
+          "recall_all@10": 0.10319410319410319,
+          "ndcg_any@10": 0.10319410319410319,
+          "byCategory": {
+            "aggregation": {
+              "n": 35,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            },
+            "multi_hop": {
+              "n": 30,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            },
+            "multi_intent_cross_domain": {
+              "n": 75,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            },
+            "recall_direct": {
+              "n": 110,
+              "recall_any@1": 0.3181818181818182,
+              "recall_all@1": 0.3181818181818182,
+              "ndcg_any@1": 0.3181818181818182,
+              "recall_any@3": 0.3181818181818182,
+              "recall_all@3": 0.3181818181818182,
+              "ndcg_any@3": 0.3181818181818182,
+              "recall_any@5": 0.3181818181818182,
+              "recall_all@5": 0.3181818181818182,
+              "ndcg_any@5": 0.3181818181818182,
+              "recall_any@10": 0.3181818181818182,
+              "recall_all@10": 0.3181818181818182,
+              "ndcg_any@10": 0.3181818181818182
+            },
+            "recall_implicit": {
+              "n": 95,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            },
+            "staging_same_day": {
+              "n": 12,
+              "recall_any@1": 0.16666666666666666,
+              "recall_all@1": 0.16666666666666666,
+              "ndcg_any@1": 0.16666666666666666,
+              "recall_any@3": 0.16666666666666666,
+              "recall_all@3": 0.16666666666666666,
+              "ndcg_any@3": 0.16666666666666666,
+              "recall_any@5": 0.16666666666666666,
+              "recall_all@5": 0.16666666666666666,
+              "ndcg_any@5": 0.16666666666666666,
+              "recall_any@10": 0.16666666666666666,
+              "recall_all@10": 0.16666666666666666,
+              "ndcg_any@10": 0.16666666666666666
+            },
+            "update_and_correction": {
+              "n": 50,
+              "recall_any@1": 0.1,
+              "recall_all@1": 0.1,
+              "ndcg_any@1": 0.1,
+              "recall_any@3": 0.1,
+              "recall_all@3": 0.1,
+              "ndcg_any@3": 0.1,
+              "recall_any@5": 0.1,
+              "recall_all@5": 0.1,
+              "ndcg_any@5": 0.1,
+              "recall_any@10": 0.1,
+              "recall_all@10": 0.1,
+              "ndcg_any@10": 0.1
+            }
+          },
+          "emptyReturn": {
+            "n": 407,
+            "empty": 355,
+            "emptyRate": 0.8722358722358723,
+            "byCategory": {
+              "aggregation": {
+                "n": 35,
+                "empty": 35,
+                "emptyRate": 1
+              },
+              "multi_hop": {
+                "n": 30,
+                "empty": 30,
+                "emptyRate": 1
+              },
+              "multi_intent_cross_domain": {
+                "n": 75,
+                "empty": 75,
+                "emptyRate": 1
+              },
+              "recall_direct": {
+                "n": 110,
+                "empty": 74,
+                "emptyRate": 0.6727272727272727
+              },
+              "recall_implicit": {
+                "n": 95,
+                "empty": 95,
+                "emptyRate": 1
+              },
+              "staging_same_day": {
+                "n": 12,
+                "empty": 10,
+                "emptyRate": 0.8333333333333334
+              },
+              "update_and_correction": {
+                "n": 50,
+                "empty": 36,
+                "emptyRate": 0.72
+              }
+            }
+          },
+          "firstWrong": {
+            "n": 52,
+            "wrong": 10,
+            "wrongRate": 0.19230769230769232,
+            "byCategory": {
+              "recall_direct": {
+                "n": 36,
+                "wrong": 1,
+                "wrongRate": 0.027777777777777776
+              },
+              "staging_same_day": {
+                "n": 2,
+                "wrong": 0,
+                "wrongRate": 0
+              },
+              "update_and_correction": {
+                "n": 14,
+                "wrong": 9,
+                "wrongRate": 0.6428571428571429
+              }
+            }
+          },
+          "correctRejection": {
+            "n": 158,
+            "correct": 154,
+            "correctRejectionRate": 0.9746835443037974,
+            "byCategory": {
+              "abstention_hard_negative": {
+                "n": 65,
+                "correct": 65,
+                "correctRejectionRate": 1
+              },
+              "negative_no_recall": {
+                "n": 30,
+                "correct": 29,
+                "correctRejectionRate": 0.9666666666666667
+              },
+              "staging_same_day": {
+                "n": 8,
+                "correct": 5,
+                "correctRejectionRate": 0.625
+              },
+              "tech_overlap_negative": {
+                "n": 55,
+                "correct": 55,
+                "correctRejectionRate": 1
+              }
+            }
+          },
+          "falseRecall": {
+            "n": 158,
+            "falseRecalled": 4,
+            "falseRecallRate": 0.02531645569620253,
+            "byCategory": {
+              "abstention_hard_negative": {
+                "n": 65,
+                "falseRecalled": 0,
+                "falseRecallRate": 0
+              },
+              "negative_no_recall": {
+                "n": 30,
+                "falseRecalled": 1,
+                "falseRecallRate": 0.03333333333333333
+              },
+              "staging_same_day": {
+                "n": 8,
+                "falseRecalled": 3,
+                "falseRecallRate": 0.375
+              },
+              "tech_overlap_negative": {
+                "n": 55,
+                "falseRecalled": 0,
+                "falseRecallRate": 0
+              }
+            }
+          },
+          "recallMs": 3547
+        },
+        "hybrid": {
+          "n": 407,
+          "recall_any@1": 0.2457002457002457,
+          "recall_all@1": 0.2285012285012285,
+          "ndcg_any@1": 0.2457002457002457,
+          "recall_any@3": 0.25307125307125306,
+          "recall_all@3": 0.23832923832923833,
+          "ndcg_any@3": 0.24479343919796426,
+          "recall_any@5": 0.25307125307125306,
+          "recall_all@5": 0.23832923832923833,
+          "ndcg_any@5": 0.24479343919796426,
+          "recall_any@10": 0.25307125307125306,
+          "recall_all@10": 0.23832923832923833,
+          "ndcg_any@10": 0.24479343919796426,
+          "byCategory": {
+            "aggregation": {
+              "n": 35,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            },
+            "multi_hop": {
+              "n": 30,
+              "recall_any@1": 0.13333333333333333,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0.13333333333333333,
+              "recall_any@3": 0.16666666666666666,
+              "recall_all@3": 0.03333333333333333,
+              "ndcg_any@3": 0.09384882922619096,
+              "recall_any@5": 0.16666666666666666,
+              "recall_all@5": 0.03333333333333333,
+              "ndcg_any@5": 0.09384882922619096,
+              "recall_any@10": 0.16666666666666666,
+              "recall_all@10": 0.03333333333333333,
+              "ndcg_any@10": 0.09384882922619096
+            },
+            "multi_intent_cross_domain": {
+              "n": 75,
+              "recall_any@1": 0.02666666666666667,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0.02666666666666667,
+              "recall_any@3": 0.02666666666666667,
+              "recall_all@3": 0.013333333333333334,
+              "ndcg_any@3": 0.017539531690476385,
+              "recall_any@5": 0.02666666666666667,
+              "recall_all@5": 0.013333333333333334,
+              "ndcg_any@5": 0.017539531690476385,
+              "recall_any@10": 0.02666666666666667,
+              "recall_all@10": 0.013333333333333334,
+              "ndcg_any@10": 0.017539531690476385
+            },
+            "recall_direct": {
+              "n": 110,
+              "recall_any@1": 0.6454545454545455,
+              "recall_all@1": 0.6454545454545455,
+              "ndcg_any@1": 0.6454545454545455,
+              "recall_any@3": 0.6545454545454545,
+              "recall_all@3": 0.6545454545454545,
+              "ndcg_any@3": 0.6545454545454545,
+              "recall_any@5": 0.6545454545454545,
+              "recall_all@5": 0.6545454545454545,
+              "ndcg_any@5": 0.6545454545454545,
+              "recall_any@10": 0.6545454545454545,
+              "recall_all@10": 0.6545454545454545,
+              "ndcg_any@10": 0.6545454545454545
+            },
+            "recall_implicit": {
+              "n": 95,
+              "recall_any@1": 0.031578947368421054,
+              "recall_all@1": 0.031578947368421054,
+              "ndcg_any@1": 0.031578947368421054,
+              "recall_any@3": 0.031578947368421054,
+              "recall_all@3": 0.031578947368421054,
+              "ndcg_any@3": 0.031578947368421054,
+              "recall_any@5": 0.031578947368421054,
+              "recall_all@5": 0.031578947368421054,
+              "ndcg_any@5": 0.031578947368421054,
+              "recall_any@10": 0.031578947368421054,
+              "recall_all@10": 0.031578947368421054,
+              "ndcg_any@10": 0.031578947368421054
+            },
+            "staging_same_day": {
+              "n": 12,
+              "recall_any@1": 0.5833333333333334,
+              "recall_all@1": 0.5833333333333334,
+              "ndcg_any@1": 0.5833333333333334,
+              "recall_any@3": 0.6666666666666666,
+              "recall_all@3": 0.6666666666666666,
+              "ndcg_any@3": 0.6666666666666666,
+              "recall_any@5": 0.6666666666666666,
+              "recall_all@5": 0.6666666666666666,
+              "ndcg_any@5": 0.6666666666666666,
+              "recall_any@10": 0.6666666666666666,
+              "recall_all@10": 0.6666666666666666,
+              "ndcg_any@10": 0.6666666666666666
+            },
+            "update_and_correction": {
+              "n": 50,
+              "recall_any@1": 0.26,
+              "recall_all@1": 0.24,
+              "ndcg_any@1": 0.26,
+              "recall_any@3": 0.26,
+              "recall_all@3": 0.24,
+              "ndcg_any@3": 0.25,
+              "recall_any@5": 0.26,
+              "recall_all@5": 0.24,
+              "ndcg_any@5": 0.25,
+              "recall_any@10": 0.26,
+              "recall_all@10": 0.24,
+              "ndcg_any@10": 0.25
+            }
+          },
+          "emptyReturn": {
+            "n": 407,
+            "empty": 288,
+            "emptyRate": 0.7076167076167076,
+            "byCategory": {
+              "aggregation": {
+                "n": 35,
+                "empty": 35,
+                "emptyRate": 1
+              },
+              "multi_hop": {
+                "n": 30,
+                "empty": 25,
+                "emptyRate": 0.8333333333333334
+              },
+              "multi_intent_cross_domain": {
+                "n": 75,
+                "empty": 73,
+                "emptyRate": 0.9733333333333334
+              },
+              "recall_direct": {
+                "n": 110,
+                "empty": 36,
+                "emptyRate": 0.32727272727272727
+              },
+              "recall_implicit": {
+                "n": 95,
+                "empty": 91,
+                "emptyRate": 0.9578947368421052
+              },
+              "staging_same_day": {
+                "n": 12,
+                "empty": 4,
+                "emptyRate": 0.3333333333333333
+              },
+              "update_and_correction": {
+                "n": 50,
+                "empty": 24,
+                "emptyRate": 0.48
+              }
+            }
+          },
+          "firstWrong": {
+            "n": 119,
+            "wrong": 19,
+            "wrongRate": 0.15966386554621848,
+            "byCategory": {
+              "multi_hop": {
+                "n": 5,
+                "wrong": 1,
+                "wrongRate": 0.2
+              },
+              "multi_intent_cross_domain": {
+                "n": 2,
+                "wrong": 0,
+                "wrongRate": 0
+              },
+              "recall_direct": {
+                "n": 74,
+                "wrong": 3,
+                "wrongRate": 0.04054054054054054
+              },
+              "recall_implicit": {
+                "n": 4,
+                "wrong": 1,
+                "wrongRate": 0.25
+              },
+              "staging_same_day": {
+                "n": 8,
+                "wrong": 1,
+                "wrongRate": 0.125
+              },
+              "update_and_correction": {
+                "n": 26,
+                "wrong": 13,
+                "wrongRate": 0.5
+              }
+            }
+          },
+          "correctRejection": {
+            "n": 158,
+            "correct": 149,
+            "correctRejectionRate": 0.9430379746835443,
+            "byCategory": {
+              "abstention_hard_negative": {
+                "n": 65,
+                "correct": 64,
+                "correctRejectionRate": 0.9846153846153847
+              },
+              "negative_no_recall": {
+                "n": 30,
+                "correct": 29,
+                "correctRejectionRate": 0.9666666666666667
+              },
+              "staging_same_day": {
+                "n": 8,
+                "correct": 3,
+                "correctRejectionRate": 0.375
+              },
+              "tech_overlap_negative": {
+                "n": 55,
+                "correct": 53,
+                "correctRejectionRate": 0.9636363636363636
+              }
+            }
+          },
+          "falseRecall": {
+            "n": 158,
+            "falseRecalled": 9,
+            "falseRecallRate": 0.056962025316455694,
+            "byCategory": {
+              "abstention_hard_negative": {
+                "n": 65,
+                "falseRecalled": 1,
+                "falseRecallRate": 0.015384615384615385
+              },
+              "negative_no_recall": {
+                "n": 30,
+                "falseRecalled": 1,
+                "falseRecallRate": 0.03333333333333333
+              },
+              "staging_same_day": {
+                "n": 8,
+                "falseRecalled": 5,
+                "falseRecallRate": 0.625
+              },
+              "tech_overlap_negative": {
+                "n": 55,
+                "falseRecalled": 2,
+                "falseRecallRate": 0.03636363636363636
+              }
+            }
+          },
+          "recallMs": 9233
+        }
+      },
+      "runtime": {
+        "totalMs": 91972,
+        "peakRssBytes": 243847168
+      }
+    },
+    {
+      "role": "hard-appendix",
+      "data": {
+        "path": "hard-multi-direction-30.json",
+        "bytes": 8917,
+        "sha256": "0a09042eef7e63ff70f185ad0170f902bcb2b526448d14d2c6366f05f1c93fe7",
+        "seedFactsSource": {
+          "path": "memory-dataset-v2-100.json",
+          "bytes": 51687,
+          "sha256": "27bd7a627b6ccb1e6ca09da22474a8b91ba069e9d4cf9cb262c5d61940418e89",
+          "reference": "eval/memory-dataset-v2-100.json",
+          "resolution": "same-directory-fallback"
+        }
+      },
+      "scope": {
+        "seedFacts": 70,
+        "invalidatedFacts": 10,
+        "cases": 30,
+        "evaluated": 30,
+        "positive": 16,
+        "negative": 14,
+        "stagingAdapted": 0,
+        "nonRetrievalUnsupported": 0,
+        "nonRetrievalByCategory": {},
+        "nonRetrievalByMode": {},
+        "nonRetrievalByCategoryMode": {},
+        "updateByMode": {},
+        "casesByCategory": {
+          "adversarial_overreach": 6,
+          "deep_implicit": 6,
+          "multi_intent_cross_domain": 10,
+          "tech_overlap_negative": 8
+        }
+      },
+      "rankers": {
+        "bm25": {
+          "n": 16,
+          "recall_any@1": 0.625,
+          "recall_all@1": 0.0625,
+          "ndcg_any@1": 0.625,
+          "recall_any@3": 0.8125,
+          "recall_all@3": 0.25,
+          "ndcg_any@3": 0.5882182721166915,
+          "recall_any@5": 0.9375,
+          "recall_all@5": 0.4375,
+          "ndcg_any@5": 0.6422643840633915,
+          "recall_any@10": 0.9375,
+          "recall_all@10": 0.625,
+          "ndcg_any@10": 0.6751329558749963,
+          "byCategory": {
+            "deep_implicit": {
+              "n": 6,
+              "recall_any@1": 0.5,
+              "recall_all@1": 0.16666666666666666,
+              "ndcg_any@1": 0.5,
+              "recall_any@3": 0.8333333333333334,
+              "recall_all@3": 0.5,
+              "ndcg_any@3": 0.6485195478338877,
+              "recall_any@5": 1,
+              "recall_all@5": 0.6666666666666666,
+              "ndcg_any@5": 0.7202989741794532,
+              "recall_any@10": 1,
+              "recall_all@10": 0.8333333333333334,
+              "ndcg_any@10": 0.7402833463934643
+            },
+            "multi_intent_cross_domain": {
+              "n": 10,
+              "recall_any@1": 0.7,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0.7,
+              "recall_any@3": 0.8,
+              "recall_all@3": 0.1,
+              "ndcg_any@3": 0.5520375066863737,
+              "recall_any@5": 0.9,
+              "recall_all@5": 0.3,
+              "ndcg_any@5": 0.5954436299937544,
+              "recall_any@10": 0.9,
+              "recall_all@10": 0.5,
+              "ndcg_any@10": 0.6360427215639157
+            }
+          },
+          "emptyReturn": {
+            "n": 16,
+            "empty": 0,
+            "emptyRate": 0,
+            "byCategory": {
+              "deep_implicit": {
+                "n": 6,
+                "empty": 0,
+                "emptyRate": 0
+              },
+              "multi_intent_cross_domain": {
+                "n": 10,
+                "empty": 0,
+                "emptyRate": 0
+              }
+            }
+          },
+          "firstWrong": {
+            "n": 16,
+            "wrong": 6,
+            "wrongRate": 0.375,
+            "byCategory": {
+              "deep_implicit": {
+                "n": 6,
+                "wrong": 3,
+                "wrongRate": 0.5
+              },
+              "multi_intent_cross_domain": {
+                "n": 10,
+                "wrong": 3,
+                "wrongRate": 0.3
+              }
+            }
+          },
+          "correctRejection": {
+            "n": 14,
+            "correct": 0,
+            "correctRejectionRate": 0,
+            "byCategory": {
+              "adversarial_overreach": {
+                "n": 6,
+                "correct": 0,
+                "correctRejectionRate": 0
+              },
+              "tech_overlap_negative": {
+                "n": 8,
+                "correct": 0,
+                "correctRejectionRate": 0
+              }
+            }
+          },
+          "falseRecall": {
+            "n": 14,
+            "falseRecalled": 14,
+            "falseRecallRate": 1,
+            "byCategory": {
+              "adversarial_overreach": {
+                "n": 6,
+                "falseRecalled": 6,
+                "falseRecallRate": 1
+              },
+              "tech_overlap_negative": {
+                "n": 8,
+                "falseRecalled": 8,
+                "falseRecallRate": 1
+              }
+            }
+          },
+          "recallMs": 2
+        },
+        "literal": {
+          "n": 16,
+          "recall_any@1": 0,
+          "recall_all@1": 0,
+          "ndcg_any@1": 0,
+          "recall_any@3": 0,
+          "recall_all@3": 0,
+          "ndcg_any@3": 0,
+          "recall_any@5": 0,
+          "recall_all@5": 0,
+          "ndcg_any@5": 0,
+          "recall_any@10": 0,
+          "recall_all@10": 0,
+          "ndcg_any@10": 0,
+          "byCategory": {
+            "deep_implicit": {
+              "n": 6,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            },
+            "multi_intent_cross_domain": {
+              "n": 10,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            }
+          },
+          "emptyReturn": {
+            "n": 16,
+            "empty": 16,
+            "emptyRate": 1,
+            "byCategory": {
+              "deep_implicit": {
+                "n": 6,
+                "empty": 6,
+                "emptyRate": 1
+              },
+              "multi_intent_cross_domain": {
+                "n": 10,
+                "empty": 10,
+                "emptyRate": 1
+              }
+            }
+          },
+          "firstWrong": {
+            "n": 0,
+            "wrong": 0,
+            "wrongRate": null,
+            "byCategory": {}
+          },
+          "correctRejection": {
+            "n": 14,
+            "correct": 14,
+            "correctRejectionRate": 1,
+            "byCategory": {
+              "adversarial_overreach": {
+                "n": 6,
+                "correct": 6,
+                "correctRejectionRate": 1
+              },
+              "tech_overlap_negative": {
+                "n": 8,
+                "correct": 8,
+                "correctRejectionRate": 1
+              }
+            }
+          },
+          "falseRecall": {
+            "n": 14,
+            "falseRecalled": 0,
+            "falseRecallRate": 0,
+            "byCategory": {
+              "adversarial_overreach": {
+                "n": 6,
+                "falseRecalled": 0,
+                "falseRecallRate": 0
+              },
+              "tech_overlap_negative": {
+                "n": 8,
+                "falseRecalled": 0,
+                "falseRecallRate": 0
+              }
+            }
+          },
+          "recallMs": 39
+        },
+        "hybrid": {
+          "n": 16,
+          "recall_any@1": 0,
+          "recall_all@1": 0,
+          "ndcg_any@1": 0,
+          "recall_any@3": 0,
+          "recall_all@3": 0,
+          "ndcg_any@3": 0,
+          "recall_any@5": 0,
+          "recall_all@5": 0,
+          "ndcg_any@5": 0,
+          "recall_any@10": 0,
+          "recall_all@10": 0,
+          "ndcg_any@10": 0,
+          "byCategory": {
+            "deep_implicit": {
+              "n": 6,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            },
+            "multi_intent_cross_domain": {
+              "n": 10,
+              "recall_any@1": 0,
+              "recall_all@1": 0,
+              "ndcg_any@1": 0,
+              "recall_any@3": 0,
+              "recall_all@3": 0,
+              "ndcg_any@3": 0,
+              "recall_any@5": 0,
+              "recall_all@5": 0,
+              "ndcg_any@5": 0,
+              "recall_any@10": 0,
+              "recall_all@10": 0,
+              "ndcg_any@10": 0
+            }
+          },
+          "emptyReturn": {
+            "n": 16,
+            "empty": 16,
+            "emptyRate": 1,
+            "byCategory": {
+              "deep_implicit": {
+                "n": 6,
+                "empty": 6,
+                "emptyRate": 1
+              },
+              "multi_intent_cross_domain": {
+                "n": 10,
+                "empty": 10,
+                "emptyRate": 1
+              }
+            }
+          },
+          "firstWrong": {
+            "n": 0,
+            "wrong": 0,
+            "wrongRate": null,
+            "byCategory": {}
+          },
+          "correctRejection": {
+            "n": 14,
+            "correct": 14,
+            "correctRejectionRate": 1,
+            "byCategory": {
+              "adversarial_overreach": {
+                "n": 6,
+                "correct": 6,
+                "correctRejectionRate": 1
+              },
+              "tech_overlap_negative": {
+                "n": 8,
+                "correct": 8,
+                "correctRejectionRate": 1
+              }
+            }
+          },
+          "falseRecall": {
+            "n": 14,
+            "falseRecalled": 0,
+            "falseRecallRate": 0,
+            "byCategory": {
+              "adversarial_overreach": {
+                "n": 6,
+                "falseRecalled": 0,
+                "falseRecallRate": 0
+              },
+              "tech_overlap_negative": {
+                "n": 8,
+                "falseRecalled": 0,
+                "falseRecallRate": 0
+              }
+            }
+          },
+          "recallMs": 83
+        }
+      },
+      "runtime": {
+        "totalMs": 573,
+        "peakRssBytes": 222830592
+      }
+    }
+  ],
+  "runtime": {
+    "totalMs": 95553,
+    "peakRssBytes": 243847168,
+    "node": "v24.21.0",
+    "platform": "win32"
+  }
+}

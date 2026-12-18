@@ -9,6 +9,8 @@
 | [评测（whale-eval 结果与口径来历）](eval.md) | [效果和局限](../eval.md) |
 | [检索层评测流水](eval-v2-zh.md) | [效果和局限](../eval.md) |
 | [LongMemEval 会话级召回评测](longmemeval-zh.md)（[S 集结果 JSON](longmemeval-s-results.json)） | [效果和局限](../eval.md) |
+| [LoCoMo 会话级召回评测](locomo-zh.md)（[结果 JSON](locomo-results.json)） | [效果和局限](../eval.md) |
+| [pa-mem-bench 中文事实召回评测](pa-mem-bench-zh.md)（[结果 JSON](pa-mem-bench-results.json)） | [效果和局限](../eval.md) |
 | [原文核对检索验收](recall-acceptance-zh.md) | [用本机模型核对召回](../local-recall-zh.md) |
 | [本机模型回想实验](local-recall-zh.md) | [用本机模型核对召回](../local-recall-zh.md) |
 | [分层记忆的设计来源与验收](layered-recall-zh.md)（结果：[v3](layered-recall-v3-results.jsonl)、[v4](layered-recall-v4-results.jsonl)、[时间分层](temporal-recall-results.json)） | [分层记忆与双通道回想](../layered-recall-zh.md) |
