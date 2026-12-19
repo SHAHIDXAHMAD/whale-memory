@@ -8,3 +8,6 @@ packages/mcp/bin/*.mjs text eol=lf
 # 中文召回不变测试的固定语料和基线：按字节建的库，CRLF 会改掉记次以后的文件内容
 tests/fixtures/zh-invariance/** text eol=lf
 tests/fixtures/zh-invariance-baseline.json text eol=lf
+
+# 评测写库的默认夹具：测试按字节比对，CRLF 检出会让 Windows 上红
+tests/fixtures/eval-store-default-*.jsonl.txt text eol=lf
