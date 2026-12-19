@@ -60,8 +60,8 @@ const hits: Experience[] = recall(dir, '契约', {
 // §0.1-4 / §3.4-*：封存的返回形状是「必有 ok，其余可选」，失败走 error 而不是异常
 const sealRes = setSealed(dir, { id, sealed: true, note: '理由' })
 const sealOk: boolean = sealRes.ok
-const sealNoop: boolean | undefined = sealRes.noop
-const sealSealed: boolean | undefined = sealRes.sealed
+const sealNoop: boolean | undefined = sealRes.ok ? sealRes.noop : undefined
+const sealSealed: boolean | undefined = sealRes.ok ? sealRes.sealed : undefined
 const sealError: string | undefined = sealRes.ok ? undefined : sealRes.error
 
 // §3.5-*：改主意（feeling 两种写法都收）
