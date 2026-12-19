@@ -1,5 +1,5 @@
 // 中文召回不变：查询和上下文里没有拉丁字母时，所有按目录召回的入口，完整返回结果都必须跟基线一样，
-// 记忆里夹不夹英文词都一样。基线最初生成于 main @ cd0b406。
+// 记忆里夹不夹英文词都一样。基线最初生成于 main @ cd0b406；统一身份三单（6182239）有意改了封存相关的输出和图扩展的 via.seeds（不再截断），在 6182239 上重写过一次。
 // 用途：守住已有的召回入口。新功能（比如英文召回）走新入口或新开关，不应该让这里变。
 // 基线存在 tests/fixtures/zh-invariance-baseline.json：每个「层 + 入口」一个哈希，外加用例数。
 // 语料在 tests/fixtures/zh-invariance/（虚构），这里只读、不重建。三层：
@@ -240,12 +240,12 @@ async function collect() {
   return Object.fromEntries([...groups].sort(([a], [b]) => a.localeCompare(b)).map(([k, g]) => [k, { n: g.n, sha256: g.hash.digest('hex').slice(0, 16) }]))
 }
 
-test('中文召回不变：不含拉丁字母的查询，全部入口的完整返回与 main @ cd0b406 相同', async () => {
+test('中文召回不变：不含拉丁字母的查询，全部入口的完整返回与 main @ 6182239 相同', async () => {
   const got = await collect()
   if (process.env.WHALE_ZH_BASELINE_WRITE === '1') {
     fs.writeFileSync(BASELINE, JSON.stringify({
-      about: '中文召回不变的基线：不含拉丁字母的查询和上下文，在各召回入口上的完整返回结果（每个「层 + 入口」一个哈希）。须与 main @ cd0b406 相同；只有有意改变中文召回的提交才可以重写，并在提交说明里写清原因',
-      baseline: 'cd0b406',
+      about: '中文召回不变的基线：不含拉丁字母的查询和上下文，在各召回入口上的完整返回结果（每个「层 + 入口」一个哈希）。须与 main @ 6182239 相同；只有有意改变中文召回的提交才可以重写，并在提交说明里写清原因',
+      baseline: '6182239',
       groups: got
     }, null, 1) + '\n')
     return
