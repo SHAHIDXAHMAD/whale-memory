@@ -2,6 +2,17 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### Fixed — 细节证据、想起计数、分页和写前检查
+
+- `recallDetail` 附带最新后记时，先去掉「（想象）」或「(imagined)」标签及后文，再截取原文。标签前只有空白时不附这条后记。
+- `recall({ mark: true })` 在同一把写锁里先核对全部基础命中。全量读取命中封存行时仍报 `EXPERIENCE_NOT_FOUND`，排在前面的行也不会先记一笔。同一次召回中，重复 id 只记一次，只有该 id 的首行显示这笔计数。
+- `page` 续页时会核对重复 id 的游标跨距。封存、解封等操作使原位置对不上该 id 时，抛 `PAGE_CURSOR_UNKNOWN`，可从头翻页。
+- `addExperienceChecked` 按记录时间取窗口里最近的 `maxCompare` 条，分数相同取时间更新的一条。时间也相同时仍取后写的那条。
+- `recall` 的 `limit` 和 `recallForContext` 的 `max` 只接受非负安全整数。非法上限抛 `RangeError`，0 仍返回空数组。
+- 更正 `iterate` 的类型注释和[规模与观测](docs/scale-zh.md)说明。同一经历文件追加时，已开始的遍历只交出原快照里的行，新增行留到下次读取。
+
 ## [0.44.0] - 2026-12-20
 
 ### Added — 召回评测可以量主动查询档：`--rankers search`

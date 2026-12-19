@@ -4,7 +4,7 @@
 //   · 坏行：三条路都 fail closed，并且坏行在**第一次 yield 之前**就拦住，不许"先给几条再抛"
 //   · 逐行读的边界：截断的最后一行照样读、半个 JSON 算坏行、多字节字符横跨 64KB 块边界、
 //     CRLF、空行、没有文件
-//   · 遍历期间文件被改：EXPERIENCE_CHANGED，不静默少返一条
+//   · 遍历期间同一文件追加：只交建立快照时已有的行
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'

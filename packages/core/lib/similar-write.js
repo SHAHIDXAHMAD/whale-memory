@@ -72,7 +72,7 @@ export function similarOptions(opts) {
 
 /**
  * 从候选里挑出和 text 最像、且过了门槛的那一条。
- * candidates：[{ id, at, day, text }]，已经去掉了封存的；按时间先后排。
+ * candidates：[{ id, at, day, text }]，已经去掉了封存的；导入顺序可能与时间不同。
  * 返回 { id, at, day, secondsAgo, score, excerpt } 或 null。
  */
 export function pickSimilar(text, candidates, { now = new Date(), ...opts } = {}) {
@@ -84,6 +84,8 @@ export function pickSimilar(text, candidates, { now = new Date(), ...opts } = {}
       const t = Date.parse(c.at)
       return Number.isFinite(t) && t <= nowMs + 1000 && nowMs - t <= o.windowMs
     })
+    // 先按实际时刻取最近的候选。同一时刻保留文件顺序，分数也相同时后写的优先。
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
     .slice(-o.maxCompare)
   let best = null
   for (const c of recent) {

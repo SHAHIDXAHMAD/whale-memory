@@ -117,7 +117,8 @@ export function loadAll(dir: string, opts?: { asOf?: AsOf; allowSealCorrupt?: bo
 /**
  * 逐条读：不建全量数组，内存只跟一份小索引走（id / 日子 / 前 24 字 / 封存），产出的每条与 loadAll 逐字段相同。
  * 代价是要把经历文件读两遍（跨行字段要看"别处有哪些 id"）。backend='sqlite' 时退回整库快照（结果相同，没有内存收益）。
- * 遍历期间文件被追加 → 抛 EXPERIENCE_CHANGED（不静默少返一条）。
+ * 同一经历文件追加时只交出原快照的行。默认视图遍历中检测到文件替换、截短、
+ * 同长度改写或封存日志、墓碑变化时抛 MEMORY_CHANGED，需从头重试。
  */
 export function iterate(dir: string, opts?: { asOf?: AsOf; backend?: StorageBackendName; allowCorrupt?: boolean; allowSealCorrupt?: boolean; includeSealed?: boolean; reason?: string }): AsyncGenerator<Experience, void, unknown>
 
@@ -127,7 +128,7 @@ export type PageCursor = string | { id: string; n?: number }
 /**
  * 游标分页：after 给上一页最后一个 id，不给就是第一页。
  * 每页与 loadAll 的对应切片逐条相同；索引按文件 size+mtime+asOf 认库，连翻同一份文件只建一次。
- * 游标找不到（库被重建过）抛 PAGE_CURSOR_UNKNOWN，不静默从头开始。
+ * 找不到 id，或从首次出现算起的第 n 行已对不上该 id 时，抛 PAGE_CURSOR_UNKNOWN。
  */
 export function page(dir: string, opts?: { limit?: number; after?: PageCursor | null; asOf?: AsOf; backend?: StorageBackendName; allowCorrupt?: boolean; allowSealCorrupt?: boolean; includeSealed?: boolean; reason?: string }): Promise<{
   rows: Experience[]
@@ -207,8 +208,10 @@ export function markRecalled(dir: string, id: string, opts?: WriteOptions & { qu
 export function currentView(dir: string, id: string, opts?: { asOf?: AsOf; backend?: StorageBackendName; includeSealed?: boolean; reason?: string }): Experience | null
 
 export function recall(dir: string, query: string, opts?: {
+  /** 非负安全整数，默认 3。0 不返回命中，非法上限抛 RangeError。 */
   limit?: number
   minOverlap?: number
+  /** 基础命中每个 id 记一次，事件归首行。命中封存行时在写入前报 EXPERIENCE_NOT_FOUND。 */
   mark?: boolean
   minRatio?: number
   mode?: 'strict' | 'loose'
@@ -284,7 +287,7 @@ export interface RecallContextItem {
   raw: Experience
 }
 
-/** 宿主拿用户原话自动召回用；默认 gate 为 cover（0.17 起），升级不改变自动递回的行为 */
+/** 宿主拿用户原话自动召回用。默认 gate 为 cover，max 默认 1，与 recall 的 limit 同样校验。 */
 export function recallForContext(dir: string, query: string, opts?: { max?: number; gate?: 'cover' | 'legacy' }): RecallContextItem[]
 
 export const internals: {

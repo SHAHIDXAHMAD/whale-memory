@@ -67,7 +67,6 @@ The evaluation set in the repository was written by the authors and the sample i
 ## 9. Known and unfixed
 
 - If the write-type tools your host exposes to the model (writing experiences, writing the overlay) have no owner gate, being induced to write false memories is a real risk. The MCP adapter does not provide tools that change the prompt or the settings.
-- The core `recall` does not validate `limit`: a negative number returns "everything except the last one". Make sure it is a positive integer before calling.
 - The cover gate of strict mode is the default option of `recall`; if your host has its own recall paths, they do not necessarily go through this gate, so check them yourself.
 
 ## 10. Do not use literal matching to decide "is this about something from before"

@@ -128,8 +128,9 @@ function candidate(row, topic, attribute, terms, clues) {
   const evidence = [{ field, at, text: excerpt(text, anchor) }]
   if (field === 'then.quote' && row.then.quote.source) evidence[0].source = row.then.quote.source
   const latest = row.later.at(-1)
-  if (latest?.thought && (field !== 'later.thought' || at !== latest.at || text !== latest.thought)) {
-    evidence.push({ field: 'later.thought', at: latest.at, text: excerpt(latest.thought, topic) })
+  const thought = beforeImaginedLabel(latest?.thought)
+  if (thought.trim() && (field !== 'later.thought' || at !== latest.at || text !== thought)) {
+    evidence.push({ field: 'later.thought', at: latest.at, text: excerpt(thought, topic) })
   }
   return { id: row.id, day: row.day, match, evidence }
 }

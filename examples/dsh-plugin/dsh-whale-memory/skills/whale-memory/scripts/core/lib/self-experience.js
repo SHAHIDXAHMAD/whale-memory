@@ -635,8 +635,7 @@ function readTimelineOnce(dir, { from, to, asOf, backend, limit = 8, id, include
 // 另一条路是产出"没有跨行字段"的行：一趟就够，但读出来和 loadAll 不一致，
 // 调用方得自己记住哪些字段没有——那更容易出错，所以没这么做。
 //
-// 遍历期间文件被改（并发追加）：两遍的记录数对不上，直接抛 EXPERIENCE_CHANGED，
-// 不静默少返一条。要"同一时刻的一次性快照"请用 loadAll。
+// 分页按索引回读的记录已无法解析时，抛 EXPERIENCE_CHANGED。
 
 function experienceChanged() {
   const error = new Error('经历文件在遍历期间变了：两遍读到的记录数对不上。重跑一次，或改用 loadAll（同一时刻的一次性快照）。')
@@ -821,8 +820,7 @@ export async function* iterate(dir, { asOf = null, backend = 'file', allowCorrup
   if (seq !== index.total) throw memoryChanged()
 }
 
-// 分页：after 是上一页最后一个 id（也收 page 自己给的 { id, n }：n = 那一页末尾连着几条同 id，
-// 只在文件里有重复 id 时才用得上）。不给 after 就是第一页。
+// 分页：after 是上一页最后一个 id，也收 page 给的 { id, n }（跨距见 cursorOf）。
 //
 // 代价：一页 = 一次索引扫描 + 只读这一页的字节。索引按「完整文件版本键 + 墓碑 + asOf + 视图」认库：
 // 同一份没变过的文件连着翻页只建一次，否则十万条下每页都要重扫一遍（成了 O(n²)）。
@@ -944,13 +942,15 @@ async function readEntries(dir, selected, side, cross) {
 function cursorStart(ids, after) {
   if (after === null || after === undefined || after === '') return 0
   const cur = typeof after === 'string' ? { id: after, n: 1 } : after
-  const at = ids.indexOf(String(cur.id))
-  if (at < 0) {
-    const error = new Error('分页游标失效：找不到 id ' + String(cur.id) + '。用 after: null 从头开始，或换一个还在这一页里的 id。')
+  const id = String(cur.id)
+  const at = ids.indexOf(id)
+  const n = Number.isInteger(cur.n) && cur.n > 0 ? cur.n : 1
+  // 两次翻页之间可能封存或解封了中间行。旧跨距不能指向别的 id 或越过末行。
+  if (at < 0 || ids[at + n - 1] !== id) {
+    const error = new Error('分页游标失效：当前位置找不到 id ' + id + '。用 after: null 从头开始，或换一个还在这一页里的 id。')
     error.code = 'PAGE_CURSOR_UNKNOWN'
     throw error
   }
-  const n = Number.isInteger(cur.n) && cur.n > 0 ? cur.n : 1
   return at + n
 }
 
@@ -1326,24 +1326,37 @@ function rowsById(dir, id) {
 export function markRecalled(dir, id, opts = {}) {
   const target = writeTarget(opts)
   if (!isExperienceKey(id)) return false
+  return writeRecallMarks(dir, [id], target.backend, opts?.query).has(id)
+}
+
+// 全量读取并不授权给封存经历记「想起」。同一把写锁里先核完所有身份，再追加第一笔。
+function writeRecallMarks(dir, ids, backend, query) {
+  const written = new Map()
+  const missing = id => { throw Object.assign(new Error(notFoundMessage(id)), { code: 'EXPERIENCE_NOT_FOUND' }) }
   try {
-    const query = (opts && opts.query) || ''
-    return withWriteLock(dir, () => {
-      const hit = target.backend === 'sqlite' ? resolveIdInStore(dir, String(id)) : resolveId(dir, String(id))
-      if (!hit.id || hit.ambiguous) throw Object.assign(new Error(notFoundMessage(id)), { code: 'EXPERIENCE_NOT_FOUND' })
-      if (target.backend === 'file') {
-        recallEvents.append(dir, { id: hit.id, query })
-        return true
+    withWriteLock(dir, () => {
+      const context = writeContext(dir, backend)
+      const targets = ids.map(id => {
+        const hit = context.state.resolveForWrite(id, 'write', context)
+        if (hit.kind !== 'found') missing(id)
+        return hit.cur
+      })
+      for (const [i, id] of targets.entries()) {
+        const row = recallEvents.buildRow({ id, query })
+        const fileWrite = () => recallEvents.appendRow(dir, row)
+        if (backend === 'file') fileWrite()
+        else {
+          const result = appendToStore(dir, { events: [{ kind: 'recall', row }], fileWrite })
+          // JSONL 已经生效时，即使库过期，这一笔也算真的写成。
+          if (!result.storeStale && result.events !== 1) continue
+        }
+        written.set(ids[i], row.at)
       }
-      const row = recallEvents.buildRow({ id: hit.id, query })
-      const result = appendToStore(dir, { events: [{ kind: 'recall', row }], fileWrite: () => recallEvents.appendRow(dir, row) })
-      // JSONL 已经生效时，即使库过期，这一笔也算真的写成。
-      return result.storeStale || result.events === 1
-    }, { missing: () => { throw Object.assign(new Error(notFoundMessage(id)), { code: 'EXPERIENCE_NOT_FOUND' }) } })
+    }, { missing: () => missing(ids[0]) })
   } catch (error) {
     if (error?.code === 'EXPERIENCE_NOT_FOUND') throw error
-    return false
   }
+  return written
 }
 
 // asOf：看那天的这一条（那之后的后记、选择、想起都不算）；那天还没写下就返回 null
@@ -1397,11 +1410,11 @@ export function recall(dir, query, opts = {}) {
 }
 
 function commitRecallMarks(dir, { found, hits, query, backend }) {
-  const at = new Date().toISOString()
-  const written = new Set()
-  for (const row of found) if (markRecalled(dir, row.id, { backend, query })) written.add(row)
-  return found.map((row) => written.has(row)
-    ? { ...row, recalls: Number(row.recalls || 0) + 1, lastRecalledAt: at }
+  // 一次想起按身份记一笔。事件归文件首行，命中排序可能把重复行排在它前面。
+  const ids = [...new Set(found.map(row => row.id))]
+  const written = writeRecallMarks(dir, ids, backend, query)
+  return found.map((row) => !row.duplicateOf && written.has(row.id)
+    ? { ...row, recalls: Number(row.recalls || 0) + 1, lastRecalledAt: written.get(row.id) }
     : row).concat(hits.slice(found.length))
 }
 
@@ -1419,6 +1432,7 @@ function recallInner(dir, query, { limit = 3, minOverlap = 1, mark = false, minR
   }
   // 默认视图里本来就没有封存的；includeSealed 要带 reason（见 visibility.js）
   const rows = loadAll(dir, { asOf, backend, includeSealed: full, ...(full ? { reason } : {}) })
+  if (!Number.isSafeInteger(limit) || limit < 0) throw new RangeError('limit must be a non-negative integer')
   const q0 = String(query || '')
   const ctxText = Array.isArray(context) ? context.filter(Boolean).join(' ') : String(context || '')
 
