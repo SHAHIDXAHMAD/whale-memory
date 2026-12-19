@@ -2,7 +2,7 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [0.43.0] - 2026-12-19
 
 ### Added — 主动查询档（实验层）：`searchMemory` 和 MCP 工具 `memory_search`
 
@@ -117,9 +117,6 @@
 
 - **第 1 轮审稿后补的（仍在 0.43）**：写前查相近、未完事项、联想、关联事实按经历的完整身份判断（当前 id、强旧 id、行内旧式 `sealed` 标记；身份怎么认见上面「统一身份 ①」），身份的读取放在 `lib/record-identity.js`；公开读取接口不再透传内部的封存表；注入用的线索表按当前封存状态复核；按时间回看时，切片外的封存经历不再以「找不到了」的形式漏出 id；空库、回看到第一条之前的空结果也先确认封存状态；封存事件 id 必须是规范的非空字符串；命令行 `read` 的 `pending` 默认不报涉及封存经历的歧义组；`read --as-of` 一律不带封存理由；`renderChanged` 默认不渲染带封存标记的项；命令行和 MCP 的显式读取（含 `limit: 0`、`waking` / `memory_waking`）遇到坏封存日志报错，自动醒来块保持空白但通过 `onError` 交出原因；`laterEvents.list`、`recallEvents.list`、`factKey.readAll` 改走默认视图；星图用默认视图生成，不再报整库条数和封存件数（整库统计只在 `--inventory=<用途>` 下进 `--json`）；群聊键的 `/`、`=`、空白分隔写法认成群，`local:` 会话不再退回私聊人物卡（和 0.42 一样）。
 - **第 2 轮审稿后补的（仍在 0.43）**：正文在顶层 `text` 的旧格式记录也认行内 `sealed`；旧 id 上的封存、行内旧式封存都能用当前 id 上的解封放出（`setSealed` 文件 / SQLite 同一口径；旧 id 上的解封放不出任何一条，见上面「统一身份 ①」）；经历文件有坏行时，事件、事实、后记、想起记录的默认读取抛 `EXPERIENCE_CORRUPT`（身份认不全不放行）；图扩展在新旧快照混用时不再把封存的那条补回来；MCP / 命令行的写经历 `refs`、改主意、联想用旧 id 指向封存经历时按「找不到」回；封存事件写入口拒收不规范 id；显式读取（已经醒来过、`recall-local --limit 0`、空查询的 `recall-dual`、线索旁路）先确认封存状态；星图 `inventory` 必须写明用途；`internals.loadView` 不再带「挡掉了几条」；`laterEvents.readAll` / `groupByExp`、`recallEvents.readAll` / `countByExp` 归为原始存储接口，默认走默认视图，原样读取要 `includeSealed: true` + `reason`；`injection.surface` 只传 `includeSealed: true` 也拒绝；逐条读、分页的身份来自建索引那一遍（不再为身份整读、暂存整库正文）。
-
-- **第 1 轮审稿后补的（仍在 0.43）**：写前查相近、未完事项、联想、关联事实按经历的完整身份判断（当前 id、能安全认领的旧 id、行内旧式 `sealed` 标记），新增叶子模块 `lib/record-identity.js`；公开读取接口不再透传内部的封存表；注入用的线索表按当前封存状态复核；按时间回看时，切片外的封存经历不再以「找不到了」的形式漏出 id；空库、回看到第一条之前的空结果也先确认封存状态；封存事件 id 必须是规范的非空字符串；命令行 `read` 的 `pending` 默认不报涉及封存经历的歧义组；`read --as-of` 一律不带封存理由；`renderChanged` 默认不渲染带封存标记的项；命令行和 MCP 的显式读取（含 `limit: 0`、`waking` / `memory_waking`）遇到坏封存日志报错，自动醒来块保持空白但通过 `onError` 交出原因；`laterEvents.list`、`recallEvents.list`、`factKey.readAll` 改走默认视图；星图用默认视图生成，不再报整库条数和封存件数（整库统计只在 `--inventory=<用途>` 下进 `--json`）；群聊键的 `/`、`=`、空白分隔写法认成群，`local:` 会话不再退回私聊人物卡（和 0.42 一样）。
-- **第 2 轮审稿后补的（仍在 0.43）**：正文在顶层 `text` 的旧格式记录也认行内 `sealed`；封存状态按完整身份重放，旧 id 上的封存、行内旧式封存都能用当前 id 解封（`setSealed` 文件 / SQLite 同一口径）；经历文件有坏行时，事件、事实、后记、想起记录的默认读取抛 `EXPERIENCE_CORRUPT`（身份认不全不放行）；图扩展在新旧快照混用时不再把封存的那条补回来；MCP / 命令行的写经历 `refs`、改主意、联想用旧 id 指向封存经历时按「找不到」回；封存事件写入口拒收不规范 id；显式读取（已经醒来过、`recall-local --limit 0`、空查询的 `recall-dual`、线索旁路）先确认封存状态；星图 `inventory` 必须写明用途；`internals.loadView` 不再带「挡掉了几条」；`laterEvents.readAll` / `groupByExp`、`recallEvents.readAll` / `countByExp` 归为原始存储接口，默认走默认视图，原样读取要 `includeSealed: true` + `reason`；`injection.surface` 只传 `includeSealed: true` 也拒绝；逐条读、分页的身份来自建索引那一遍（不再为身份整读、暂存整库正文）。
 - **JSONL 为准。** `dualWrite: false` 已删除，传入抛 `DUAL_WRITE_REMOVED`；先写 JSONL 再写库，库写失败回 `storeStale`。目录里有库时，file 默认读取也核封存前缀，分叉拒读。版本键、一致读、补写 / 重签 / 核对工具和恢复时的外锁见 [存储后端](docs/storage-backend-zh.md)。
 
 #### 迁移办法（想要旧行为怎么写）
