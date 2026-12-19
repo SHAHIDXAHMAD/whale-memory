@@ -2,7 +2,13 @@
 
 `whale-desk-mcp` 让支持 MCP 的客户端使用书桌的预约、撤回、作品和核验能力。它提供 stdio，不启动公网服务，也不是 `whale-memory-mcp` 的另一种记忆召回接口。
 
-## 启动
+## 一键接入
+
+不知道 MCP 怎么启动的话：下载 [whale-desk-setup-0.2.0.zip](https://github.com/firefly1office/whale-memory/releases/download/desk-v0.2.0/whale-desk-setup-0.2.0.zip)，解压后 Windows 双击 `Windows-双击运行.cmd`，macOS 双击 `macOS-双击运行.command`（被拦就右键 > 打开），Linux 在目录里运行 `node setup.mjs`。需要 Node.js 22.13 或更新。
+
+它会把书桌装到 `~/.whale-memory/desk-app`，试启动一次确认能用，再登记到本机已装的 Claude Desktop、Claude Code、Cursor、Windsurf、Codex CLI（改配置前先备份）。其他客户端照 `~/.whale-memory/desk-app/mcp-config.json` 填。完成后重开客户端。`node setup.mjs --remove` 撤销登记，数据保留。源码见 [`setup/`](setup/)。
+
+## 手动启动
 
 Node.js 22.13+，推荐 Node.js 24：
 

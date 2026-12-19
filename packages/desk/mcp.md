@@ -1,5 +1,13 @@
 # whale-desk over MCP
 
+## One-click setup
+
+Not sure how to start an MCP server? Download [whale-desk-setup-0.2.0.zip](https://github.com/firefly1office/whale-memory/releases/download/desk-v0.2.0/whale-desk-setup-0.2.0.zip), unzip it, and double-click `Windows-双击运行.cmd` (Windows) or `macOS-双击运行.command` (macOS; if blocked, right-click > Open). On Linux run `node setup.mjs` in the folder. Node.js 22.13+ is required.
+
+It installs whale-desk into `~/.whale-memory/desk-app`, starts it once to check that it works, and registers it with Claude Desktop, Claude Code, Cursor, Windsurf and Codex CLI when they are installed. Client configs are backed up first. For other clients, copy the entry from `~/.whale-memory/desk-app/mcp-config.json`. Restart the client afterwards. `node setup.mjs --remove` unregisters it and keeps your data. Source: [`setup/`](setup/).
+
+## Manual start
+
 Start a local stdio MCP server:
 
 ```sh
