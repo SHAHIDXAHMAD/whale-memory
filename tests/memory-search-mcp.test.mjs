@@ -103,11 +103,11 @@ test('MCP 参数：多传、类型不对、越界都报 SEARCH_ARG_INVALID；中
   assert.equal(tool.run({ query: '海鸥' }).status, 'ok')
 })
 
-test('MCP lang：cfg.lang 是 en 才给英文，别的值（zh-CN 等）都按中文，不会每次报参数错', (t) => {
+test('MCP lang：直接配置按前缀识别中英文，未知值仍回落中文', (t) => {
   const data = tmp(t)
   writeStore(memOf(data), { exp: [rec('a', COMMON + '一件事')] })
-  assert.match(searchOf(cfgFor(data, { lang: 'en' })).run({ query: COMMON }).text, /^The following are original records/)
-  for (const lang of ['zh', 'zh-CN', undefined, 'fr']) assert.match(searchOf(cfgFor(data, { lang })).run({ query: COMMON }).text, /^以下是记录原文/)
+  for (const lang of ['en', 'en-US', 'EN_GB']) assert.match(searchOf(cfgFor(data, { lang })).run({ query: COMMON }).text, /^The following are original records/)
+  for (const lang of ['zh', 'zh-CN', 'ZH_Hans', undefined, 'fr']) assert.match(searchOf(cfgFor(data, { lang })).run({ query: COMMON }).text, /^以下是记录原文/)
 })
 
 test('MCP 默认预算和边界：en 实际 32000、zh 实际 16000；两种语言都收下限、拒绝越界和 null', (t) => {
@@ -155,8 +155,8 @@ test('MCP 报错：库坏了、SQLite 库都只给 code 和固定说明，走现
 })
 
 // ---------------------------------------------------------------- stdio：compact 没有，full 调得到
-function client(t, args) {
-  const child = spawn(process.execPath, [path.join(root, 'packages/core/bin/whale-memory-mcp.mjs'), ...args], { stdio: ['pipe', 'pipe', 'pipe'] })
+function client(t, args, env = process.env) {
+  const child = spawn(process.execPath, [path.join(root, 'packages/core/bin/whale-memory-mcp.mjs'), ...args], { env, stdio: ['pipe', 'pipe', 'pipe'] })
   t.after(() => child.kill())
   const waiting = new Map()
   let buf = ''
@@ -179,6 +179,29 @@ function client(t, args) {
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n')
   })
 }
+
+test('stdio：--lang 优先于 WHALE_LANG，地区和大小写变体使用对应语言的默认预算', async (t) => {
+  const data = tmp(t)
+  writeStore(memOf(data), { exp: [rec('long', 'lighthouse ' + 'context '.repeat(5000))] })
+  for (const [args, envLang, lang] of [
+    [['--lang', 'zh-CN'], 'en', 'zh'],
+    [['--lang=ZH_Hans'], 'en', 'zh'],
+    [['--lang', 'en-US'], 'zh', 'en'],
+    [[], 'zh-CN', 'zh'],
+    [[], 'zH_Hans', 'zh'],
+    [[], 'EN_US', 'en'],
+    [['--lang', 'fr'], 'zh', 'en'],
+    [[], 'fr', 'en']
+  ]) {
+    const call = client(t, ['--data', data, ...args], { ...process.env, WHALE_LANG: envLang })
+    await call('initialize', { protocolVersion: '2025-06-18' })
+    const res = await call('tools/call', { name: 'memory_search', arguments: { query: 'lighthouse' } })
+    const { text } = res.result.structuredContent
+    const label = JSON.stringify({ args, envLang })
+    assert.match(text, lang === 'zh' ? /^以下是记录原文/ : /^The following are original records/, label)
+    assert.equal([...text].length, lang === 'zh' ? 16000 : 32000, label)
+  }
+})
 
 test('stdio：compact 档的工具表里没有 memory_search、调不到；full 档能调到', async (t) => {
   const data = tmp(t)

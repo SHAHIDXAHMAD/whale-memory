@@ -21,6 +21,10 @@
 
 - The closing note in English `memory_search` results now makes clear that the records are the only evidence. If a fact cannot be found or inferred from the records, the reader should say the records do not contain it. Chinese results are unchanged.
 
+### Fixed
+
+- The MCP server now recognizes language settings such as `zh-CN`, `zh_Hans`, and `en-US` in `--lang` and `WHALE_LANG`, regardless of case. Chinese settings now use the Chinese `memory_search` defaults, including the 16000-character budget.
+
 ## [0.43.1] - 2026-12-19
 
 ### Changed — `memory_search` 装填改成增量计算，MCP 的 `maxChars` 上限放回 64000

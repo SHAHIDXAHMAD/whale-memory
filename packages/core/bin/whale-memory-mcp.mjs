@@ -49,6 +49,13 @@ const VERSION = (() => { try { return JSON.parse(fs.readFileSync(path.join(HERE,
 const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05']
 const OWNER_KEY = 'local:owner'
 
+function normalizeLang(value, fallback) {
+  if (typeof value !== 'string') return fallback
+  if (/^zh/i.test(value)) return 'zh'
+  if (/^en/i.test(value)) return 'en'
+  return fallback
+}
+
 export function parseArgs(argv, defaultData) {
   const get = (k) => { const i = argv.indexOf('--' + k); if (i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--')) return argv[i + 1]; const eq = argv.find((a) => a.startsWith('--' + k + '=')); return eq ? eq.slice(k.length + 3) : '' }
   const given = (k) => argv.includes('--' + k) || argv.some((a) => a.startsWith('--' + k + '='))
@@ -67,7 +74,8 @@ export function parseArgs(argv, defaultData) {
   const legacy = path.resolve('data')
   const data = path.resolve(get('data') || process.env.WHALE_DATA_DIR || defaultData ||
     (fs.statSync(path.join(legacy, 'plugin-data'), { throwIfNoEntry: false })?.isDirectory() ? legacy : path.join(os.homedir(), '.whale-memory', 'data')))
-  const lang = (get('lang') || process.env.WHALE_LANG || (/^zh/i.test(String(process.env.LC_ALL || process.env.LANG || Intl.DateTimeFormat().resolvedOptions().locale || '')) ? 'zh' : 'en')) === 'zh' ? 'zh' : 'en'
+  const locale = get('lang') || process.env.WHALE_LANG || process.env.LC_ALL || process.env.LANG || Intl.DateTimeFormat().resolvedOptions().locale
+  const lang = normalizeLang(locale, 'en')
   const http = get('http')
   if (given('http')) parseAddress(http)
   const tokenFile = get('token-file')
@@ -168,7 +176,7 @@ function searchTool(cfg) {
       const asOf = a.asOf === undefined || a.asOf === null || a.asOf === '' ? null : a.asOf
       let res
       try {
-        const lang = cfg.lang === 'en' ? 'en' : 'zh'
+        const lang = normalizeLang(cfg.lang, 'zh')
         res = searchMemory(M, a.query, { allows, limit: a.limit, maxChars: a.maxChars ?? SEARCH_MAX_CHARS.default[lang], asOf, lang })
       } catch (e) {
         // 只按 code 重新造一个：不带库里那个错误对象上的任何别的东西
