@@ -2,7 +2,7 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [0.43.1] - 2026-12-19
 
 ### Changed — `memory_search` 装填改成增量计算，MCP 的 `maxChars` 上限放回 64000
 
