@@ -240,31 +240,19 @@ async function collect() {
   return Object.fromEntries([...groups].sort(([a], [b]) => a.localeCompare(b)).map(([k, g]) => [k, { n: g.n, sha256: g.hash.digest('hex').slice(0, 16) }]))
 }
 
-// 线索表按不带语言参数的 localeCompare 给同分的中文线索排先后（cue-table.js），排出来的先后取决于
-// 运行环境的默认语言（zh-CN 按拼音，英文环境按另一套）和 Node 自带的 ICU。基线记下一段固定汉字的排序结果
-// 当「排序指纹」；指纹不同的环境（比如 CI 的英文环境）不比这三类入口，只报一句，其余入口照比。
-// 生成基线的那种环境（Windows 中文系统）上照样全比。
-const COLLATION_SENSITIVE = new Set(['cue', 'cue.table', 'surface.cue'])
-const collationSensitive = (group) => COLLATION_SENSITIVE.has(group.slice(group.indexOf(' ') + 1))
-const collation = () => [...'灯塔海风书店钥匙风筝一二三啊吧'].sort((a, b) => a.localeCompare(b)).join('')
-
-test('中文召回不变：不含拉丁字母的查询，全部入口的完整返回与 main @ 6182239 相同', async (t) => {
+test('中文召回不变：不含拉丁字母的查询，全部入口的完整返回与 main @ 6182239 相同', async () => {
   const got = await collect()
   if (process.env.WHALE_ZH_BASELINE_WRITE === '1') {
     fs.writeFileSync(BASELINE, JSON.stringify({
       about: '中文召回不变的基线：不含拉丁字母的查询和上下文，在各召回入口上的完整返回结果（每个「层 + 入口」一个哈希）。须与 main @ 6182239 相同；只有有意改变中文召回的提交才可以重写，并在提交说明里写清原因',
       baseline: '6182239',
-      collation: collation(),
       groups: got
     }, null, 1) + '\n')
     return
   }
   const saved = JSON.parse(fs.readFileSync(BASELINE, 'utf8'))
   const want = saved.groups
-  const sameCollation = saved.collation === collation()
-  if (!sameCollation) t.diagnostic('中文排序指纹 ' + collation() + ' 跟基线的 ' + saved.collation + ' 不同（默认语言或 ICU 不同）：线索表三类入口（cue、cue.table、surface.cue）这次不比')
   const differ = Object.keys({ ...want, ...got })
-    .filter((k) => sameCollation || !collationSensitive(k))
     .filter((k) => JSON.stringify(want[k]) !== JSON.stringify(got[k]))
   assert.deepEqual(differ, [], '这些入口的中文召回结果跟基线不一样：' + differ.join('、') + '。如果是有意的中文改动，按文件头的说明重写基线；否则就是回退')
 })

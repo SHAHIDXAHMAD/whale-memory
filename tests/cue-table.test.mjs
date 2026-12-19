@@ -163,3 +163,27 @@ test('S7：线索表进导出面，且不读盘不发请求（纯函数）', asy
   const source = fs.readFileSync(new URL('../packages/core/lib/cue-table.js', import.meta.url), 'utf8')
   for (const forbidden of ['node:fs', 'node:http', 'fetch(']) assert.equal(source.includes(forbidden), false, '线索表不该碰 ' + forbidden)
 })
+
+// CI 是英文环境，她的机器是中文系统。同分线索的先后要跟默认语言无关，否则同一个库在两边给出的线索不一样。
+// 这里把「不传语言的 localeCompare」临时换成英文排序，模拟英文系统；建表和查表的结果仍按拼音。
+test('S7：同分线索按拼音排，不跟运行环境的默认语言走', (t) => {
+  const original = String.prototype.localeCompare
+  // eslint-disable-next-line no-extend-native
+  String.prototype.localeCompare = function (that, locales, options) {
+    return original.call(this, that, locales === undefined ? 'en' : locales, options)
+  }
+  t.after(() => { String.prototype.localeCompare = original })
+  const rows = [
+    { id: 'exp_b', then: { text: '灯塔书店钥匙' } },
+    { id: 'exp_a', then: { text: '风筝海风' } },
+    { id: 'exp_c', then: { text: '小船' } }
+  ]
+  const table = buildCueTable(rows)
+  // 五个两字组在这条里各出现一次、一样长，全靠第三层排序定先后：拼音 deng < dian < shu < ta < yao
+  assert.deepEqual(table.records[0].cues, ['灯塔', '店钥', '书店', '塔书', '钥匙'])
+  // 码位顺序（英文环境下汉字的排法）不一样，这条用例才有区分力
+  assert.notDeepEqual([...table.records[0].cues].sort((a, b) => original.call(a, b, 'en')), table.records[0].cues)
+  // 查表时同分的命中按 id 排
+  const hits = lookupCues({ byCue: new Map([['灯塔', ['exp_b', 'exp_a']]]) }, '灯塔').hits.map((h) => h.id)
+  assert.deepEqual(hits, ['exp_a', 'exp_b'])
+})
