@@ -21,7 +21,7 @@ import { hybridRank, topicFocus } from '../packages/core/lib/hybrid-recall.js'
 import { latestRows } from '../packages/core/lib/unfinished-events.js'
 import { linksRows } from '../packages/core/lib/link-events.js'
 import { changedSince, renderChanged } from '../packages/core/lib/changed.js'
-import { buildCueTable, createCueGate } from '../packages/core/lib/cue-table.js'
+import { buildCueTable, createCueGate, lookupCues } from '../packages/core/lib/cue-table.js'
 import { surface } from '../packages/core/lib/injection.js'
 import { readIdentityTable } from '../packages/core/lib/record-identity.js'
 import { isGroupScope, isPrivateScope } from '../packages/core/lib/scope-key.js'
@@ -192,7 +192,12 @@ test('B4 注入用建表之后才封存的线索表：cue.bestId / hintKey 不�
   const c = exp.addExperience(dir, { text: '守灯人在灯塔里点灯，整晚守着', thought: '灯塔要一直亮' })
   const table = buildCueTable(exp.loadAll(dir))
   assert.ok(table.records.some((r) => r.id === a.id), '正对照：建表时它在表里')
-  const query = '灯塔守灯人整晚没睡'
+  // A 命中 4/6、C 命中 3/6：A 严格领先。不能用平局——同分按 id 排，两条在同一毫秒建出来时
+  // id 只差随机后缀，先后是随机的（CI 上偶发过一次，12-19）
+  const query = '守灯人整晚没睡'
+  const ranked = lookupCues(table, query).hits
+  assert.deepEqual(ranked.map((h) => h.id), [a.id, c.id], JSON.stringify(ranked))
+  assert.ok(ranked[0].matched > ranked[1].matched, JSON.stringify(ranked))
   // 查询正对照：封存之前这次查询的最佳线索就是 A
   const before = surface(dir, { chatKey: 'private:owner', text: query, cueTable: table, now: Date.now() })
   assert.equal(before.cue.bestId, a.id, JSON.stringify(before.cue))
