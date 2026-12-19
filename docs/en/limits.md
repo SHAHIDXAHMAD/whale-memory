@@ -72,7 +72,7 @@ It only handles these locations under the data root directory:
 
 Single entries and related cases:
 
-- **Deleting a single entry**: `eraseExperience(dir, { id, reason, actor })` deletes that entry together with its related events and leaves only a tombstone (id / time / reason / hash of the content before deletion, no text). See [erase and audit](../erase-audit-zh.md) (Chinese). This is destructive: back up first, and only let the host call it when she herself, or you, explicitly ask.
+- **Deleting a single entry**: `eraseExperience(dir, { id, reason, actor })` deletes that entry together with its own events and leaves only a tombstone (id / time / reason / hash of the content before deletion / ownership record, no text). It accepts only the current id. Given a legacy id, an experience whose legacy id is shared with another one, data with bad lines, or a tombstone that does not match, it refuses the whole call and changes nothing; a person has to handle it. See [erase and audit](../erase-audit-zh.md) (Chinese). This is destructive: back up first, and only let the host call it when she herself, or you, explicitly ask.
 - **Deleting the whole store** is `purge` (above).
 - `then` is deliberately immutable: if it could be changed, memories could be washed, and the "autobiography" would no longer hold. So the "right to be forgotten" and append-only are resolved like this: **changing content is never allowed; retracting a whole entry is allowed, but it must leave a tombstone**. Historical copies in backups / snapshots are **not retroactive**.
 - **The unsaid drawer** is also plain text and also goes along with backups; "discard" only means she herself no longer sees it, and the original text is still in the file. Drawer items have no `exp_` id, so they cannot be retracted; to truly erase them, the only way is `purge` or handling the files by hand.
@@ -86,7 +86,7 @@ Three boundaries (verified one by one in `tests/mkdir-behavior.test.mjs`):
 
 - **Reading does not create**: `loadAll` / `recall` / `currentView` / `book` / `exportMemory` / `badLines` return empty for a missing directory (0 rows / `null` / an empty book) and **do not** create it, nor do they create a database.
 - **A wrong target touches nothing**: `reviseExperience` / `setSealed` / `setUnfinishedState` / `linkExperiences` pointing at an entry that does not exist return `{ok: false}` **before** writing anything: no empty directory, no half event.
-- **Two deliberate exceptions** where a target that does not exist still leaves something behind: `markRecalled(dir, id)` does not check existence (orphan recall events are ignored on read), so it creates the directory and appends one line to `recall-events.jsonl`; and `eraseExperience` retracting an id that never existed returns `{ok: true, alreadyGone: true}` but the directory **has already been created** (empty, no files). If you want it clean, do not call `erase` on an empty directory.
+- **One deliberate exception** where a target that does not exist still leaves something behind: `markRecalled(dir, id)` does not check existence (orphan recall events are ignored on read), so it creates the directory and appends one line to `recall-events.jsonl`. `eraseExperience` on a directory that does not exist returns `{ok: true, alreadyGone: true}` and does not create it.
 
 ## Draft manuscripts
 

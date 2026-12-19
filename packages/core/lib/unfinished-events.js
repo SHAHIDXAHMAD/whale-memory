@@ -2,9 +2,11 @@
 // 一行一个 { id, at, day, choice, note? }，只追加；不改 then.unfinished，也不冒充后记
 import fs from 'node:fs'
 import path from 'node:path'
-import { withFileLock } from './file-lock.js'
+import { withFileLock, withWriteLock } from './file-lock.js'
 import { before } from './as-of.js'
-import { readView, sealedSwitch } from './visibility.js'
+import { readView, sealedSwitch, dropMarked } from './visibility.js'
+import { isExperienceKey } from './identity.js'
+import { inputError } from './write-receipt.js'
 
 const FILE = 'unfinished-events.jsonl'
 export const CHOICES = new Set(['done', 'shelved', 'reopen'])
@@ -43,8 +45,8 @@ function appendUnlocked(memDir, row) {
 }
 
 export function append(memDir, { id, choice, note = '' } = {}, opts = {}) {
-  if (!String(id || '').trim()) throw new Error('id cannot be empty（id 不能为空）')
-  if (!CHOICES.has(choice)) throw new Error('choice must be done / shelved / reopen（choice 只能是 done / shelved / reopen）')
+  if (!isExperienceKey(id)) throw Object.assign(new Error('id must be a valid experience key（id 必须是合法经历键）'), { code: 'INVALID_EXPERIENCE_KEY' })
+  if (!CHOICES.has(choice)) throw inputError('choice must be done / shelved / reopen（choice 只能是 done / shelved / reopen）')
   const row = makeRow({ id, choice, note })
   fs.mkdirSync(memDir, { recursive: true })
   return withFileLock(eventsFile(memDir) + '.lock', () => appendUnlocked(memDir, row), opts)
@@ -52,17 +54,24 @@ export function append(memDir, { id, choice, note = '' } = {}, opts = {}) {
 
 // 在同一个锁里「重读最近状态 → 判断 → 追加」：
 // 两个进程同时提交同一选择，第二个会看到第一个的结果并返回 noop，不会写出第二条
-export function decide(memDir, { id, choice, note = '' } = {}, opts = {}) {
-  if (!String(id || '').trim()) throw new Error('id cannot be empty（id 不能为空）')
-  if (!CHOICES.has(choice)) throw new Error('choice must be done / shelved / reopen（choice 只能是 done / shelved / reopen）')
-  fs.mkdirSync(memDir, { recursive: true })
-  return withFileLock(eventsFile(memDir) + '.lock', () => {
-    const rows = readRaw(memDir).rows.filter((r) => r.id === String(id))
+function decideWithKeys(memDir, { id, keys = [id], choice, note = '' } = {}, opts = {}) {
+  if (!isExperienceKey(id)) throw Object.assign(new Error('id must be a valid experience key'), { code: 'INVALID_EXPERIENCE_KEY' })
+  if (!CHOICES.has(choice)) throw inputError('choice must be done / shelved / reopen（choice 只能是 done / shelved / reopen）')
+  const own = new Set(keys)
+  // 审23-阻断4：先拿目录写锁（外锁 → 建目录 → 内锁；在业务写里调用时是重入），再拿事件文件自己的锁
+  return withWriteLock(memDir, () => withFileLock(eventsFile(memDir) + '.lock', () => {
+    const rows = readRaw(memDir).rows.filter((r) => own.has(r.id))
     const last = rows[rows.length - 1] || null
     if (last && last.choice === choice) return { row: last, noop: true }
     if (choice === 'reopen' && !last) return { row: null, noop: true }
     return { row: appendUnlocked(memDir, makeRow({ id, choice, note })), noop: false }
-  }, opts)
+  }, opts), { ...opts, create: true })
+}
+
+export function decide(memDir, { id, choice, note = '' } = {}, opts = {}) {
+  const res = decideWithKeys(memDir, { id, choice, note }, opts)
+  if (res.noop) return { ok: true, noop: true, choice }
+  return { ok: true, noop: false, id: res.row.id, at: res.row.at, choice, note }
 }
 
 // 默认视图（0.43 起）：属于现在封存着的经历的事件不出现；封存日志有坏行时抛 SEAL_EVENTS_CORRUPT。
@@ -98,7 +107,7 @@ function readRaw(memDir) {
 
 // 一行算不算合格的「没弄完」事件。文件和 SQLite 两个容器用同一条判据，坏行的口径才一致
 export function isValid(r) {
-  return Boolean(r && r.id && CHOICES.has(r.choice))
+  return Boolean(r && isExperienceKey(r.id) && CHOICES.has(r.choice))
 }
 
 // 每个经历 id 的最新状态，附带完整的选择历史（渲染"中间放下过"要用）
@@ -113,8 +122,7 @@ export function latestByExp(memDir, { until = null, includeSealed = false, reaso
 export function latestRows(rows, { until = null, includeSealed } = {}) {
   const keepSealed = sealedSwitch(includeSealed)
   const map = new Map()
-  for (const r of rows) {
-    if (!keepSealed && r && r.sealed) continue
+  for (const r of (keepSealed ? rows : dropMarked(rows))) {
     if (!before(r, until)) continue
     const cur = map.get(r.id) || { id: r.id, at: '', day: '', choice: '', note: '', history: [] }
     cur.at = r.at
@@ -133,3 +141,4 @@ export function countByExp(memDir, opts = {}) {
   for (const r of rows) map.set(r.id, (map.get(r.id) || 0) + 1)
   return map
 }
+export const internals = { FILE, decide: decideWithKeys }

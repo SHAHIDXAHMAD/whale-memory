@@ -1,6 +1,8 @@
 import { loadAll, recall } from './self-experience.js'
+import { assertSealReadable } from './visibility.js'
 import { queryTerms, matchedTerms } from './query-match.js'
 import { beforeImaginedLabel } from './event-evidence.js'
+import { withConsistentRead } from './consistent-read.js'
 
 // Strip only the requested attribute and conversational wrappers. The remaining
 // subject keeps names, quantities, negation, and time qualifiers together.
@@ -136,7 +138,14 @@ function candidate(row, topic, attribute, terms, clues) {
 // A recovered event is a lead. The outcome itself still needs independent evidence.
 const outcomeQuestion = /^(他|她|它)?(?:的([\p{Script=Han}]{1,6}?))?(?:后来|之后|现在|最后)?(?:好(?:些|点|多)?了|怎么样了?|修好了|办好了|完成了|解决了|有结果了|恢复了|呢)(?:吗|么|呢)?[？?。！!]*$/u
 
-export function recallDetail(dir, query, { asOf = null, context = null } = {}) {
+export function recallDetail(dir, query, opts = {}) {
+  // 中心词回退可能再读一次；两次读取不许跨两个记忆时刻。
+  return withConsistentRead(dir, () => recallDetailOnce(dir, query, opts))
+}
+
+function recallDetailOnce(dir, query, { asOf = null, context = null } = {}) {
+  // 空白、去掉语气词后只剩空，也不能绕过坏行门禁。
+  assertSealReadable(dir)
   if (typeof query !== 'string' || !query.trim() || query.length > 500) {
     throw new Error('Expected a question of 1 to 500 characters（请提供 1 到 500 字的问题）')
   }

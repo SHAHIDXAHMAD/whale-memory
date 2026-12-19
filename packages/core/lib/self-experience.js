@@ -8,6 +8,7 @@ import * as laterEvents from './later-events.js'
 import * as unfinishedEvents from './unfinished-events.js'
 import * as sealEvents from './seal-events.js'
 import * as linkEvents from './link-events.js'
+import * as factKey from './fact-key.js'
 import * as chapterEvents from './chapter-events.js'
 import { evidenceWindows } from './evidence-windows.js'
 import { relabelWindows } from './event-evidence.js'
@@ -16,14 +17,19 @@ import { hybridRank } from './hybrid-recall.js'
 import { embedRank } from './embed-recall.js'
 import { expandHits } from './graph-expand.js'
 import { parseAsOf, before, dayOf } from './as-of.js'
-import { readSnapshot, appendToStore, readFromStore, recordOfStore, legacyOwnersOfStore, lastSealOfStore, readEvents as readStoreEvents } from './sqlite-store.js'
-import { similarOptions, pickSimilar, recentFromFile } from './similar-write.js'
+import { readSnapshot, appendToStore } from './sqlite-store.js'
+import { similarOptions, pickSimilar } from './similar-write.js'
 import { readLines, readLinesAsync } from './jsonl-stream.js'
 import { withWriteLock } from './file-lock.js'
 import * as metrics from './metrics.js'
 import { isImaginedRow, carriesImagined, NOT_AN_EXPERIENCE } from './imagined-mark.js'
-import { openView, wantsFullView, dropMarked, sealedSwitch, publicViewOptions } from './visibility.js'
-import { legacyId, preV010Id, ambiguousLegacyIds, identityOf, claimIdentities } from './record-identity.js'
+import { openView, wantsFullView, dropMarked, sealedSwitch, publicViewOptions, notFoundMessage, assertSealReadable } from './visibility.js'
+import { legacyId, classifyRow, buildIdentityTable, sealState, isExperienceKey, idIsOccupied } from './identity.js'
+import { writeFailure, inputError } from './write-receipt.js'
+import * as tombstones from './tombstones.js'
+import { fileVersion } from './file-version.js'
+import { assertSealStorage } from './seal-storage.js'
+import { memoryVersions, versionsCompatible, memoryChanged, withConsistentRead, withConsistentReadAsync, assertVersionsUnchanged, internals as consistentInternals } from './consistent-read.js'
 
 const FILE = 'self-experience.jsonl'
 const WEIGHTS = new Set(['important', 'normal', 'minor'])
@@ -39,7 +45,8 @@ function parseRecordLine(text) {
   let row
   try { row = JSON.parse(text) } catch { return { bad: true } }
   if (isImaginedRow(row)) return { bad: true, imagined: true }
-  return { row }
+  const classified = classifyRow(row)
+  return classified.ok ? { row, classified } : { bad: true }
 }
 
 function* recordLines(dir, { withOffset = false } = {}) {
@@ -87,16 +94,17 @@ async function* recordLinesAsync(dir, { withOffset = false } = {}) {
 
 function readAll(dir, { strict = false } = {}) {
   const rows = []
+  const classified = []
   let bad = 0
   let imagined = 0
   for (const rec of recordLines(dir)) {
     if (rec.bad) {
       bad += 1
       if (rec.imagined) imagined += 1
-    } else rows.push(rec.row)
+    } else { rows.push(rec.row); classified.push(rec.classified) }
   }
   if (strict && bad > 0) throw experienceCorrupt(bad, imagined)
-  return { rows, bad }
+  return { rows, classified, bad }
 }
 
 function experienceCorrupt(bad, imagined = 0) {
@@ -155,30 +163,37 @@ function feelingList(feeling, { name = 'feeling', perWord = false } = {}) {
   const raw = Array.isArray(feeling) ? feeling : String(feeling || '').split(/[,，、]/)
   const out = []
   for (const f of raw.map((x) => String(x || '').trim()).filter(Boolean)) {
-    if (perWord && f.length > LIMITS.feelingWord) throw new Error(`${name} item "${f.slice(0, 10)}…" is too long (${f.length}/${LIMITS.feelingWord} chars); write a feeling as a word, not a sentence.（${name} 里的「${f.slice(0, 10)}…」太长（${f.length}/${LIMITS.feelingWord} 字），感觉写成词就好。）`)
+    if (perWord && f.length > LIMITS.feelingWord) throw inputError(`${name} item "${f.slice(0, 10)}…" is too long (${f.length}/${LIMITS.feelingWord} chars); write a feeling as a word, not a sentence.（${name} 里的「${f.slice(0, 10)}…」太长（${f.length}/${LIMITS.feelingWord} 字），感觉写成词就好。）`)
     if (!out.includes(f)) out.push(f)
   }
-  if (out.length > LIMITS.feelings) throw new Error(`${name} allows at most ${LIMITS.feelings} items; got ${out.length}.（${name} 最多 ${LIMITS.feelings} 个，现在是 ${out.length} 个。）`)
+  if (out.length > LIMITS.feelings) throw inputError(`${name} allows at most ${LIMITS.feelings} items; got ${out.length}.（${name} 最多 ${LIMITS.feelings} 个，现在是 ${out.length} 个。）`)
   return out
 }
 
 function tooLong(name, value, max) {
   const n = String(value || '').length
-  if (n > max) throw new Error(`${name} is too long (${n}/${max} chars); shorten it or split it into two entries.（${name} 太长（${n}/${max} 字），删一些或拆成两条再写。）`)
+  if (n > max) throw inputError(`${name} is too long (${n}/${max} chars); shorten it or split it into two entries.（${name} 太长（${n}/${max} 字），删一些或拆成两条再写。）`)
   return String(value || '')
 }
 
 // 旧格式 id（legacyId）与 0.10.0 之前的旧 id（preV010Id）的推法挪到 record-identity.js（可见性判断也要用，那里不会绕成循环依赖）
 
-function normalize(r) {
-  if (!r) return null
-  if (r.then && typeof r.then === 'object') {
-    return { ...r, weight: WEIGHTS.has(r.weight) ? r.weight : 'normal', later: Array.isArray(r.later) ? r.later : [] }
+const DERIVED = ['refsInfo', 'citedBy', 'links', 'via', 'duplicateOf', 'unfinishedState', 'viewAsOf', 'chapters', 'legacy']
+function cleanRow(r) {
+  const out = { ...r }
+  for (const key of DERIVED) delete out[key]
+  return out
+}
+
+function normalize(r, known = null) {
+  const classified = known || classifyRow(r)
+  if (!classified.ok) return null
+  if (classified.v1) {
+    return { ...cleanRow(r), id: classified.cur, weight: WEIGHTS.has(r.weight) ? r.weight : 'normal', later: Array.isArray(r.later) ? r.later : [] }
   }
-  // 旧格式：text/thought 在顶层
   return {
-    id: r.id || legacyId(r),
-    formerId: r.id ? '' : preV010Id(r),
+    id: classified.cur,
+    ...(classified.raw ? { formerId: classified.raw } : {}),
     at: r.at || '',
     day: r.day || String(r.at || '').slice(0, 10),
     author: 'self',
@@ -187,54 +202,58 @@ function normalize(r) {
     kind: r.kind || '其它',
     weight: WEIGHTS.has(r.weight) ? r.weight : 'normal',
     then: {
-      text: String(r.text || ''),
-      scene: '',
-      feeling: [],
-      thought: String(r.thought || ''),
-      unfinished: '',
-      quote: null,
-      state: null
+      text: String(r.text || ''), scene: '', feeling: [], thought: String(r.thought || ''), unfinished: '', quote: null, state: null
     },
     later: Array.isArray(r.later) ? r.later : [],
     status: r.status || 'kept',
-    // 行内旧式封存标记两种格式都保留（record-identity.identityOf 同一口径）：丢了它，正文就当成没封存读出去
     ...(r.sealed ? { sealed: r.sealed } : {}),
+    // 代码审1-应改9：旧格式行内的想起次数也是代表行的行内值（① 1.6），和 v1 行一样保留，由 mergeRow 决定用不用
+    ...(r.recalls !== undefined ? { recalls: r.recalls } : {}),
+    ...(r.lastRecalledAt !== undefined ? { lastRecalledAt: r.lastRecalledAt } : {}),
     legacy: true
   }
 }
 
-// 读出经历并认领旧 id：一个旧 id 只对应一条旧记录、也没有别的记录显式用着它，才认领；
-// 否则谁也不给（事件原样留在文件里），由 pendingLegacyEvents 报告
-// strict：展示路径用，坏行直接抛（见 readAll）
-function identify(dir, { strict = false } = {}) {
-  return identifyRaw(readAll(dir, { strict }))
+function tombstoneRows(dir, strict = true) {
+  if (!dir) return []
+  const marks = tombstones.readAll(dir)
+  if (strict && marks.bad) {
+    const error = new Error('墓碑文件有 ' + marks.bad + ' 行无法解析或不合格')
+    error.code = 'TOMBSTONES_CORRUPT'
+    error.bad = marks.bad
+    throw error
+  }
+  return marks.rows
 }
 
-// 同上，输入是已经读出来的 { rows, bad }（文件或 SQLite 都行）
-function identifyRaw(raw) {
-  const rows = raw.rows.map(normalize).filter((r) => r && r.then && r.then.text)
-  const explicit = new Set(rows.filter((r) => !r.formerId).map((r) => r.id))
+function identify(dir, { strict = false, strictTombstones = strict } = {}) {
+  return identifyRaw(readAll(dir, { strict }), { tombRows: tombstoneRows(dir, strictTombstones) })
+}
+
+const ROW_META = new WeakMap()
+const rowMeta = (row) => ROW_META.get(row)
+
+function identifyRaw(raw, { tombRows = [] } = {}) {
+  const table = buildIdentityTable(raw.rows, tombRows)
+  const rows = raw.rows.map((row, index) => normalize(row, table.rows[index])).filter(Boolean)
   const owners = new Map()
-  for (const r of rows) {
-    if (!r.formerId) continue
-    // push 而不是 [...旧数组, id]：四万条同一分钟的旧记录共用一个旧 id 时，后者是 O(n²)
-    const list = owners.get(r.formerId)
-    if (list) list.push(r.id)
-    else owners.set(r.formerId, [r.id])
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]
+    const classified = table.rows[i]
+    const identity = table.byCur.get(classified.cur)
+    ROW_META.set(row, { identity, classified, line: i })
+    if (classified.raw && identity.S.has(classified.raw)) row.formerId = classified.raw
+    else delete row.formerId
+    if (identity.rows[0] !== classified) row.duplicateOf = identity.cur
+    else delete row.duplicateOf
+    if (classified.raw) {
+      const list = owners.get(classified.raw) || []
+      list.push(identity.cur)
+      owners.set(classified.raw, list)
+    }
   }
-  // 同一个 id 在文件里出现两次（导入合并、手改都可能）：只认最先写下的那条，
-  // 后面的标 duplicateOf，事件不再往它身上回填——否则一次「想起」会挂在两条上
-  const canonical = new Map()
-  for (const r of rows) {
-    const first = canonical.get(r.id)
-    if (first) { r.duplicateOf = first.id; continue }
-    canonical.set(r.id, r)
-  }
-  for (const r of rows) {
-    if (r.formerId && (owners.get(r.formerId).length !== 1 || explicit.has(r.formerId))) r.formerId = ''
-    if (!r.formerId) delete r.formerId
-  }
-  return { rows, owners, explicit, bad: raw.bad }
+  table.normalizedRows = rows
+  return { rows, owners, explicit: table.CUR, bad: raw.bad, table }
 }
 
 // 出处的一句话摘要：只用来指路，全文用 read / currentView 看
@@ -263,10 +282,29 @@ function backendName(backend) {
   return name
 }
 
-// 写路径的后端选项：backend 与读路径同一个名字；dualWrite=JSONL 还写不写（默认写）。
-// 双写的意思是"同一行同时进 JSONL 和库"——不是各写各的，所以两边读出来逐字段相同。
+// JSONL 是唯一的权威写入；只写库的旧开关已经移除。
 function writeTarget(opts) {
-  return { backend: backendName(opts && opts.backend), dualWrite: !(opts && opts.dualWrite === false) }
+  if (opts && opts.dualWrite === false) {
+    throw Object.assign(new Error('dualWrite: false 已移除：JSONL 为准，不能只写库。（DUAL_WRITE_REMOVED）'), { code: 'DUAL_WRITE_REMOVED' })
+  }
+  return { backend: backendName(opts && opts.backend) }
+}
+
+function tableForBackend(dir, backend = 'file', { strict = false } = {}) {
+  const raw = backendName(backend) === 'sqlite' ? readSnapshot(dir).records : readAll(dir, { strict })
+  return identifyRaw(raw, { tombRows: tombstoneRows(dir, strict) })
+}
+
+function namedRow(dir, id, rows, { backend = 'file', includeSealed = false, reason } = {}) {
+  const full = wantsFullView({ includeSealed, reason })
+  const { table } = tableForBackend(dir, backend, { strict: true })
+  const actions = backendName(backend) === 'sqlite'
+    ? sealEvents.lastActions(readSnapshot(dir).events.seal, { strict: true })
+    : sealEvents.lastActionsByExp(dir, { strict: true })
+  const state = sealState(table, actions)
+  const hit = state.resolve(id)
+  if (hit.kind !== 'found' || (!full && state.byCur.get(hit.cur)?.isHidden)) return null
+  return rows.find((row) => row.id === hit.cur) || null
 }
 
 function fileSource(dir) {
@@ -274,11 +312,14 @@ function fileSource(dir) {
     records: (strict) => readAll(dir, { strict }),
     recalls: (until, onError) => readEvents(dir, recallEvents.eventsFile, () => recallEvents.countByExp(dir, { until, includeSealed: true, reason: 'internal:merge' }), onError),
     later: (until, onError) => readEvents(dir, laterEvents.eventsFile, () => laterEvents.groupByExp(dir, { until, includeSealed: true, reason: 'internal:merge' }), onError),
+    laterRows: (onError) => readEvents(dir, laterEvents.eventsFile, () => laterEvents.readAll(dir, { includeSealed: true, reason: 'internal:merge' }).rows, onError),
     unfinished: (until, onError) => readEvents(dir, unfinishedEvents.eventsFile, () => unfinishedEvents.latestByExp(dir, { until, includeSealed: true, reason: 'internal:merge' }), onError),
+    unfinishedRows: (onError) => readEvents(dir, unfinishedEvents.eventsFile, () => unfinishedEvents.readAll(dir, { includeSealed: true, reason: 'internal:merge' }).rows, onError),
     // 封存：每个键上最后一次动作（含解封、带序号），由 sealedOf 按完整身份重放
     sealed: (until, strict) => sealEvents.lastActionsByExp(dir, { until, strict }),
     links: (until, onError) => readEvents(dir, linkEvents.eventsFile, () => linkEvents.linksByExp(dir, { until, includeSealed: true, reason: 'internal:merge' }), onError),
-    chapters: (until, onError) => readEvents(dir, chapterEvents.eventsFile, () => chapterEvents.chapters(dir, { until }), onError)
+    linkRows: (onError) => readEvents(dir, linkEvents.eventsFile, () => linkEvents.readAll(dir, { includeSealed: true, reason: 'internal:merge' }).rows, onError),
+    chapters: (until, onError) => readEvents(dir, chapterEvents.eventsFile, () => chapterEvents.chapters(dir, { until, internalRaw: true }), onError)
   }
 }
 
@@ -293,9 +334,12 @@ function sqliteSource(dir) {
     },
     recalls: (until) => recallEvents.countRows(ev('recall').rows, { until }),
     later: (until) => laterEvents.groupRows(ev('later').rows, { until }),
+    laterRows: () => ev('later').rows,
     unfinished: (until) => unfinishedEvents.latestRows(ev('unfinished').rows, { until, includeSealed: true }),
+    unfinishedRows: () => ev('unfinished').rows,
     sealed: (until, strict) => sealEvents.lastActions(ev('seal'), { until, strict }),
     links: (until) => linkEvents.linksRows(ev('link').rows, { until, includeSealed: true }),
+    linkRows: () => ev('link').rows,
     chapters: (until) => chapterEvents.chapterRows(ev('chapter').rows, { until })
   }
 }
@@ -308,7 +352,7 @@ function sqliteSource(dir) {
 // 事件侧：两个后端在这里分开，往上走的是同一套合并逻辑（同一份数据读出来逐字段相同）
 // currentSeal：默认视图用。封存按「现在」算（见 visibility.js）：翻回那天也按现在的封存表标记，
 // 这样那时封存、现在已解封的照常看得见，指路也按现在的口径给摘要
-function readSide(src, { until, rawMode, allowSealCorrupt, dir = null, currentSeal = false }) {
+function readSide(src, { until, rawMode, allowSealCorrupt, dir = null, currentSeal = false, table }) {
   // 想起次数：有事件文件就以事件为准；没有事件时才退回旧字段。
   // 读不出来必须报出来（readEvents）：否则会当成"她从没想起过"。
   // rawMode（按字节备份/恢复/计数）不看事件内容，读不出来也不该拦住备份。
@@ -317,6 +361,7 @@ function readSide(src, { until, rawMode, allowSealCorrupt, dir = null, currentSe
 
   // 改主意：旧 later 数组 + later-events 事件，按时间合并
   const laterMap = src.later(until, onEventError)
+  const laterRows = src.laterRows(onEventError)
 
   // 没弄完的事后来怎么样了：想通 / 暂放 / 再接着想
   const unfinishedMap = src.unfinished(until, onEventError)
@@ -334,13 +379,12 @@ function readSide(src, { until, rawMode, allowSealCorrupt, dir = null, currentSe
 
   // 事后联想（两头都看得见）与人生章节（按 day 落进她起过名字的那段日子）
   const linkMap = src.links(until, onEventError)
+  const linkRows = src.linkRows(onEventError)
+  const unfinishedRows = src.unfinishedRows(onEventError)
   const chapterList = src.chapters(until, rawMode ? () => [] : null)
-
-  // 共用旧 id：这些旧 id 上的事件不在读路径上归给任何人（见 ambiguousLegacyIds）。
-  // 不直接删 map 的键——显式 id 恰好等于那个旧 id 的记录会被误伤（复审抓到的）。
-  // 交给 mergeRow / attachLinks 在"这条记录自己的旧 id"这一层跳过。
-  const ambiguous = (!rawMode && dir) ? ambiguousLegacyIds(dir) : new Set()
-  return { until, rawMode, counts, laterMap, unfinishedMap, sealedMap, sealedNowMap, linkMap, chapterList, ambiguous }
+  const identityThenState = sealState(table, sealedMap)
+  const identityNowState = sealState(table, sealedNowMap)
+  return { until, rawMode, counts, laterMap, laterRows, unfinishedMap, unfinishedRows, sealedMap, sealedNowMap, linkMap, linkRows, chapterList, table, identityThenState, identityNowState }
 }
 
 // 封存状态的口径只写这一份：loadAll / iterate / page 共用，不许各自推一遍
@@ -348,21 +392,15 @@ function readSide(src, { until, rawMode, allowSealCorrupt, dir = null, currentSe
 // 0.43：一条经历的当前 id 与旧 id 上，**最晚**的那次动作说了算（解封盖得过旧 id 上的封存）；
 // 一次动作都没有时，看记录行里自带的旧式标记。和 visibility.sealStateOf 同一口径
 function sealedOf(r, side) {
-  const keys = r.formerId && !(side.ambiguous && side.ambiguous.has(String(r.formerId))) ? [r.id, r.formerId] : [r.id]
-  const latest = (map) => {
-    let best = null
-    for (const k of keys) {
-      const a = map.get(k)
-      if (a && (!best || a.seq > best.seq)) best = a
-    }
-    return best
+  const oneThen = side.identityThenState.byCur.get(r.id)
+  let sealed = oneThen?.sealed
+  if (sealed && side.until !== null) {
+    const now = side.identityNowState.byCur.get(r.id)
+    if (!now?.isHidden) return sealed
   }
-  const info = (a) => ({ at: a.at, day: a.day, note: a.note || '' })
-  const then = latest(side.sealedMap)
-  let sealed = then ? (then.action === 'seal' ? info(then) : undefined) : (r.sealed || undefined)
-  if (!sealed && side.until !== null) {
-    const now = latest(side.sealedNowMap)
-    if (now ? now.action === 'seal' : r.sealed) sealed = { ...(now ? info(now) : {}), afterAsOf: true }
+  if (!oneThen?.isHidden && side.until !== null) {
+    const now = side.identityNowState.byCur.get(r.id)
+    if (now?.isHidden && now.sealed) sealed = { ...now.sealed, afterAsOf: true }
   }
   return sealed
 }
@@ -370,33 +408,36 @@ function sealedOf(r, side) {
 // 一条记录 + 事件 → 读出来的那条经历。三条读路径共用这一份，保证逐字段相同。
 function mergeRow(r, side) {
   const until = side.until
-  const keys = r.formerId && !(side.ambiguous && side.ambiguous.has(String(r.formerId))) ? [r.id, r.formerId] : [r.id]
-  // 同一个 id 出现两次时，事件只回填到最先写下的那条（duplicateOf）：一次想起不该挂两条
-  const duplicate = Boolean(r.duplicateOf)
-  const extra = duplicate ? [] : keys.flatMap((k) => side.laterMap.get(k) || [])
-  const merged = [...(r.later || []).filter((l) => before(l, until)), ...extra]
-    .sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')))
+  const meta = rowMeta(r)
+  const identity = meta?.identity || side.table.byCur.get(r.id)
+  const keys = identity ? [...identity.S] : [r.id]
+  const representative = side.representatives ? (side.representatives.has(r) || side.representatives.has(meta?.classified)) : !r.duplicateOf
+  const inline = (r.later || []).filter((l) => before(l, until)).map((l) => ({ l, inline: true }))
+  const extra = representative ? side.laterRows.filter((event) => keys.includes(event.id) && before(event, until)).map((l) => ({ l, inline: false })) : []
+  const merged = [...inline, ...extra]
+    .sort((a, b) => String(a.l.at || '').localeCompare(String(b.l.at || '')) || Number(b.inline) - Number(a.inline))
+    .map((x) => x.l)
   const next = { ...r, later: merged }
+  if (meta) ROW_META.set(next, meta)
   if (until !== null) {
     next.viewAsOf = new Date(until).toISOString()
-    // 旧格式行内的 recalls 没有时间，放不到那天的时间线上
     delete next.recalls
     delete next.lastRecalledAt
   }
   let state = null
-  if (!duplicate) {
-    for (const k of keys) {
-      const st = side.unfinishedMap.get(k)
-      if (st) state = st
-    }
+  if (representative) {
+    const events = side.unfinishedRows.filter((event) => keys.includes(event.id) && before(event, until))
+    const lastEvent = events[events.length - 1]
+    if (lastEvent) state = { id: identity.cur, at: lastEvent.at, day: lastEvent.day, choice: lastEvent.choice, note: lastEvent.note || '', history: events.map((event) => event.choice) }
   }
   if (state && next.then && next.then.unfinished) next.unfinishedState = state
   const sealed = sealedOf(r, side)
   if (sealed) next.sealed = sealed
-  else delete next.sealed // 行内旧式标记被后来的解封盖过时，不再带着它
+  else delete next.sealed
+  if (identity?.retired) next.retired = true
   let count = 0
   let lastAt = ''
-  if (!duplicate) {
+  if (representative) {
     for (const k of keys) {
       const c = side.counts.get(k)
       if (!c) continue
@@ -413,8 +454,10 @@ function mergeRow(r, side) {
 
 // 指路用的摘要：封存了的经历不露摘要，别的回想里只说"一件你封存了的事"，
 // 不借着引用把它又提起来
-function pointerOf(row) {
-  return row.sealed ? { id: row.id, day: row.day, sealed: true } : brief(row)
+function pointerOf(row, side, key = row.id) {
+  // ② 2.5：全量视图的隐藏指路只留 { id, sealed }，范围是 H_all \ E，包含弱旧 id 与无主封存键。
+  if (side?.identityThenState?.hidesRef(key)) return { id: key, sealed: true }
+  return brief(row)
 }
 
 // 同一个 key 被多行指到时，以文件里靠后那一行为准（和以前 byId.set 覆盖的顺序一致）
@@ -425,14 +468,13 @@ function putPointer(map, key, seq, p) {
 
 // 「谁引用了谁」：出处（refsInfo）与反向引用（citedBy）都查这一份
 // seq 是记录在文件里的顺序号：用来判断"引用的其实是它自己"
-function buildCrossRef(pairs) {
+function buildCrossRef(pairs, representatives = null, side = null) {
   const pointers = new Map()
-  // 重复 id 不覆盖先写下的那条：指路一律指向它
   for (const { seq, row } of pairs) {
-    if (row.duplicateOf) continue
-    const p = pointerOf(row)
-    putPointer(pointers, row.id, seq, p)
-    if (row.formerId) putPointer(pointers, row.formerId, seq, p)
+    if (representatives && !representatives.has(row)) continue
+    if (!representatives && row.duplicateOf) continue
+    const identity = rowMeta(row)?.identity
+    for (const key of identity ? identity.S : [row.id, row.formerId].filter(Boolean)) putPointer(pointers, key, seq, pointerOf(row, side, key))
   }
   const cited = new Map()
   for (const { seq, row } of pairs) {
@@ -442,18 +484,22 @@ function buildCrossRef(pairs) {
       const target = pointers.get(id)
       if (!target || target.seq === seq) continue
       const list = cited.get(target.seq)
-      if (list) list.push(pointerOf(row))
-      else cited.set(target.seq, [pointerOf(row)])
+      if (list) list.push(pointerOf(row, side))
+      else cited.set(target.seq, [pointerOf(row, side)])
     }
   }
   return { pointers, cited }
 }
 
 // 出处（这条是从哪几件事想到的）和反向引用（后来有哪些回想提到它）：都从 then.refs 派生
-function attachRefs(row, seq, cross) {
+function attachRefs(row, seq, cross, side = null) {
   const refs = (row.then && Array.isArray(row.then.refs)) ? row.then.refs : []
   if (refs.length) {
-    row.refsInfo = refs.map((id) => { const hit = cross.pointers.get(id); return hit ? hit.p : { id, missing: true } })
+    row.refsInfo = refs.map((id) => {
+      const hit = cross.pointers.get(id)
+      if (hit) return hit.p
+      return side?.identityThenState?.hidesRef(id) ? { id, sealed: true } : { id, missing: true }
+    })
   }
   const cited = cross.cited.get(seq)
   if (cited && cited.length) row.citedBy = cited
@@ -462,17 +508,26 @@ function attachRefs(row, seq, cross) {
 
 // 事后联想（两头都看得见）与人生章节（按 day 落进她起过名字的那段日子）
 function attachLinks(row, seq, cross, side) {
-  const keys = row.formerId && !(side.ambiguous && side.ambiguous.has(String(row.formerId))) ? [row.id, row.formerId] : [row.id]
-  const links = !row.duplicateOf && keys.flatMap((k) => side.linkMap.get(k) || [])
-    .map((l) => {
-      const other = cross.pointers.get(l.other)
-      if (!other || other.seq === seq) return null
-      const o = other.p
-      // 另一头封存了：只给 id 和日子，连理由也不露，免得借联想又把它提起来
-      if (o.sealed) return { id: o.id, day: o.day, sealed: true, linkDay: l.day }
-      return { ...o, reason: l.reason, linkDay: l.day }
-    })
-    .filter(Boolean)
+  if (side.representatives && !(side.representatives.has(row) || side.representatives.has(rowMeta(row)?.classified))) return row
+  if (!side.representatives && row.duplicateOf) return row
+  const identity = rowMeta(row)?.identity || side.table.byCur.get(row.id)
+  const ownerOf = (key) => side.table.identities.find((candidate) => candidate.S.has(key)) || null
+  const seen = new Set()
+  const links = []
+  for (const event of side.linkRows) {
+    if (!before(event, side.until)) continue
+    let other = null
+    if (identity?.S.has(event.from)) other = ownerOf(event.to)
+    else if (identity?.S.has(event.to)) other = ownerOf(event.from)
+    if (!other || other.cur === identity.cur || seen.has(other.cur)) continue
+    seen.add(other.cur)
+    const pointer = cross.pointers.get(other.cur)
+    if (!pointer) continue
+    const o = pointer.p
+    // ② 2.5：隐藏的一头精确只给 { id, sealed: true }：不给 day，也不给联想那天（审23-应改5）
+    if (o.sealed) links.push({ id: o.id, sealed: true })
+    else links.push({ ...o, reason: event.reason, linkDay: event.day })
+  }
   if (links.length) row.links = links
   const ch = chapterEvents.chaptersOn(side.chapterList, row.day || '')
   if (ch.length) row.chapters = ch.map((c) => ({ id: c.id, name: c.name }))
@@ -488,25 +543,28 @@ export function loadAll(dir, opts = {}) {
 
 // 默认视图读出的行（不计「挡掉了几条」：默认视图不透露封存件数）。closeDependents 只给分层视图（memory-layers）用
 function loadView(dir, opts = {}) {
+  if (wantsFullView(publicViewOptions(opts))) return loadViewOnce(dir, opts)
+  return withConsistentRead(dir, () => {
+    if (backendName(opts.backend) === 'file') assertSealStorage(dir)
+    return loadViewOnce(dir, opts)
+  })
+}
+
+function loadViewOnce(dir, opts = {}) {
   // 只取认得的选项：调用方的选项对象里别的东西（比如内部用的封存表）一律不往下传
   const read = { asOf: opts.asOf ?? null, allowSealCorrupt: Boolean(opts.allowSealCorrupt), allowCorrupt: Boolean(opts.allowCorrupt), backend: opts.backend ?? 'file' }
   if (wantsFullView(publicViewOptions(opts))) return loadFull(dir, read)
   let actions = null
-  let identities = null
-  const rows = loadFull(dir, { ...read, currentSeal: true, onSide: (side) => { actions = side.sealedNowMap; identities = side.identities } })
-  // 空结果也要先确认封存状态读得出来（空库、asOf 早于第一条都一样）：openView 会读封存表
-  return openView(dir, { actions, identities, allowSealCorrupt: read.allowSealCorrupt }).experiences(rows, { closeDependents: opts.closeDependents === true })
+  let table = null
+  const rows = loadFull(dir, { ...read, currentSeal: true, onSide: (side) => { actions = side.sealedNowMap; table = side.table } })
+  return openView(dir, { actions, table, allowSealCorrupt: read.allowSealCorrupt }).experiences(rows, { closeDependents: opts.closeDependents === true })
 }
 
 // 现存经历的身份（隐藏身份集合用）：当前 id、能安全认领的旧 id、行内旧式 sealed 标记。
 // rows 是 identifyRaw 之后的全部记录（不按 asOf 裁），旧 id 已按 owners / explicit 规则认领过；墓碑里的歧义旧 id 再剔掉
 function identitiesOf(rows, dir) {
-  const ambiguous = dir ? ambiguousLegacyIds(dir) : new Set()
-  return rows.map((r) => ({
-    id: r.id,
-    formerId: r.formerId && !ambiguous.has(String(r.formerId)) ? r.formerId : '',
-    sealed: Boolean(r.sealed)
-  }))
+  const table = buildIdentityTable(rows.map((row) => rowMeta(row)?.classified?.row || row), tombstoneRows(dir))
+  return table
 }
 
 
@@ -517,20 +575,25 @@ function loadFull(dir, { asOf = null, allowSealCorrupt = false, allowCorrupt = f
   const raw = src.records(!rawMode)
   // 坏行数只给指标（不记内容）；一次读库观测一次，0 也记，修好之后指标才会回落
   metrics.recordBadLines(raw.bad)
-  const { rows: all } = identifyRaw(raw)
+  const identified = identifyRaw(raw, { tombRows: tombstoneRows(dir, !rawMode) })
+  const { rows: all, table } = identified
   const rows = until === null ? all : all.filter((r) => before(r, until))
   if (!rows.length) {
-    // 默认视图：空结果之前也要拿到当前封存表（坏行在这里抛），身份按全部记录算
-    if (onSide) onSide({ sealedNowMap: src.sealed(null, !allowSealCorrupt), identities: identitiesOf(all, dir) })
+    if (onSide) onSide({ sealedNowMap: src.sealed(null, !allowSealCorrupt), table })
     return rows
   }
 
-  const side = readSide(src, { until, rawMode, allowSealCorrupt, dir, currentSeal })
-  // 身份按全部记录算（不按 asOf 裁）：时间切片外的封存经历，指向它的引用也要剥掉
-  if (onSide) onSide({ ...side, identities: identitiesOf(all, dir) })
+  const side = readSide(src, { until, rawMode, allowSealCorrupt, dir, currentSeal, table })
+  side.representatives = new Set()
+  const firstByCur = new Set()
+  for (const row of rows) if (!firstByCur.has(row.id)) { firstByCur.add(row.id); side.representatives.add(row) }
+  if (onSide) onSide({ ...side, table })
   const viewed = rows.map((r) => mergeRow(r, side))
-  const cross = buildCrossRef(viewed.map((row, seq) => ({ seq, row })))
-  for (let seq = 0; seq < viewed.length; seq++) attachLinks(attachRefs(viewed[seq], seq, cross), seq, cross, side)
+  side.representatives = new Set()
+  firstByCur.clear()
+  for (const row of viewed) if (!firstByCur.has(row.id)) { firstByCur.add(row.id); side.representatives.add(row) }
+  const cross = buildCrossRef(viewed.map((row, seq) => ({ seq, row })), side.representatives, side)
+  for (let seq = 0; seq < viewed.length; seq++) attachLinks(attachRefs(viewed[seq], seq, cross, side), seq, cross, side)
   return viewed
 }
 
@@ -538,7 +601,12 @@ function loadFull(dir, { asOf = null, allowSealCorrupt = false, allowCorrupt = f
 // 默认视图里没有封存的（点名读也一样），也不给「封存了几条」——数字本身就透露了存在，所以默认不带 sealedHidden。
 // includeSealed: true + reason：全量视图，封存的照样列出、带 sealed 标记，并给 sealedHidden（默认视图会挡掉的条数，
 // 按全量视图的标记数：翻回那天时只数那时封存着的；不受 from / to / limit 影响；点名读时不给）
-export function readTimeline(dir, { from, to, asOf, backend, limit = 8, id, includeSealed = false, reason } = {}) {
+export function readTimeline(dir, opts = {}) {
+  if (wantsFullView(publicViewOptions(opts))) return readTimelineOnce(dir, opts)
+  return withConsistentRead(dir, () => readTimelineOnce(dir, opts))
+}
+
+function readTimelineOnce(dir, { from, to, asOf, backend, limit = 8, id, includeSealed = false, reason } = {}) {
   for (const day of [from, to]) {
     if (day === undefined) continue
     if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error('Expected YYYY-MM-DD')
@@ -549,8 +617,7 @@ export function readTimeline(dir, { from, to, asOf, backend, limit = 8, id, incl
   if (!Number.isSafeInteger(limit) || limit < 0) throw new Error('limit must be a non-negative integer')
   const viewRows = loadView(dir, { asOf, backend, includeSealed, reason })
   const full = wantsFullView({ includeSealed, reason })
-  const selected = viewRows.filter(r => {
-    if (id && r.id !== id && r.formerId !== id) return false
+  const selected = (id ? [namedRow(dir, id, viewRows, { backend, includeSealed, reason })].filter(Boolean) : viewRows).filter(r => {
     return (!from || r.day >= from) && (!to || r.day <= to)
   })
   const out = { rows: limit ? selected.slice(-limit) : [] }
@@ -591,11 +658,13 @@ async function buildIndex(dir, { until }) {
   let bad = 0
   let seq = 0
   const idents = []
+  const rawRows = []
   for await (const rec of recordLinesAsync(dir, { withOffset: true })) {
     if (rec.bad) { bad += 1; continue }
     const mySeq = seq++
     const row = normalize(rec.row)
-    if (!row || !row.then || !row.then.text) { bySeq[mySeq] = null; continue }
+    if (!row) { bySeq[mySeq] = null; continue }
+    rawRows.push(rec.row)
     // 全部记录的轻量身份（含时间切片外的）：默认视图的隐藏身份集合用它，不用再整读一遍经历文件
     idents.push({ id: row.id, formerId: row.formerId || '', sealed: Boolean(row.sealed) })
     // 同一个 id 出现两次：只认先写下的那条（identifyRaw 就是这么标的）
@@ -626,34 +695,38 @@ async function buildIndex(dir, { until }) {
     if (row.formerId) legacy.push({ entry, formerId: row.formerId })
   }
   metrics.recordBadLines(bad)
-  return { entries, bySeq, total: seq, bad, seenIds, explicitIds, legacy, owners, idents }
+  return { entries, bySeq, total: seq, bad, seenIds, explicitIds, legacy, owners, idents, rawRows }
 }
 
 // 旧格式记录的 id 认领：只有一个旧记录用着它、也没有别的记录显式用着这个 id，才认领
 // （判据和 identifyRaw 里 owners / explicit 那两条逐字相同）
-function resolveLegacy(index) {
-  for (const item of index.legacy) {
-    const owners = index.owners.get(item.formerId) || []
-    if (owners.length !== 1 || index.explicitIds.has(item.formerId)) item.entry.formerId = ''
+function resolveLegacy(index, dir, strictTombstones = true) {
+  // 缓存只保存经历索引和原始行。墓碑每次现读现算，不能复用上次分页的身份表。
+  const identified = identifyRaw({ rows: index.rawRows, bad: index.bad }, { tombRows: tombstoneRows(dir, strictTombstones) })
+  index.table = identified.table
+  for (const entry of index.entries) {
+    const row = identified.rows[entry.seq]
+    entry.formerId = row.formerId || ''
+    entry.dup = row.duplicateOf || ''
+    entry.identity = index.table.byCur.get(entry.id)
   }
   return index
 }
 
 // 从索引里还原"指路表"：pointers（id / 前 24 字 / 封存）+ cited（谁引用了它）
 function indexCrossRef(index, side) {
+  const pointer = (e, key = e.id) => side.identityThenState?.hidesRef(key)
+    ? { id: key, sealed: true }
+    : { id: e.id, day: e.day, text: e.t24 }
   const pointers = new Map()
   for (const e of index.entries) {
-    if (e.dup) continue
-    const sealed = sealedOf(e, side)
-    const p = sealed ? { id: e.id, day: e.day, sealed: true } : { id: e.id, day: e.day, text: e.t24 }
-    putPointer(pointers, e.id, e.seq, p)
-    if (e.formerId) putPointer(pointers, e.formerId, e.seq, p)
+    if (side.representatives ? !side.representatives.has(e) : e.dup) continue
+    for (const key of e.identity ? e.identity.S : [e.id, e.formerId].filter(Boolean)) putPointer(pointers, key, e.seq, pointer(e, key))
   }
   const cited = new Map()
   for (const e of index.entries) {
     if (!e.refs) continue
-    const sealed = sealedOf(e, side)
-    const p = sealed ? { id: e.id, day: e.day, sealed: true } : { id: e.id, day: e.day, text: e.t24 }
+    const p = pointer(e)
     for (const id of e.refs) {
       const target = pointers.get(id)
       if (!target || target.seq === e.seq) continue
@@ -667,6 +740,7 @@ function indexCrossRef(index, side) {
 
 // 索引里存的是"精简版的一行"，读出来的正文行要靠这两条对齐：重复 id、认领后的旧 id
 function applyEntry(row, entry) {
+  ROW_META.set(row, { identity: entry.identity, classified: entry, line: entry.seq })
   if (entry.dup) row.duplicateOf = entry.dup
   else delete row.duplicateOf
   if (entry.formerId) row.formerId = entry.formerId
@@ -676,9 +750,7 @@ function applyEntry(row, entry) {
 
 // 逐条读 / 分页的默认视图：先按索引认出看不见的条目（id 和旧 id 都记上），读正文时跳过它们、剥掉指向它们的引用
 function indexView(dir, index, side, allowSealCorrupt) {
-  // 身份按整个经历文件算（不按 asOf 裁）：用建索引时顺手留下的轻量身份，不再整读一遍（分页命中缓存时也只重读封存事件）
-  const identities = claimIdentities(index.idents, ambiguousLegacyIds(dir))
-  const view = openView(dir, { actions: side.sealedNowMap, identities, allowSealCorrupt })
+  const view = openView(dir, { actions: side.sealedNowMap, table: index.table, allowSealCorrupt })
   const hidden = new Set()
   for (const e of index.entries) {
     const probe = { id: e.id, formerId: e.formerId, sealed: sealedOf(e, side) }
@@ -696,65 +768,95 @@ export async function* iterate(dir, { asOf = null, backend = 'file', allowCorrup
   const rawMode = Boolean(allowSealCorrupt || allowCorrupt)
   const full = wantsFullView({ includeSealed, reason })
   if (name !== 'file') {
-    for (const row of loadAll(dir, { asOf, backend, allowCorrupt, allowSealCorrupt, includeSealed, reason })) yield row
+    const read = (_attempt, before) => ({ rows: loadAll(dir, { asOf, backend, allowCorrupt, allowSealCorrupt, includeSealed, reason }), before })
+    const setup = full ? read(0, memoryVersions(dir)) : await withConsistentReadAsync(dir, read)
+    for (const row of setup.rows) {
+      if (!full) assertVersionsUnchanged(setup.before, dir)
+      yield row
+    }
+    if (!full) assertVersionsUnchanged(setup.before, dir)
     return
   }
   const until = parseAsOf(asOf)
-  const index = await buildIndex(dir, { until })
-  // 坏行：展示路径 fail closed，而且要在吐出第一条之前就拒绝（不许先给几条再抛）
-  if (index.bad && !rawMode) throw experienceCorrupt(index.bad)
-  if (!index.entries.length) {
-    // 默认视图：空结果之前也要确认封存状态读得出来（和 loadAll 一样）
-    if (!full) sealEvents.sealedByExp(dir, { strict: !allowSealCorrupt })
-    return
+  const build = async (_attempt, before) => {
+    if (!full) assertSealStorage(dir)
+    const index = await buildIndex(dir, { until })
+    if (index.bad && !rawMode) throw experienceCorrupt(index.bad)
+    if (!rawMode) resolveLegacy(index, dir)
+    if (!index.entries.length) {
+      if (!full) sealEvents.sealedByExp(dir, { strict: !allowSealCorrupt })
+      return { index, before, empty: true }
+    }
+    resolveLegacy(index, dir, !rawMode)
+    const side = readSide(fileSource(dir), { until, rawMode, allowSealCorrupt, dir, currentSeal: !full, table: index.table })
+    side.representatives = new Set()
+    const repIds = new Set()
+    for (const entry of index.entries) if (!repIds.has(entry.id)) { repIds.add(entry.id); side.representatives.add(entry) }
+    const cross = indexCrossRef(index, side)
+    const view = full ? null : indexView(dir, index, side, allowSealCorrupt)
+    return { index, side, cross, view, before, empty: false }
   }
-  const side = readSide(fileSource(dir), { until, rawMode, allowSealCorrupt, dir, currentSeal: !full })
-  resolveLegacy(index)
-  const cross = indexCrossRef(index, side)
-  const view = full ? null : indexView(dir, index, side, allowSealCorrupt)
-
+  const setup = full ? await build(0, memoryVersions(dir)) : await withConsistentReadAsync(dir, build)
+  if (setup.empty) return
+  const { index, side, cross, view } = setup
   let seq = 0
   for await (const rec of recordLinesAsync(dir)) {
+    if (seq >= index.total) break // 同 ino 的追加不属于这次快照，也不当作损坏
     if (rec.bad) {
       if (rawMode) continue
       throw experienceCorrupt(1)
     }
     const mySeq = seq++
-    if (mySeq >= index.total) throw experienceChanged()
     const entry = index.bySeq[mySeq]
     if (!entry) continue
     if (view && view.hidden.has(entry)) continue
     const row = normalize(rec.row)
     if (!row || !row.then || !row.then.text) continue
     applyEntry(row, entry)
-    const merged = attachLinks(attachRefs(mergeRow(row, side), mySeq, cross), mySeq, cross, side)
+    const merged = attachLinks(attachRefs(mergeRow(row, side), mySeq, cross, side), mySeq, cross, side)
+    if (!full) assertVersionsUnchanged(setup.before, dir)
     yield view ? view.apply('experience', merged) : merged
   }
-  if (seq !== index.total) throw experienceChanged()
+  if (!full) assertVersionsUnchanged(setup.before, dir)
+  if (seq !== index.total) throw memoryChanged()
 }
 
 // 分页：after 是上一页最后一个 id（也收 page 自己给的 { id, n }：n = 那一页末尾连着几条同 id，
 // 只在文件里有重复 id 时才用得上）。不给 after 就是第一页。
 //
-// 代价：一页 = 一次索引扫描 + 只读这一页的字节。索引按「文件 size + mtime + asOf」认库：
+// 代价：一页 = 一次索引扫描 + 只读这一页的字节。索引按「完整文件版本键 + 墓碑 + asOf + 视图」认库：
 // 同一份没变过的文件连着翻页只建一次，否则十万条下每页都要重扫一遍（成了 O(n²)）。
 // 只留最近一份索引（换目录/文件一变就重来），避免长期占着一份几十 MB 的东西。
 // 事件文件每次仍然现读（封存可能刚变），所以翻页看到的状态不会停在建索引那一刻。
-let pageCache = { dir: null, key: '', until: null, index: null }
+let pageCache = { dir: null, key: '', tombstones: '', until: null, view: '', index: null }
 
 function recordsKey(dir) {
-  try {
-    const st = fs.statSync(path.join(dir, FILE))
-    return st.size + ':' + st.mtimeMs
-  } catch (error) {
-    if (error.code === 'ENOENT') return 'missing'
-    throw experienceUnreadable(error)
+  try { return fileVersion(path.join(dir, FILE)) } catch (error) { throw experienceUnreadable(error) }
+}
+
+function tombstonesKey(dir) {
+  try { return fileVersion(path.join(dir, 'tombstones.jsonl')) } catch (cause) {
+    const error = new Error('事件日志读不出来：tombstones.jsonl：' + String(cause?.message || cause))
+    error.code = 'EVENTS_UNREADABLE'
+    error.cause = cause
+    throw error
   }
 }
 
 // 默认视图与 loadAll 相同：封存的不在页里、也不算进 total；includeSealed: true + reason 是全量视图
-export async function page(dir, { limit = 50, after = null, asOf = null, backend = 'file', allowCorrupt = false, allowSealCorrupt = false, includeSealed = false, reason } = {}) {
+export async function page(dir, opts = {}) {
+  if (wantsFullView(publicViewOptions(opts))) return pageOnce(dir, opts)
+  return withConsistentReadAsync(dir, () => {
+    if (backendName(opts.backend) === 'file') assertSealStorage(dir)
+    return pageOnce(dir, opts)
+  })
+}
+
+async function pageOnce(dir, { limit = 50, after = null, asOf = null, backend = 'file', allowCorrupt = false, allowSealCorrupt = false, includeSealed = false, reason } = {}) {
   const size = Number(limit)
+  // 退化调用会在建索引之前返回，所以先开门；正常翻页由下面的索引、墓碑和封存读取把关。
+  // 不在这里无条件 openView：命中分页缓存时那会额外同步整读一遍经历文件。
+  if (!allowCorrupt && !allowSealCorrupt && !wantsFullView({ includeSealed, reason }) && (!Number.isInteger(size) || size <= 0)) assertSealReadable(dir)
   if (!Number.isInteger(size) || size <= 0) throw new Error('limit must be a positive integer.（limit 必须是正整数。）')
   const until = parseAsOf(asOf)
   const rawMode = Boolean(allowSealCorrupt || allowCorrupt)
@@ -770,21 +872,24 @@ export async function page(dir, { limit = 50, after = null, asOf = null, backend
     return { rows, next: hasMore ? cursorOf(ids, start, size) : null, hasMore, total: all.length }
   }
   const key0 = recordsKey(dir)
-  let index = pageCache.dir === dir && pageCache.key === key0 && pageCache.until === until ? pageCache.index : null
+  const tomb0 = tombstonesKey(dir)
+  const viewKey = full ? 'full' : rawMode ? 'raw' : 'default'
+  let index = pageCache.dir === dir && pageCache.key === key0 && pageCache.tombstones === tomb0 && pageCache.until === until && pageCache.view === viewKey ? pageCache.index : null
   if (!index) {
     index = await buildIndex(dir, { until })
-    // 建的过程中文件又变了：这份索引已经对不上，别进缓存（下一页会重建）
-    if (recordsKey(dir) === key0) pageCache = { dir, key: key0, until, index }
+    // 建索引前后必须严格相同；这里连追加也不允许混进半份索引。
+    if (recordsKey(dir) === key0 && tombstonesKey(dir) === tomb0) pageCache = { dir, key: key0, tombstones: tomb0, until, view: viewKey, index }
   }
   if (index.bad && !rawMode) throw experienceCorrupt(index.bad)
-  // 默认视图：封存状态每页现读（索引会缓存，封存可能刚变），先把看不见的从候选里拿掉，total 也不算它们
+  if (!full) resolveLegacy(index, dir, !rawMode)
+  // 默认视图：封存状态每页现读，先把看不见的从候选里拿掉，total 也不算它们
   let side = null
   let view = null
   let entries = index.entries
   if (!full && !entries.length) sealEvents.sealedByExp(dir, { strict: !allowSealCorrupt })
   if (!full && entries.length) {
-    side = readSide(fileSource(dir), { until, rawMode, allowSealCorrupt, dir, currentSeal: true })
-    resolveLegacy(index)
+    side = readSide(fileSource(dir), { until, rawMode, allowSealCorrupt, dir, currentSeal: true, table: index.table })
+    resolveLegacy(index, dir, !rawMode)
     view = indexView(dir, index, side, allowSealCorrupt)
     entries = index.entries.filter((e) => !view.hidden.has(e))
   }
@@ -794,9 +899,12 @@ export async function page(dir, { limit = 50, after = null, asOf = null, backend
   const total = entries.length
   if (!selected.length) return { rows: [], next: null, hasMore: false, total }
   if (!side) {
-    side = readSide(fileSource(dir), { until, rawMode, allowSealCorrupt, dir })
-    resolveLegacy(index)
+    resolveLegacy(index, dir, !rawMode)
+    side = readSide(fileSource(dir), { until, rawMode, allowSealCorrupt, dir, table: index.table })
   }
+  side.representatives = new Set()
+  const representativeIds = new Set()
+  for (const entry of index.entries) if (!representativeIds.has(entry.id)) { representativeIds.add(entry.id); side.representatives.add(entry) }
   const cross = indexCrossRef(index, side)
   const read = await readEntries(dir, selected, side, cross)
   const rows = view ? read.map((row) => view.apply('experience', row)) : read
@@ -824,7 +932,7 @@ async function readEntries(dir, selected, side, cross) {
       if (!row || !row.then || !row.then.text) throw experienceChanged()
       applyEntry(row, e)
       const view = mergeRow(row, side)
-      rows.push(attachLinks(attachRefs(view, e.seq, cross), e.seq, cross, side))
+      rows.push(attachLinks(attachRefs(view, e.seq, cross, side), e.seq, cross, side))
     }
     return rows
   } finally {
@@ -857,8 +965,8 @@ function cursorOf(ids, start, size) {
 
 // 事后联想：她发现两件事有关，亲手连起来，并说清为什么。两条都必须存在；同一对只连一次
 export function linkExperiences(dir, { from, to, reason = '' } = {}) {
-  if (!String(from || '').trim() || !String(to || '').trim()) return { ok: false, error: 'Need the ids of two experiences: from and to（需要 from 与 to 两条经历的 id）' }
-  if (!String(reason || '').trim()) return { ok: false, error: 'Say why you are linking them (reason). If you cannot say why, do not link them yet.（说一句为什么把它们连起来（reason）。说不出来就先别连。）' }
+  if (!isExperienceKey(from) || !isExperienceKey(to)) return { ok: false, code: 'INVALID_EXPERIENCE_KEY', error: 'Need the ids of two experiences: from and to（需要 from 与 to 两条经历的 id）' }
+  if (!String(reason || '').trim()) return { ok: false, code: 'INVALID_INPUT', error: 'Say why you are linking them (reason). If you cannot say why, do not link them yet.（说一句为什么把它们连起来（reason）。说不出来就先别连。）' }
   try {
     const why = tooLong('reason', String(reason).trim(), LIMITS.laterReason)
     // N3：认 id → 追加事件在同一把目录写锁里（锁外不做 IO），和别的写者 / 擦除串行
@@ -866,61 +974,50 @@ export function linkExperiences(dir, { from, to, reason = '' } = {}) {
       const a = resolveId(dir, String(from))
       const b = resolveId(dir, String(to))
       for (const [x, t] of [[from, a], [to, b]]) {
-        if (t.ambiguous) return { ok: false, error: 'This legacy id is shared by several old experiences: ' + x + '. Use the current id listed by `read`.（这个旧 id 有好几条旧经历共用：' + x + '。用 read 里列出的当前 id。）' }
-        if (!t.id) return { ok: false, error: 'Experience not found: ' + x + '. Run `read` to check the id.（找不到这条经历：' + x + '。先用 read 看一下 id。）' }
+        if (t.ambiguous) return { ok: false, code: t.code || 'EXPERIENCE_AMBIGUOUS', error: 'This legacy id is shared by several old experiences: ' + x + '. Use the current id listed by `read`.（这个旧 id 有好几条旧经历共用：' + x + '。用 read 里列出的当前 id。）' }
+        if (!t.id) return { ok: false, code: 'EXPERIENCE_NOT_FOUND', error: notFoundMessage(x) }
       }
-      const res = linkEvents.link(dir, { from: a.id, to: b.id, reason: why })
-      return { ok: true, from: a.id, to: b.id, noop: res.noop, ...(res.row ? { at: res.row.at } : {}) }
-    })
+      const res = linkEvents.internals.link(dir, { from: a.id, to: b.id, reason: why, fromKeys: [...a.identity.S], toKeys: [...b.identity.S] })
+      if (res.noop) return { ok: true, noop: true }
+      return { ok: true, from: a.id, to: b.id, noop: false, at: res.row.at }
+    }, { missing: () => ({ ok: false, code: 'EXPERIENCE_NOT_FOUND', error: notFoundMessage(from) }) })
   } catch (e) {
-    return { ok: false, error: String(e && e.message ? e.message : e) }
+    return writeFailure(e)
   }
 }
 
 // 封存 / 解封：她不想再被这件事主动提醒了，或者又愿意了
 // 不删除任何东西；重复同一个动作不写第二条
-// backend='sqlite' 时事件进库（dualWrite 默认还写 JSONL，两边是同一行）；重复动作照样是 noop
+// backend='sqlite' 时同一行先写 JSONL 再写库；重复动作照样是 noop
 export function setSealed(dir, { id, sealed = true, note = '', dryRun = false } = {}, opts = {}) {
-  if (!String(id || '').trim()) return { ok: false, error: 'Missing id（需要 id）' }
+  const target = writeTarget(opts)
+  if (!isExperienceKey(id)) return { ok: false, code: 'INVALID_EXPERIENCE_KEY', error: 'Missing or invalid id（需要合法经历 id）' }
   try {
-    const target = writeTarget(opts)
-    if (typeof dryRun !== 'boolean') return { ok: false, error: 'dryRun must be boolean' }
+    if (typeof dryRun !== 'boolean') return { ok: false, code: 'INVALID_INPUT', error: 'dryRun must be boolean' }
     const action = sealed ? 'seal' : 'unseal'
     const safeNote = tooLong('note', note, 200)
-    // 预览只读当前状态；执行时在目录写锁内重新判断。
     const decide = () => {
-      const hit = target.backend === 'sqlite' ? resolveIdInStore(dir, String(id)) : resolveId(dir, String(id))
-      if (hit.ambiguous) return { ok: false, error: 'This legacy id is shared by several old experiences: ' + id + '. Use the current id listed by `read`.（这个旧 id 有好几条旧经历共用：' + id + '。用 read 里列出的当前 id。）' }
-      if (!hit.id) return { ok: false, error: 'Experience not found: ' + id + '. Run `read` to check the id.（找不到这条经历：' + id + '。先用 read 看一下 id。）' }
+      const hit = target.backend === 'sqlite' ? resolveIdInStore(dir, String(id), 'seal') : resolveId(dir, String(id), 'seal')
+      if (hit.ambiguous) return { ok: false, code: hit.code || 'EXPERIENCE_AMBIGUOUS', error: 'This legacy id is shared by several old experiences: ' + id + '. Use the current id listed by `read`.（这个旧 id 有好几条旧经历共用：' + id + '。用 read 里列出的当前 id。）' }
+      if (!hit.id) return { ok: false, code: 'EXPERIENCE_NOT_FOUND', error: notFoundMessage(id) }
       if (target.backend === 'file') {
-        // 按完整身份判断现在封不封存（当前 id、旧 id 上最晚的动作，没有就看行内旧式标记），和读取同一口径
-        const decided = sealEvents.decide(dir, { id: hit.id, action, note: safeNote, dryRun, keys: [hit.formerId], initial: hit.inline })
+        const decided = sealEvents.internals.decide(dir, { id: hit.id, action, note: safeNote, dryRun, table: hit.context.table, identity: hit.identity })
         if (dryRun) return { ok: true, dryRun, id: hit.id, sealed: Boolean(sealed), noop: decided.noop }
-        return { ok: true, id: hit.id, sealed: Boolean(sealed), at: decided.row ? decided.row.at : '', noop: decided.noop }
+        if (decided.noop) return { ok: true, id: hit.id, sealed: Boolean(sealed), noop: true }
+        return { ok: true, id: hit.id, sealed: Boolean(sealed), at: decided.row.at, noop: false }
       }
-      // sqlite：先看库里最后一次动作，重复就是 noop——和文件后端同一条判据（有坏行时不合并，按她的请求追加）
-      const last = readFromStore(dir, (db) => {
-        // 和文件后端同一口径：当前 id 与旧 id 上最晚的动作，没有就看行内旧式标记
-        const rec = recordOfStore(db, hit.id) || {}
-        const keys = new Set([String(hit.id), ...(rec.formerId ? [String(rec.formerId)] : [])])
-        const { rows, bad } = readStoreEvents(db, 'seal')
-        const mine = rows.filter((r) => keys.has(String(r.id)))
-        const e = mine[mine.length - 1] || null
-        return { action: e ? String(e.action) : (rec.sealed ? 'seal' : ''), at: e ? String(e.at || '') : '', bad }
-      })
-      const sealedNow = last.action === 'seal'
-      const noop = !last.bad && Boolean(sealed) === sealedNow
+      const decision = action === 'seal' ? hit.context.state.sealDecision(hit.identity) : hit.context.state.unsealDecision(hit.identity)
+      const noop = !hit.context.seals.bad && decision.noop
       if (dryRun) return { ok: true, dryRun, id: hit.id, sealed: Boolean(sealed), noop }
-      if (noop) {
-        return { ok: true, id: hit.id, sealed: Boolean(sealed), at: last.at, noop: true }
-      }
+      if (noop) return { ok: true, id: hit.id, sealed: Boolean(sealed), noop: true }
       const row = sealEvents.buildRow({ id: hit.id, action, note: safeNote })
-      appendToStore(dir, { events: [{ kind: 'seal', row }], fileWrite: target.dualWrite ? () => sealEvents.appendRow(dir, row) : null })
+      const result = appendToStore(dir, { events: [{ kind: 'seal', row }], fileWrite: () => sealEvents.appendRow(dir, row) })
+      if (result.storeStale) return { ok: true, storeStale: true }
       return { ok: true, id: hit.id, sealed: Boolean(sealed), at: row.at, noop: false }
     }
-    return dryRun ? decide() : withWriteLock(dir, decide)
+    return dryRun ? decide() : withWriteLock(dir, decide, { missing: () => ({ ok: false, code: 'EXPERIENCE_NOT_FOUND', error: notFoundMessage(id) }) })
   } catch (e) {
-    return { ok: false, error: String(e && e.message ? e.message : e) }
+    return writeFailure(e)
   }
 }
 
@@ -928,101 +1025,123 @@ export function setSealed(dir, { id, sealed = true, note = '', dryRun = false } 
 // 默认视图：涉及看不见的经历（候选或旧 id 本身被挡）的歧义组整组不报，候选 id 也不露；
 // 完整清单要 includeSealed: true + reason（人工核对、体检用）
 export function pendingLegacyEvents(dir, opts = {}) {
-  const view = wantsFullView(publicViewOptions(opts)) ? null : openView(dir)
-  const { owners, explicit } = identify(dir)
+  if (wantsFullView(publicViewOptions(opts))) return pendingLegacyEventsOnce(dir, opts)
+  return withConsistentRead(dir, () => {
+    assertSealStorage(dir)
+    return pendingLegacyEventsOnce(dir, opts)
+  })
+}
+
+function pendingLegacyEventsOnce(dir, opts = {}) {
+  const full = wantsFullView(publicViewOptions(opts))
+  const { table } = identify(dir, { strict: true })
+  const state = sealState(table, sealEvents.lastActionsByExp(dir, { strict: true }))
   let counts = new Map()
   let laterMap = new Map()
-  // 歧义组的计数按原样日志算（下面再按默认视图把涉及看不见经历的整组拿掉）
   try { counts = recallEvents.countByExp(dir, { includeSealed: true, reason: 'internal:pending' }) } catch { }
   try { laterMap = laterEvents.groupByExp(dir, { includeSealed: true, reason: 'internal:pending' }) } catch { }
+  // 先按五类事件收集弱键，再决定报不报；只有事实、未完或联想的组也不能漏。
+  // 代码审2-应改7：只从各模块判为合法的事件行收键，不自己解析 JSON；事实文件有坏行时照事实的规则抛 FACT_EVENTS_CORRUPT。
+  const internal = { includeSealed: true, reason: 'internal:pending' }
+  const facts = factKey.readAll(dir, internal)
+  if (facts.bad > 0) throw Object.assign(new Error('事实文件有 ' + facts.bad + ' 行无法解析：读不出"现在哪条才算数"。（fact events are corrupt）'), { code: 'FACT_EVENTS_CORRUPT', bad: facts.bad })
+  const sources = [
+    [laterEvents.readAll(dir, internal).rows, ['id']],
+    [recallEvents.readAll(dir, internal).rows, ['id']],
+    [unfinishedEvents.readAll(dir, internal).rows, ['id']],
+    [linkEvents.readAll(dir, internal).rows, ['from', 'to']],
+    [facts.rows, ['expId']]
+  ]
+  const eventKeys = new Set()
+  for (const [rows, fields] of sources) {
+    for (const event of rows) for (const field of fields) if (table.W_all.has(event?.[field])) eventKeys.add(event[field])
+  }
   const out = []
-  for (const [id, candidates] of owners) {
-    if (candidates.length < 2 || explicit.has(id)) continue
+  for (const id of table.W_all) {
+    const candidates = table.identities.filter((identity) => identity.W.has(id)).map((identity) => identity.cur).sort()
     const later = (laterMap.get(id) || []).length
     const recalls = counts.get(id) ? counts.get(id).count : 0
-    if (view && (view.hidesId(id) || candidates.some((c) => view.hidesId(c)))) continue
-    if (later || recalls) out.push({ id, candidates, later, recalls })
+    if (!full && (table.TK.has(id) || candidates.some((cur) => state.byCur.get(cur)?.isHidden))) continue
+    if (eventKeys.has(id)) out.push({ id, candidates, later, recalls })
   }
-  return out
+  return out.sort((a, b) => a.id.localeCompare(b.id))
 }
 
 // 把调用方给的 id 落到一条现存经历上：认当前 id，也认唯一对应的旧 id
 // 旧 id 被几条旧经历共用时不落到任何一条上，返回 ambiguous 让调用方说清楚
-function resolveId(dir, id) {
-  const { rows, owners } = identify(dir)
-  const hit = rows.find((r) => r.id === id) || rows.find((r) => r.formerId === id)
-  if (hit) return { id: hit.id, formerId: hit.formerId || '', inline: Boolean(hit.sealed) }
-  return { id: '', ambiguous: (owners.get(id) || []).length > 1 }
+function writeContext(dir, backend = 'file') {
+  const raw = backend === 'sqlite' ? readSnapshot(dir).records : readAll(dir)
+  const identified = identifyRaw(raw, { tombRows: tombstoneRows(dir, false) })
+  const seals = backend === 'sqlite' ? readSnapshot(dir).events.seal : sealEvents.readAll(dir)
+  const state = sealState(identified.table, sealEvents.lastActions(seals))
+  return { ...identified, state, corrupt: Boolean(raw.bad || identified.table.badTombstones || tombstones.readAll(dir).bad), sealCorrupt: Boolean(seals && seals.bad), seals }
+}
+
+function resolved(hit) {
+  return hit.kind === 'found'
+    ? { id: hit.cur, identity: hit.identity, formerId: [...hit.identity.S].find((key) => key !== hit.cur) || '', inline: hit.identity.inline, retired: hit.retired, code: hit.code }
+    : { id: '', ambiguous: hit.kind === 'ambiguous', candidates: hit.candidates, code: hit.code }
+}
+
+function resolveId(dir, id, operation = 'write') {
+  const context = writeContext(dir, 'file')
+  const hit = context.state.resolveForWrite(id, operation, { corrupt: context.corrupt, sealCorrupt: context.sealCorrupt })
+  return { ...resolved(hit), context }
 }
 
 // 出处的清单：逗号分隔的字符串或数组都收，去重前先校验条数上限
 function refList(refs) {
-  const list = (Array.isArray(refs) ? refs : String(refs || '').split(/[,，\s]+/)).map((s) => String(s || '').trim()).filter(Boolean)
-  if (list.length > LIMITS.refs) throw new Error(`refs allows at most ${LIMITS.refs} entries; got ${list.length}. Pick the most important ones.（出处最多 ${LIMITS.refs} 条，现在是 ${list.length} 条。挑最主要的几件写。）`)
+  const list = Array.isArray(refs) ? refs.slice() : String(refs || '').split(/[,，\s]+/).filter(Boolean)
+  if (list.length > LIMITS.refs) throw inputError(`refs allows at most ${LIMITS.refs} entries; got ${list.length}. Pick the most important ones.（出处最多 ${LIMITS.refs} 条，现在是 ${list.length} 条。挑最主要的几件写。）`)
+  for (const key of list) if (!isExperienceKey(key)) throw Object.assign(new Error('refs contains an invalid experience key: ' + String(key) + '（出处里有不合法的经历键）'), { code: 'INVALID_EXPERIENCE_KEY' })
   return list
 }
 
 // 出处：回想只能引用已经写下的经历。找不到、或旧 id 有歧义，就整条不写，并说清是哪一个
-function resolveRefs(dir, refs) {
+function resolveRefsWithContext(context, refs) {
   const list = refList(refs)
-  if (!list.length) return []
-  const { rows, owners } = identify(dir)
   const out = []
   for (const x of list) {
-    const hit = rows.find((r) => r.id === x) || rows.find((r) => r.formerId === x)
-    if (!hit && (owners.get(x) || []).length > 1) throw new Error('A legacy id in refs is shared by several experiences: ' + x + '. Use the current id listed by `read`.（出处里的旧 id 有几条经历共用：' + x + '。用 read 里列出的当前 id。）')
-    if (!hit) throw new Error('refs points to an experience that does not exist: ' + x + '. A look-back can only cite experiences already written.（出处里有找不到的经历：' + x + '。回想只能引用已经写下的经历。）')
-    if (!out.includes(hit.id)) out.push(hit.id)
+    const hit = context.state.resolveForWrite(x, 'write', { corrupt: context.corrupt, sealCorrupt: context.sealCorrupt })
+    if (hit.kind === 'ambiguous') throw Object.assign(new Error('A legacy id in refs is shared by several experiences: ' + x + '. Use the current id listed by `read`.（出处里的旧 id 有几条经历共用：' + x + '。用 read 里列出的当前 id。）'), { code: 'EXPERIENCE_AMBIGUOUS' })
+    if (hit.kind !== 'found' || hit.retired) throw Object.assign(new Error('refs points to an experience that does not exist: ' + x + '. A look-back can only cite experiences already written.（出处里有找不到的经历：' + x + '。回想只能引用已经写下的经历。）'), { code: 'EXPERIENCE_NOT_FOUND' })
+    if (!out.includes(hit.cur)) out.push(hit.cur)
   }
   return out
 }
 
-// 同上，但从库里认（写路径切 sqlite、或 JSONL 不双写时，文件里可能没有这条）
-function resolveRefsFromStore(dir, refs) {
-  const list = refList(refs)
-  if (!list.length) return []
-  return readFromStore(dir, (db) => {
-    const owners = legacyOwnersOfStore(db)
-    const out = []
-    for (const x of list) {
-      if (recordOfStore(db, x)) {
-        if (!out.includes(x)) out.push(x)
-        continue
-      }
-      const candidates = owners.get(x) || []
-      if (candidates.length > 1) throw new Error('A legacy id in refs is shared by several experiences: ' + x + '. Use the current id listed by `read`.（出处里的旧 id 有几条经历共用：' + x + '。用 read 里列出的当前 id。）')
-      if (!candidates.length) throw new Error('refs points to an experience that does not exist: ' + x + '. A look-back can only cite experiences already written.（出处里有找不到的经历：' + x + '。回想只能引用已经写下的经历。）')
-      if (!out.includes(candidates[0])) out.push(candidates[0])
-    }
-    return out
-  })
+function resolveRefs(dir, refs) {
+  if (!refList(refs).length) return []
+  return resolveRefsWithContext(writeContext(dir, 'file'), refs)
 }
 
+function resolveRefsFromStore(dir, refs) {
+  if (!refList(refs).length) return []
+  return resolveRefsWithContext(writeContext(dir, 'sqlite'), refs)
+}
+
+
 // 把调用方给的 id 落到库里一条现存经历上（与 resolveId 同一套口径：认当前 id，也认唯一对应的旧 id）
-function resolveIdInStore(dir, id) {
-  return readFromStore(dir, (db) => {
-    if (recordOfStore(db, id)) return { id }
-    const candidates = legacyOwnersOfStore(db).get(id) || []
-    if (candidates.length > 1) return { id: '', ambiguous: true }
-    if (candidates.length === 1) return { id: candidates[0] }
-    return { id: '' }
-  })
+function resolveIdInStore(dir, id, operation = 'write') {
+  const context = writeContext(dir, 'sqlite')
+  const hit = context.state.resolveForWrite(id, operation, { corrupt: context.corrupt, sealCorrupt: context.sealCorrupt })
+  return { ...resolved(hit), context }
 }
 
 // 写下时的"当时"：她写的 + 系统能自动带的状态（情绪/时间/场合）
 // refs：这条是从哪几件事想到的（回想、归纳时用）。写入时就校验，引用不存在的经历直接拒绝
 export function addExperience(dir, input = {}, opts = {}) {
+  const target = writeTarget(opts)
   // 0.40：想象抽屉里的东西不能写成经历（带 imagined: true 或 imagining 的输入一律拒收，见 imagined-mark.js）
   if (carriesImagined(input)) throw Object.assign(new Error(NOT_AN_EXPERIENCE), { code: 'IMAGINED_NOT_EXPERIENCE' })
   // 指标：写入延迟（含 refs 的存在性校验，那是这条路径真实的一部分）
   const t0 = process.hrtime.bigint()
-  const target = writeTarget(opts)
   // 写入口统一自动建目录（和以前一样）；先建目录再拿锁，从零开始写也不会绕过写锁。
   // sqlite 后端不在这里建：库没迁移就该直接报 STORAGE_NOT_MIGRATED，不留下一个空目录。
-  if (target.backend === 'file') fs.mkdirSync(dir, { recursive: true })
+  // 审23-阻断4：目录在外锁里建（create），不在锁外抢先建出来。
   // N3：造行（含 refs 存在性校验：要读文件/库）+ 追加，全在同一把目录写锁里；
   // 锁外只记指标。并发时不会出现"校验时在、写下去时已经被撤回"的半截。
-  const row = withWriteLock(dir, () => (target.backend === 'sqlite' ? addExperienceToStore(dir, input, target) : addExperienceInner(dir, input)))
+  const row = withWriteLock(dir, () => (target.backend === 'sqlite' ? addExperienceToStore(dir, input, target) : addExperienceInner(dir, input)), { create: target.backend === 'file' })
   metrics.recordWrite({ ms: Number(process.hrtime.bigint() - t0) / 1e6 })
   return row
 }
@@ -1033,11 +1152,10 @@ export function addExperience(dir, input = {}, opts = {}) {
 // 校验（空正文、超长、refs 找不到）先于比较：输入本身有错就照旧抛错，不会被"有相近的"盖住。
 // 比较和追加在同一把写锁里：两个并发的写不会都以为"最近没有相近的"。
 export function addExperienceChecked(dir, input = {}, { confirm = false, similar = {}, now, ...opts } = {}) {
+  const target = writeTarget(opts)
   if (carriesImagined(input)) throw Object.assign(new Error(NOT_AN_EXPERIENCE), { code: 'IMAGINED_NOT_EXPERIENCE' })
   const check = confirm ? null : similarOptions(similar)
   const t0 = process.hrtime.bigint()
-  const target = writeTarget(opts)
-  if (target.backend === 'file') fs.mkdirSync(dir, { recursive: true })
   const out = withWriteLock(dir, () => {
     const sqlite = target.backend === 'sqlite'
     const row = buildExperienceRow(dir, input, sqlite ? 'sqlite' : 'file')
@@ -1046,64 +1164,23 @@ export function addExperienceChecked(dir, input = {}, { confirm = false, similar
       const hit = findSimilarRecent(dir, row.then.text, { sqlite, now: at, ...check })
       if (hit) return { written: false, similar: hit }
     }
-    if (sqlite) appendToStore(dir, { record: row, fileWrite: target.dualWrite ? () => appendRecordLine(dir, row) : null })
-    else appendRecordLine(dir, row)
+    if (sqlite) {
+      const result = appendToStore(dir, { record: row, fileWrite: () => appendRecordLine(dir, row) })
+      if (result.storeStale) return { written: true, row: { ...row, storeStale: true }, storeStale: true }
+    } else appendRecordLine(dir, row)
     return { written: true, row }
-  })
+  }, { create: target.backend === 'file' })
   if (out.written) metrics.recordWrite({ ms: Number(process.hrtime.bigint() - t0) / 1e6 })
   return out
 }
 
-// 窗口里没封存的经历，挑最像的一条。封存状态说不清（日志读不出、有坏行）时整次不比：
-// 宁可照常写下，也不冒险把封存了的原文摆出来。
+// 写前查相近也是展示读取：完整门禁失败就报错，不降级、不把相近回执送进 HTTP 重放缓存。
 function findSimilarRecent(dir, text, { sqlite, now, ...check }) {
-  let recent
-  let seal
-  let identities = null
-  if (sqlite) {
-    const got = readFromStore(dir, (db) => {
-      const from = new Date(now.getTime() - check.windowMs).toISOString()
-      const rows = []
-      for (const r of db.prepare('SELECT json FROM records WHERE at >= ? ORDER BY rowid').all(from)) {
-        let row
-        try { row = JSON.parse(r.json) } catch { continue }
-        if (!row || isImaginedRow(row) || !row.id || !row.then) continue
-        rows.push({ id: String(row.id), at: String(row.at), day: String(row.day || ''), text: String(row.then.text || '') })
-      }
-      // 身份按库里全部记录算（行内旧式封存标记、旧 id 上的封存都要认得）：逐行只取身份要的几样，不暂存正文；
-      // 有解析不了的行就认不全身份，整次不比
-      const list = []
-      let identBad = 0
-      for (const r of db.prepare('SELECT json FROM records ORDER BY rowid').iterate()) {
-        let row
-        try { row = JSON.parse(r.json) } catch { identBad += 1; continue }
-        if (isImaginedRow(row)) { identBad += 1; continue }
-        const one = identityOf(row)
-        if (one) list.push(one)
-      }
-      return { rows, seal: readStoreEvents(db, 'seal'), list, identBad }
-    })
-    if (got.identBad > 0) return null
-    recent = got.rows
-    seal = got.seal
-    identities = claimIdentities(got.list, ambiguousLegacyIds(dir))
-  } else {
-    let fd
-    try {
-      fd = fs.openSync(path.join(dir, FILE), 'r')
-    } catch (error) {
-      if (error.code === 'ENOENT') return null
-      throw experienceUnreadable(error)
-    }
-    try { recent = recentFromFile(fd, { now, windowMs: check.windowMs }) } finally { fs.closeSync(fd) }
-    if (!recent.length) return null
-    try { seal = sealEvents.readAll(dir) } catch { return null }
-  }
-  if (!recent.length || seal.bad > 0) return null
-  // 用统一的隐藏身份集合判断（当前 id、旧 id、行内旧式标记）；身份读不出来就整次不比
-  let view
-  try { view = openView(dir, { actions: sealEvents.lastActions(seal), identities }) } catch { return null }
-  return pickSimilar(text, recent.filter((r) => !view.hidesId(r.id)), { now, ...check })
+  const rows = loadAll(dir, { backend: sqlite ? 'sqlite' : 'file' })
+  const recent = rows.map((row) => ({
+    id: String(row.id), at: String(row.at), day: String(row.day || ''), text: String(row.then?.text || '')
+  }))
+  return pickSimilar(text, recent, { now, ...check })
 }
 
 // file 后端（默认）：一个字都没改，还是"造好行 → 追加进 JSONL"
@@ -1115,14 +1192,14 @@ function addExperienceInner(dir, input) {
 
 // sqlite 后端：记录进库（事务里），双写时同一行也追进 JSONL。
 // 默认双写：JSONL 是"无论如何都留着"的那一份，库随时能从它重建。
-function addExperienceToStore(dir, input, { dualWrite }) {
+function addExperienceToStore(dir, input) {
   const row = buildExperienceRow(dir, input, 'sqlite')
-  appendToStore(dir, { record: row, fileWrite: dualWrite ? () => appendRecordLine(dir, row) : null })
-  return row
+  const result = appendToStore(dir, { record: row, fileWrite: () => appendRecordLine(dir, row) })
+  return result.storeStale ? { ...row, storeStale: true } : row
 }
 
 function buildExperienceRow(dir, { text, scene = '', feeling = [], thought = '', unfinished = '', quote = null, weight = 'normal', kind = '其它', state = null, source = 'own-time', refs = [] }, backend = 'file') {
-  if (!String(text || '').trim()) throw new Error('text cannot be empty.（text 不能是空的。）')
+  if (!String(text || '').trim()) throw inputError('text cannot be empty.（text 不能是空的。）')
   const safeText = tooLong('text', text, LIMITS.text)
   const safeScene = tooLong('scene', scene, LIMITS.scene)
   const safeThought = tooLong('thought', thought, LIMITS.thought)
@@ -1133,7 +1210,14 @@ function buildExperienceRow(dir, { text, scene = '', feeling = [], thought = '',
   const refIds = backend === 'sqlite' ? resolveRefsFromStore(dir, refs) : resolveRefs(dir, refs)
 
   const now = new Date()
-  const id = 'exp_' + now.getTime().toString(36) + Math.random().toString(36).slice(2, 6)
+  const occupied = writeContext(dir, backend)
+  let id = ''
+  for (let attempt = 0; attempt < 10000; attempt += 1) {
+    const candidate = internals.newExperienceId({ now, attempt })
+    if (!isExperienceKey(candidate)) throw inputError('新经历 id 生成器给出了不合法的键', 'ID_GENERATOR_INVALID', { publicMessage: false })
+    if (!idIsOccupied(occupied.table, candidate, occupied.seals.rows.map((row) => row.id))) { id = candidate; break }
+  }
+  if (!id) throw inputError('新经历 id 一直撞上已有身份，拒绝写入', 'ID_GENERATION_EXHAUSTED', { publicMessage: false })
   const row = {
     id,
     at: now.toISOString(),
@@ -1177,30 +1261,31 @@ function appendRecordLine(dir, row) {
 // 改主意 / 回头想：只追加一条 later 事件，不重写经历文件
 // 先确认这条经历真的在：id 抄错时明说找不到，不留一条谁也看不见的后记
 // feeling：她现在再想起这件事的感觉。当时的感觉留在 then.feeling 里不动；系统从不替她"淡化"
-// backend='sqlite' 时事件进库（dualWrite 默认还写 JSONL，两边是同一行）
+// backend='sqlite' 时同一行先写 JSONL 再写库
 export function reviseExperience(dir, { id, thought, reason = '', feeling = [] }, opts = {}) {
-  if (!String(id || '').trim()) return { ok: false, error: 'Missing id（需要 id）' }
-  if (!String(thought || '').trim()) return { ok: false, error: 'thought cannot be empty.（thought 不能是空的。）' }
+  const target = writeTarget(opts)
+  if (!isExperienceKey(id)) return { ok: false, code: 'INVALID_EXPERIENCE_KEY', error: 'Missing or invalid id（需要合法经历 id）' }
+  if (!String(thought || '').trim()) return { ok: false, code: 'INVALID_INPUT', error: 'thought cannot be empty.（thought 不能是空的。）' }
   try {
     const safeThought = tooLong('thought', thought, LIMITS.laterThought)
     const safeReason = tooLong('reason', reason, LIMITS.laterReason)
     const feelings = feelingList(feeling, { name: 'feeling', perWord: true })
-    const target = writeTarget(opts)
     // N3：认 id → 追加一条后记，全在同一把目录写锁里（读-算-写不跨锁）
     return withWriteLock(dir, () => {
       const hit = target.backend === 'sqlite' ? resolveIdInStore(dir, String(id)) : resolveId(dir, String(id))
-      if (hit.ambiguous) return { ok: false, error: 'This legacy id is shared by several old experiences: ' + id + '. Use the current id listed by `read` to revise it.（这个旧 id 有好几条旧经历共用：' + id + '。用 read 里列出的当前 id 来改。）' }
-      if (!hit.id) return { ok: false, error: 'Experience not found: ' + id + '. Run `read` or `recall` to check the id.（找不到这条经历：' + id + '。先用 read 或 recall 看一下 id。）' }
+      if (hit.ambiguous) return { ok: false, code: hit.code || 'EXPERIENCE_AMBIGUOUS', error: 'This legacy id is shared by several old experiences: ' + id + '. Use the current id listed by `read` to revise it.（这个旧 id 有好几条旧经历共用：' + id + '。用 read 里列出的当前 id 来改。）' }
+      if (!hit.id) return { ok: false, code: 'EXPERIENCE_NOT_FOUND', error: notFoundMessage(id) }
       if (target.backend === 'file') {
         const row = laterEvents.append(dir, { id: hit.id, thought: safeThought, reason: safeReason, feeling: feelings })
         return { ok: true, id: row.id, at: row.at, ...(feelings.length ? { feeling: feelings } : {}) }
       }
       const row = laterEvents.buildRow({ id: hit.id, thought: safeThought, reason: safeReason, feeling: feelings })
-      appendToStore(dir, { events: [{ kind: 'later', row }], fileWrite: target.dualWrite ? () => laterEvents.appendRow(dir, row) : null })
+      const result = appendToStore(dir, { events: [{ kind: 'later', row }], fileWrite: () => laterEvents.appendRow(dir, row) })
+      if (result.storeStale) return { ok: true, storeStale: true }
       return { ok: true, id: row.id, at: row.at, ...(feelings.length ? { feeling: feelings } : {}) }
-    })
+    }, { missing: () => ({ ok: false, code: 'EXPERIENCE_NOT_FOUND', error: notFoundMessage(id) }) })
   } catch (e) {
-    return { ok: false, error: String(e && e.message ? e.message : e) }
+    return writeFailure(e)
   }
 }
 
@@ -1208,59 +1293,72 @@ export function reviseExperience(dir, { id, thought, reason = '', feeling = [] }
 // 只追加一条状态事件；不改 then.unfinished，也不写成后记
 // 重复同一个选择不写第二条；没关过的事 reopen 是空操作
 export function setUnfinishedState(dir, { id, choice, note = '' } = {}) {
-  if (!String(id || '').trim()) return { ok: false, error: 'Missing id（需要 id）' }
-  if (!unfinishedEvents.CHOICES.has(choice)) return { ok: false, error: 'state must be done / shelved / reopen（state 只能是 done / shelved / reopen）' }
+  if (!isExperienceKey(id)) return { ok: false, code: 'INVALID_EXPERIENCE_KEY', error: 'Missing or invalid id（需要合法经历 id）' }
+  if (!unfinishedEvents.CHOICES.has(choice)) return { ok: false, code: 'INVALID_INPUT', error: 'state must be done / shelved / reopen（state 只能是 done / shelved / reopen）' }
   try {
     // N3：认 id、读那一条、判断、追加，全在同一把目录写锁里——和别的写者 / 擦除串行
     return withWriteLock(dir, () => {
       const target = resolveId(dir, String(id))
-      if (target.ambiguous) return { ok: false, error: 'This legacy id is shared by several old experiences: ' + id + '. Use the current id listed by `read`.（这个旧 id 有好几条旧经历共用：' + id + '。用 read 里列出的当前 id。）' }
-      if (!target.id) return { ok: false, error: 'Experience not found: ' + id + '. Run `read` or `recall` to check the id.（找不到这条经历：' + id + '。先用 read 或 recall 看一下 id。）' }
+      if (target.ambiguous) return { ok: false, code: target.code || 'EXPERIENCE_AMBIGUOUS', error: 'This legacy id is shared by several old experiences: ' + id + '. Use the current id listed by `read`.（这个旧 id 有好几条旧经历共用：' + id + '。用 read 里列出的当前 id。）' }
+      if (!target.id) return { ok: false, code: 'EXPERIENCE_NOT_FOUND', error: notFoundMessage(id) }
       const row = rowsById(dir, target.id)
-      if (!row || !row.then || !row.then.unfinished) return { ok: false, error: 'This experience has no "unfinished" part, so there is nothing to close.（这条经历没有「还没弄完」的内容，不需要结案。）' }
+      if (!row || !row.then || !row.then.unfinished) return { ok: false, code: 'INVALID_INPUT', error: 'This experience has no "unfinished" part, so there is nothing to close.（这条经历没有「还没弄完」的内容，不需要结案。）' }
 
       // 重读、判断、追加都在同一把锁里：两个进程同时提交同一选择，只有一个会写
-      const decided = unfinishedEvents.decide(dir, { id: target.id, choice, note: tooLong('note', note, 200) })
-      if (decided.noop) return { ok: true, id: target.id, at: decided.row ? decided.row.at : '', choice, noop: true }
+      const decided = unfinishedEvents.internals.decide(dir, { id: target.id, keys: [...target.identity.S], choice, note: tooLong('note', note, 200) })
+      if (decided.noop) return { ok: true, choice, noop: true }
       return { ok: true, id: target.id, at: decided.row.at, choice, noop: false }
-    })
+    }, { missing: () => ({ ok: false, code: 'EXPERIENCE_NOT_FOUND', error: notFoundMessage(id) }) })
   } catch (e) {
-    return { ok: false, error: String(e && e.message ? e.message : e) }
+    return writeFailure(e)
   }
 }
 
 // 单条：loadAll 会合并事件，这里绕开全量合并，只给存在性/未完判断用
 function rowsById(dir, id) {
-  const rows = readAll(dir).rows.map(normalize).filter((r) => r && r.then && r.then.text)
-  return rows.find((r) => r.id === id) || rows.find((r) => r.formerId === id) || null
+  const { rows } = identify(dir, { strict: false, strictTombstones: false })
+  return rows.find((r) => r.id === id) || null
 }
 
-// 想起时记一笔：往 recall-events 追加一条事件，不动经历正文
-// 不做存在性检查：孤儿事件在 loadAll 合并时自然被忽略
-// backend='sqlite' 时事件进库（dualWrite 默认还写 JSONL，两边是同一行）
+// 想起时记一笔：往 recall-events 追加一条事件，不动经历正文。
+// ② 2.1：存在性和可见性必须先在目录写锁里解析；隐藏与不存在都是 EXPERIENCE_NOT_FOUND。
+// ③：backend='sqlite' 时同一行先写 JSONL 再写库
 export function markRecalled(dir, id, opts = {}) {
-  if (!String(id || '').trim()) return false
+  const target = writeTarget(opts)
+  if (!isExperienceKey(id)) return false
   try {
-    const target = writeTarget(opts)
     const query = (opts && opts.query) || ''
-    // N3：追加一条想起事件也走目录写锁（它不读，但要和擦除 / 别的写者串行）
     return withWriteLock(dir, () => {
+      const hit = target.backend === 'sqlite' ? resolveIdInStore(dir, String(id)) : resolveId(dir, String(id))
+      if (!hit.id || hit.ambiguous) throw Object.assign(new Error(notFoundMessage(id)), { code: 'EXPERIENCE_NOT_FOUND' })
       if (target.backend === 'file') {
-        recallEvents.append(dir, { id: String(id), query })
+        recallEvents.append(dir, { id: hit.id, query })
         return true
       }
-      const row = recallEvents.buildRow({ id: String(id), query })
-      appendToStore(dir, { events: [{ kind: 'recall', row }], fileWrite: target.dualWrite ? () => recallEvents.appendRow(dir, row) : null })
-      return true
-    })
-  } catch { return false }
+      const row = recallEvents.buildRow({ id: hit.id, query })
+      const result = appendToStore(dir, { events: [{ kind: 'recall', row }], fileWrite: () => recallEvents.appendRow(dir, row) })
+      // JSONL 已经生效时，即使库过期，这一笔也算真的写成。
+      return result.storeStale || result.events === 1
+    }, { missing: () => { throw Object.assign(new Error(notFoundMessage(id)), { code: 'EXPERIENCE_NOT_FOUND' }) } })
+  } catch (error) {
+    if (error?.code === 'EXPERIENCE_NOT_FOUND') throw error
+    return false
+  }
 }
 
 // asOf：看那天的这一条（那之后的后记、选择、想起都不算）；那天还没写下就返回 null
 // 默认视图：现在封存着的，点名也读不到（返回 null）；includeSealed: true + reason 才给（带 sealed 标记）
-export function currentView(dir, id, { asOf = null, backend = 'file', includeSealed = false, reason } = {}) {
+export function currentView(dir, id, opts = {}) {
+  if (wantsFullView(publicViewOptions(opts))) return currentViewOnce(dir, id, opts)
+  return withConsistentRead(dir, () => {
+    if (backendName(opts.backend) === 'file') assertSealStorage(dir)
+    return currentViewOnce(dir, id, opts)
+  })
+}
+
+function currentViewOnce(dir, id, { asOf = null, backend = 'file', includeSealed = false, reason } = {}) {
   const rows = loadAll(dir, { asOf, backend, includeSealed, reason })
-  return rows.find((r) => r.id === id) || rows.find((r) => r.formerId === id) || null
+  return namedRow(dir, id, rows, { backend, includeSealed, reason })
 }
 
 // 相关度 × 重要度：重要的先被想起
@@ -1274,7 +1372,7 @@ export function currentView(dir, id, { asOf = null, backend = 'file', includeSea
 // gate：strict 下用哪套门槛。'cover'（默认，0.17 起）= 至少对上一个词 + 意思至少 70% 被接住；
 //       'legacy' = 0.16 及以前的口径（长查询要 60% 的两字词对上），排序也照旧。宿主想保持旧行为时用
 // backend：读哪个容器（默认 file，见 loadAll）；写路径（mark=true）同样认这个参数，
-// dualWrite=false 时只写库、不碰 JSONL（S4 起）；两边是同一行，读出来一样
+// JSONL 为准；旧的 dualWrite=false 已移除，传入会抛 DUAL_WRITE_REMOVED
 // ranker：'literal'（默认，0.23.0 及以前的行为一个字都没改）或 'hybrid'（BM25 + 字符 n-gram + 小同义词表，
 //         见 hybrid-recall.js）。实验性：指标没显著提升就不切默认，默认仍是字面检索。
 // context：上一轮查询（字符串或数组）。宿主做多轮追问时把上下文一起递进来；字面检索把它拼到查询前面，
@@ -1288,14 +1386,26 @@ export function currentView(dir, id, { asOf = null, backend = 'file', includeSea
 //   一律排在基础命中之后，不许插到已有命中前面；每条带 via，说明"因为哪几条才想到它"。
 //   封存与 asOf 同样生效；补进来的不算"想起"，mark=true 也只给基础命中记一笔。
 export function recall(dir, query, opts = {}) {
-  // 指标：召回延迟、返回条数、后端类型。只记成功返回的那次——抛错由调用方和 doctor 说
+  writeTarget(opts) // 也在纯读召回入口拒绝已删除的 dualWrite:false
   const t0 = process.hrtime.bigint()
-  const hits = recallInner(dir, query, opts)
+  const planned = withConsistentRead(dir, () => recallInner(dir, query, { ...opts, deferMark: true }))
+  const hits = planned && planned.pendingRecallMarks
+    ? commitRecallMarks(dir, planned.pendingRecallMarks)
+    : planned
   metrics.recordRecall({ ms: Number(process.hrtime.bigint() - t0) / 1e6, hits: hits.length, backend: backendName(opts && opts.backend) })
   return hits
 }
 
-function recallInner(dir, query, { limit = 3, minOverlap = 1, mark = false, minRatio = 0.6, mode = 'strict', asOf = null, includeSealed = false, reason, gate = 'cover', backend = 'file', ranker = 'literal', context = null, embed = null, embedKind = null, dualWrite = true, graphExpand = false, onMeasure } = {}) {
+function commitRecallMarks(dir, { found, hits, query, backend }) {
+  const at = new Date().toISOString()
+  const written = new Set()
+  for (const row of found) if (markRecalled(dir, row.id, { backend, query })) written.add(row)
+  return found.map((row) => written.has(row)
+    ? { ...row, recalls: Number(row.recalls || 0) + 1, lastRecalledAt: at }
+    : row).concat(hits.slice(found.length))
+}
+
+function recallInner(dir, query, { limit = 3, minOverlap = 1, mark = false, minRatio = 0.6, mode = 'strict', asOf = null, includeSealed = false, reason, gate = 'cover', backend = 'file', ranker = 'literal', context = null, embed = null, embedKind = null, graphExpand = false, onMeasure, deferMark = false } = {}) {
   if (mark && asOf !== null && asOf !== undefined && asOf !== '') throw new Error('Looking back at an earlier day does not record a recall: mark and asOf cannot be used together.（翻回旧日子时不记「想起」：mark 和 asOf 不能一起用。）')
   if (!['literal', 'hybrid', 'verified', 'embed'].includes(ranker)) {
     if (ranker === null || ranker === undefined) ranker = 'literal'
@@ -1327,12 +1437,9 @@ function recallInner(dir, query, { limit = 3, minOverlap = 1, mark = false, minR
     const found = hybridRank({ rows, query: q0, context: ctxText, limit, verified, passageFallback: !verified, ...(full ? { includeSealed: true } : {}), ...(ranker === 'hybrid' && embed ? { embed } : {}) })
     const hits = withExpand(found)
     if (!mark || !found.length) return hits
-    const at = new Date().toISOString()
-    for (const r of found) {
-      markRecalled(dir, r.id, { backend, dualWrite, query: q0 })
-    }
-    // 只有基础命中算"想起"：扩展补进来的她并没有被问起，记成想起会污染次数
-    return found.map((r) => ({ ...r, recalls: Number(r.recalls || 0) + 1, lastRecalledAt: at })).concat(hits.slice(found.length))
+    const pending = { found, hits, query: q0, backend }
+    if (deferMark) return { pendingRecallMarks: pending }
+    return commitRecallMarks(dir, pending)
   }
 
   // 语义检索（实验）：门禁与 hybrid 同口径，排序用向量；默认桩，不代表语义效果
@@ -1341,11 +1448,9 @@ function recallInner(dir, query, { limit = 3, minOverlap = 1, mark = false, minR
     const found = embedRank({ rows, query: q0, context: ctxText, limit, ...(embed ? { embed } : {}), ...(embedKind ? { embedKind } : {}) })
     const hits = withExpand(found)
     if (!mark || !found.length) return hits
-    const at = new Date().toISOString()
-    for (const r of found) {
-      markRecalled(dir, r.id, { backend, dualWrite, query: q0 })
-    }
-    return found.map((r) => ({ ...r, recalls: Number(r.recalls || 0) + 1, lastRecalledAt: at })).concat(hits.slice(found.length))
+    const pending = { found, hits, query: q0, backend }
+    if (deferMark) return { pendingRecallMarks: pending }
+    return commitRecallMarks(dir, pending)
   }
 
   const q = ctxText ? ctxText + ' ' + q0 : q0
@@ -1404,11 +1509,9 @@ function recallInner(dir, query, { limit = 3, minOverlap = 1, mark = false, minR
 
   // 记完就地 +1，不回读全量；下一次读取自然会对上。
   // 只记基础命中：扩展补进来的不算"想起"（她没被问起，是顺着别的线索想到的）。
-  const at = new Date().toISOString()
-for (const r of found) {
-    markRecalled(dir, r.id, { backend, dualWrite, query: q })
-  }
-  return found.map((r) => ({ ...r, recalls: Number(r.recalls || 0) + 1, lastRecalledAt: at })).concat(picked.slice(found.length))
+  const pending = { found, hits: picked, query: q, backend }
+  if (deferMark) return { pendingRecallMarks: pending }
+  return commitRecallMarks(dir, pending)
 }
 
 const laterDay = (l) => l.day || String(l.at || '').slice(0, 10)
@@ -1564,7 +1667,8 @@ export function renderTwoPart(entry, { now = new Date(), lang = 'zh', excerpt, i
 }
 
 // 给擦除（阶段 4）复用的内部口径：一行原样 → 她的一条经历（含旧格式的 id 推导）
-export const internals = { WEIGHTS, FILE, normalize, legacyId, loadView, identitiesOf, identifyRaw }
+const defaultNewExperienceId = ({ now }) => 'exp_' + now.getTime().toString(36) + Math.random().toString(36).slice(2, 6)
+export const internals = { WEIGHTS, FILE, normalize, legacyId, loadView, identitiesOf, identifyRaw, newExperienceId: defaultNewExperienceId, defaultNewExperienceId }
 // 兼容旧调用：只要一句摘要的地方仍可用
 // 宿主拿用户的原话直接来召回、再自动塞进提示词：默认走 strict 的新口径（cover）。
 // 旧口径（legacy）在同批用例上编造率 27.8%（见 docs/reports/eval.md），自动递回不能默认用它；

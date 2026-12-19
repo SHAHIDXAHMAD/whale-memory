@@ -48,7 +48,7 @@
 | `ops` | 命令行工具和本机服务背后的模块：`/ops/*`、`/storage/*`、`/serve`、`/tombstones`、`/audit`、`/file-lock` | 小版本里可能改，改了一定写进 CHANGELOG |
 | `experimental` | 其余全部 | 随时可能改名、改参数或移走 |
 
-新增入口必须先在 `api-tiers.json` 里标层，`stable` 层的名单只能随本文 0.1 表一起改。
+新增入口必须先在 `api-tiers.json` 里标层，`stable` 层的名单只能随本文 0.1 表一起改。`functions` 表按函数覆盖模块层；原始日志读写、`openBackend`、doctor、admin 都标 `ops`。`ops` 是原始存储与运维接口，不得拿去展示或拼提示词。
 
 （`§0.2-3`）`ops`、`experimental` 两层不在 0.1 的承诺里。要用实验层的入口，请锁定版本。
 
@@ -60,7 +60,7 @@
 ## 一、根原则
 
 1. **记录不可变。**（`§1-1`）一条经历写进去之后，那一行永远不改。改主意、封存、想起次数、没弄完后来怎么样了——全部是**独立事件**，追加到各自的事件文件。
-2. **一条记录可以被整条撤回（`erase`）。**（`§1-2`）撤回后，正文与关联事件一并删除，只保留墓碑：id、撤回时间、原因、删除前内容的哈希。
+2. **一条记录可以被整条撤回（`erase`）。**（`§1-2`）撤回后，正文与关联事件一并删除，只保留墓碑：id、撤回时间、原因、删除前内容的哈希，新墓碑还有撤回那一刻的归属记录（`basis`）。撤回只认当前 id，拿不准归属就整次拒绝、一个字节都不改（见[擦除与审计](https://github.com/firefly1office/whale-memory/blob/main/docs/erase-audit-zh.md)）。
 3. **墓碑不含正文，也不可用于恢复。**（`§1-3`）它只说明"这条存在过、被撤回了"。
 4. **封存不是删除。**（`§1-4`）封存只是"别再主动提起"；数据还在，可以解封。删除是另一件事——单条走 `erase`，整库走 `purge`（见第六节与[擦除与审计](https://github.com/firefly1office/whale-memory/blob/main/docs/erase-audit-zh.md)）。
 
@@ -77,7 +77,7 @@
   unfinished-events.jsonl      没弄完的事后来怎么样了
   unsaid-events.jsonl          没说出口的抽屉（独立空间，永不自动注入）
   imagined-events.jsonl        想象的抽屉（0.40 起、可选；独立空间，永不自动注入；每行带 imagined: true）
-  tombstones.jsonl             撤回墓碑（0.26 起；{v, id, ids, at, reason, actor, hash}，不含正文）
+  tombstones.jsonl             撤回墓碑（0.26 起；{v, id, ids, at, reason, actor, hash}，新墓碑另有 basis {cur, curHeldBy, own, shared}，v 仍为 1；不含正文）
   audit.jsonl                  审计（0.26 起；{at, actor, action, ids, note}，只记 id 与动作；新写的行另带 prev / hash 哈希链）
   fact-events.jsonl            事实键事件（v1.2 起、可选；只在调用 factKey.setFact 时出现）
 ```
@@ -147,11 +147,22 @@
   同一条规则覆盖 `loadAll` / `iterate` / `page` / `currentView`（点名读也一样）/ `readTimeline` / `recall` 及在它上面的召回、
   `renderBook`、`changedSince`、`audit.readRecord`、`unfinishedEvents.readAll` / `latestByExp`、`linkEvents.readAll` / `linksByExp`、
   `factKey.readAll` / `readFacts` / `currentFacts` / `historyOf` / `factsForExp`、`laterEvents.list`、`recallEvents.list`、
-  写前查相近、注入的线索复核、`pendingLegacyEvents`。判断只在一处（`lib/visibility.js`），认的是经历的完整身份
-  （当前 id、能安全认领的旧 id、记录行里自带的旧式 `sealed` 标记）；剥引用按完整身份先剥、再做时间裁剪，
-  所以时间切片外的封存经历也不会以「找不到了」的形式漏出 id。行内旧式 `sealed` 标记两种记录格式（`then` 对象、顶层 `text`）都认。
-  **封存状态按完整身份重放**：一条经历的当前 id 与旧 id 上**最晚**的一次封存 / 解封动作说了算，一次都没有才看行内旧式标记；
-  `setSealed` 判断「已经是这个状态（noop）」用同一口径，所以旧 id 上的封存、行内旧式封存都能用当前 id 解封。
+  写前查相近、注入的线索复核、`pendingLegacyEvents`。判断只在一处（`lib/identity.js` 算，`lib/visibility.js` 用），认的是经历的完整身份；
+  剥引用按完整身份先剥、再做时间裁剪，所以时间切片外的封存经历也不会以「找不到了」的形式漏出 id。行内旧式 `sealed` 标记两种记录格式（`then` 对象、顶层 `text`）都认。
+  **身份（统一身份 ①）**：当前 id 相同的行合成一条经历（重复行都返回，事件挂在这次视图里的第一行上）。每条经历的原始旧 id
+  （v1 行的 `formerId`；没有 id 的旧格式行按时间算出的 0.10 之前旧 id）分三类：
+  **死**——等于某条经历的当前 id，或者墓碑 `basis.curHeldBy` 记下它对这条本来就是死的；
+  **弱**——在墓碑里出现过，或者不止一个物理行用着它（几条共用，或者同一条的重复行）；
+  **强**——其余，只有这一行用着。强旧 id 归这条经历（事件、事实、点名都认）；弱旧 id 说不准归谁，它上面的事件、事实、联想
+  默认一律不出现，用它写入回「有歧义」或「找不到」；死旧 id 不归这条经历。行上的 `formerId` 只在它是强旧 id 时才有。
+  经历键必须是**合法经历键**：非空字符串，不含空白、逗号、全角逗号、竖线（`id`、`formerId`、`then.refs` 元素、事件和墓碑里的键都按这条判）。
+  **封存状态：旧 id 只能挡，不能放**。只有当前 id 上的动作能放出一条经历：当前 id 上最后一个动作是封存，挡；
+  任何一个旧 id（强或弱）最后一个动作是封存、而且比当前 id 上的最后一个动作晚（或当前 id 上没有动作），挡；
+  当前 id 和旧 id 上都没有动作时看行内旧式标记。旧 id 上的解封只抵消这个旧 id 自己先前的封存，放不出任何一条。
+  **撤回过的（retired）**：当前 id 在墓碑里（新墓碑的 `basis.cur` / `basis.own`，旧墓碑的 `id` / `ids`）的经历一律看不见，
+  比如撤回到一半失败留下的行、手工恢复回来的行。墓碑键上的事件，只要这个键现在不属于某条看得见的经历，也不出现。
+  `setSealed` 封存时，当前 id 上最后一个动作已经是封存才是 noop；只靠旧 id 或行内标记挡着的，也在当前 id 上追加一条。
+  解封时，这条经历现在看得见才是 noop；否则在当前 id 上追加解封，追加后就看得见了（retired 的除外）。
   **原始存储接口**（`laterEvents.readAll` / `groupByExp`、`recallEvents.readAll` / `countByExp`）也默认走默认视图；
   它们原样读出的内容含封存经历，只给备份、计坏行、迁移、合并这类内部用途，不得直接用于展示或提示词。
   面向模型和命令行的写入口（写经历的 `refs`、改主意、联想）遇到指向看不见经历的 id（含旧 id），按「找不到」回，不在回执里交出解析后的当前 id。
@@ -185,7 +196,7 @@
 ### 3.4 封存 `setSealed(dir, { id, sealed, note }) → { ok, ... }`
 
 - （`§3.4-1`）**成功**：`{ ok: true, id, sealed, at, noop }`。
-- （`§3.4-2`）重复封存是 `noop: true`，**不报错**。
+- （`§3.4-2`）重复封存是 `noop: true`，**不报错**。「重复」指当前 id 上最后一个动作已经是封存；只靠旧 id 或行内旧式标记挡着的，再封存会在当前 id 上追加一条（§3.2-5）。
 - （`§3.4-3`）**失败**：`{ ok: false, error }`，**不抛异常**（唯一例外是磁盘错误）。
 - （`§3.4-4`）封存**不删除**任何东西。
 
@@ -206,6 +217,10 @@
 | --- | --- | --- |
 | 写入参数非法 | **抛错**（`Error`，消息里带字段名与上限） | §4-1 |
 | 封存 / 解封目标不存在 | **返回** `{ ok: false, error }` | §4-2 |
+| 写函数用旧 id、id 不合法（返回 `{ ok: false }` 的那些） | 返回里带 `code`：找不到 `EXPERIENCE_NOT_FOUND`、几条共用 `EXPERIENCE_AMBIGUOUS`、键不合法 `INVALID_EXPERIENCE_KEY` | §4-2 |
+| 撤回拿不准（旧 id、有共用旧 id、坏行、核不上墓碑、库里归属冲突） | **抛错**，带 `code`（`ERASE_NEEDS_CURRENT_ID`、`ERASE_SHARED_ALIAS`、`ERASE_*_CORRUPT`、`ERASE_RETIRED_UNVERIFIED` 等），一个字节都不改 | §4-2 |
+| 导入拿不准（墓碑证明不了、会放出看不见的、坏事实行） | **抛错**，带 `code`（`IMPORT_TOMBSTONE_UNCERTAIN`、`IMPORT_WOULD_UNSEAL`、`IMPORT_FACTS_CORRUPT`）和条数，目标目录不动 | §4-2 |
+| 墓碑有坏行 | 默认读取**抛错** `TOMBSTONES_CORRUPT` | §4-3 |
 | 读不出来（坏行、权限） | **抛错**，绝不返回空数组冒充"没有" | §4-3 |
 | 并发写 | v1 **不承诺**并发安全；单写者假设见第六节 | §4-4〔非承诺〕 |
 
@@ -348,3 +363,6 @@
   8. 第 2 轮审稿后补的口径：行内旧式标记两种格式都认；封存状态按完整身份重放（旧 id 上的封存、行内封存都能用当前 id 解封）；
      经历文件有坏行时事件、事实的默认读取也拒绝；原始存储接口（后记、想起记录）默认走默认视图；写入口拒收不规范的封存 id；
      面向模型的写入口不在回执里交出封存经历的当前 id；显式读取在业务性提前返回之前确认封存状态。
+  9. 统一身份 ①（取代第 8 条里「封存状态按完整身份重放」那一句）：旧 id 分强、弱、死三类，**旧 id 只能挡、不能放**，
+     只有当前 id 上的动作能放出一条经历；撤回过的（retired）一律看不见；经历键必须是合法经历键；撤回只认当前 id、
+     有共用旧 id 的不撤；导入只剔能证明的、证明不了就拒绝。条文见 §3.2-5、§3.4-2、第四节。

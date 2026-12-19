@@ -3,6 +3,7 @@
 // 封存了的默认不收，只说收了几件、没收几件；asOf 导出"那时的她"写到那天为止的书
 import { loadAll } from './self-experience.js'
 import { wantsFullView } from './visibility.js'
+import { withConsistentRead } from './consistent-read.js'
 import * as chapterEvents from './chapter-events.js'
 import { parseAsOf, dayOf } from './as-of.js'
 
@@ -43,7 +44,13 @@ function entry(r) {
 
 // 默认视图（0.43 起）：现在封存着的不收（翻回那天也一样），也不说没收几件（件数本身就透露了存在）；
 // includeSealed: true + reason：全量视图（以前的行为：收进封存的正文并标出，翻回那天按当时的封存口径）
-export function renderBook(dir, { asOf = null, includeSealed, reason, title = '她的自传', now = new Date() } = {}) {
+export function renderBook(dir, opts = {}) {
+  const full = wantsFullView({ includeSealed: opts.includeSealed, reason: opts.reason })
+  // 书同时读经历和章节；两层读取必须由同一个外壳覆盖，不能拼出两个时刻。
+  return full ? renderBookOnce(dir, opts) : withConsistentRead(dir, () => renderBookOnce(dir, opts))
+}
+
+function renderBookOnce(dir, { asOf = null, includeSealed, reason, title = '她的自传', now = new Date() } = {}) {
   const until = parseAsOf(asOf)
   const full = wantsFullView({ includeSealed, reason })
   // 封存状态不确定时抛错，不返回空书：导出是显式动作，不能拿空文件覆盖上一次成功的书。
@@ -57,7 +64,7 @@ export function renderBook(dir, { asOf = null, includeSealed, reason, title = '�
   // 这条在这本书的那个时刻是封存着的吗？翻回那天时，后来才封存的不算。
   const sealedThen = (r) => Boolean(r && r.sealed) && !(asOfView && r.sealed.afterAsOf)
   const byId = new Map()
-  for (const r of rows) { byId.set(r.id, r); if (r.formerId) byId.set(r.formerId, r) }
+  for (const r of rows) { if (!byId.has(r.id)) byId.set(r.id, r); if (r.formerId && !byId.has(r.formerId)) byId.set(r.formerId, r) }
   // 别的条目指过来的"（一件封存了的事）"：另一头在那时还没封存，就写摘要——
   // 别让联想把当时看得见的正文吞成一句占位（那一条自己仍会标"后来封存"）。
   const visibleThen = (pointer) => {

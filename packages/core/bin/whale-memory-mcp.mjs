@@ -26,7 +26,6 @@ import readline from 'node:readline'
 import { listenHttp, parseAddress, resolveToken } from './mcp-http.mjs'
 import { fileURLToPath } from 'node:url'
 import * as exp from '../lib/self-experience.js'
-import { hiddenAmong, notFoundMessage } from '../lib/visibility.js'
 import { recallWithCandidates } from '../lib/recall-candidates.js'
 import { recallDetail } from '../lib/detail-recall.js'
 import { recallLocal } from '../lib/local-recall.js'
@@ -42,6 +41,7 @@ import * as unsaid from '../lib/unsaid.js'
 import * as imagined from '../lib/imagined.js'
 import { carriesImagined, NOT_AN_EXPERIENCE } from '../lib/imagined-mark.js'
 import { parseAsOf } from '../lib/as-of.js'
+import { writeFailure } from '../lib/write-receipt.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const VERSION = (() => { try { return JSON.parse(fs.readFileSync(path.join(HERE, '..', 'package.json'), 'utf8')).version } catch { return '0.0.0' } })()
@@ -261,11 +261,8 @@ export function buildTools(cfg) {
         const input = {
           text: need(a.text, 'text'), scene: a.scene || '', thought: a.thought || '', feeling: list(a.feeling), unfinished: a.unfinished || '',
           quote: a.quote && a.quote.text ? { text: String(a.quote.text), source: String(a.quote.source || '') } : null,
-          weight: a.weight || 'normal', kind: a.kind || '其它', refs: list(a.refs).join(',')
+          weight: a.weight || 'normal', kind: a.kind || '其它', refs: Array.isArray(a.refs) ? a.refs.slice() : list(a.refs)
         }
-        // 出处指向看不见的经历（封存着的，含用旧 id 指）：按「找不到」拒绝，不借回执把它的当前 id 交回去
-        const hiddenRef = hiddenAmong(M, list(a.refs))[0]
-        if (hiddenRef) throw new Error('refs points to an experience that does not exist: ' + hiddenRef + '. A look-back can only cite experiences already written.（出处里有找不到的经历：' + hiddenRef + '。回想只能引用已经写下的经历。）')
         // 0.42：先看最近有没有记过相近的一条（--similar-check false 时跳过，和以前一样每次直接写）
         const res = exp.addExperienceChecked(M, input, { confirm: a.confirm === true || cfg.similarCheck === false })
         if (!res.written) {
@@ -279,7 +276,7 @@ export function buildTools(cfg) {
           }
         }
         const row = res.row
-        return { ok: true, id: row.id, day: row.day, ...(row.then.refs ? { refs: row.then.refs } : {}) }
+        return { ok: true, id: row.id, at: row.at, ...(row.then.refs ? { refs: row.then.refs } : {}) }
       }
     },
     {
@@ -288,8 +285,6 @@ export function buildTools(cfg) {
       inputSchema: S({ id: str('那条经历的 id'), thought: str('现在的想法'), reason: str('为什么改，可不填'), feeling: strs('现在再想起的感觉，可不填') }, ['id', 'thought']),
       run: (a) => {
         const id = need(a.id, 'id')
-        // 看不见的经历（封存着的，含用旧 id 指）按「找不到」回，不在回执里交出解析后的当前 id
-        if (hiddenAmong(M, [id]).length) return { ok: false, error: notFoundMessage(id) }
         return exp.reviseExperience(M, { id, thought: need(a.thought, 'thought'), reason: a.reason || '', feeling: list(a.feeling).join(',') })
       }
     },
@@ -312,8 +307,6 @@ export function buildTools(cfg) {
       run: (a) => {
         const from = need(a.from, 'from')
         const to = need(a.to, 'to')
-        const hidden = hiddenAmong(M, [from, to])[0]
-        if (hidden) return { ok: false, error: notFoundMessage(hidden) }
         return exp.linkExperiences(M, { from, to, reason: need(a.reason, 'reason') })
       }
     },
@@ -327,7 +320,7 @@ export function buildTools(cfg) {
         else if (a.action === 'rename') res = chapterEvents.rename(M, { id: need(a.id, 'id'), name: need(a.name, 'name') })
         else if (a.action === 'close') res = chapterEvents.close(M, { id: need(a.id, 'id'), to: a.to || '' })
         else throw new Error('action must be open / rename / close（action 只能是 open / rename / close）')
-        return { ok: true, noop: res.noop, ...(res.row ? { chapter: res.row } : {}) }
+        return res
       }
     }
   )
@@ -384,7 +377,11 @@ export function buildTools(cfg) {
       description: 'Find an event by wording and semantic similarity, then verify its source passage.（从词面和向量两路找经历，再核对原文。）',
       inputSchema: S({ query: str('当前问题'), layer: { type: 'string', enum: ['all', ...layers],
         description: 'then searches original thoughts and feelings, later searches subsequent notes, reflective includes both.' }, context: str('上轮话题'), asOf: ASOF }, ['query']),
-      run: a => recallDual(M, need(a.query, 'query'), { ...options, layer: a.layer, context: a.context, asOf: a.asOf })
+      run: a => {
+        // 空查询也先开完整读取门，再由 recallDual 返回空；不能先在 need() 里变成参数错误。
+        if (!String(a.query || '').trim()) exp.loadAll(M)
+        return recallDual(M, need(a.query, 'query'), { ...options, layer: a.layer, context: a.context, asOf: a.asOf })
+      }
     }, {
       name: 'memory_attention', title: '当前回合可以想起的经历或未完事项', annotations: READ,
       description: 'Host turn hook. Call on wake or incoming owner messages with a monotonically increasing turn number. An empty block means stay quiet.（主人私聊来消息或唤醒时由宿主调用，每次传入递增回合号。空结果表示这一轮无需提醒。）',
@@ -470,18 +467,18 @@ export function createServer(cfg) {
       const withHint = (message, count) => message + (message ? ' ' : '') + '（同样的调用已经连续失败 ' + count + ' 次：换个参数，或者停下来别原样重试。This exact call has failed ' + count + ' times in a row: change the arguments or stop retrying.）'
       const success = res => {
         if (res && res.ok === false) {
-          // 工具自己报的失败也算失败；回执格式照旧，只是够次数时多一句提醒和一个 repeatFailures
+          const clean = writeFailure({ code: res.code, message: res.error })
           const count = loop.failed(key())
-          return loop.hint(count) ? pack({ ...res, error: withHint(String(res.error || ''), count), repeatFailures: count }) : pack(res)
+          return loop.hint(count) ? pack({ ...clean, error: withHint(clean.error, count), repeatFailures: count }) : pack(clean)
         }
         loop.reset()
         return pack(res)
       }
       const failure = e => {
-        const message = String(e && e.message ? e.message : e)
+        const clean = writeFailure(e)
         const count = loop.failed(key())
-        if (loop.hint(count)) return pack({ ok: false, error: withHint(message, count), repeatFailures: count })
-        return ok(id, { content: [{ type: 'text', text: JSON.stringify({ ok: false, error: message }) }], structuredContent: { ok: false, error: message }, isError: true })
+        if (loop.hint(count)) return pack({ ...clean, error: withHint(clean.error, count), repeatFailures: count })
+        return pack(clean)
       }
       try {
         const res = tool.run(args)

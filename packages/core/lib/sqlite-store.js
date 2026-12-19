@@ -14,7 +14,8 @@ import * as recallEvents from './recall-events.js'
 import * as unfinishedEvents from './unfinished-events.js'
 import * as linkEvents from './link-events.js'
 import * as chapterEvents from './chapter-events.js'
-import { isImaginedRow } from './imagined-mark.js'
+import { classifyRow } from './identity.js'
+import { sourceVersions as versionsOf } from './file-version.js'
 
 export const DB_FILE = 'memory.sqlite'
 export const RECORDS_FILE = 'self-experience.jsonl'
@@ -105,28 +106,36 @@ function createTables(db) {
     json TEXT NOT NULL
   )`)
   db.exec('CREATE INDEX IF NOT EXISTS idx_events_kind_exp ON events(kind, exp_id)')
-  // 迁移时每个源文件的字节数：读的时候拿来判断 JSONL 在迁移之后有没有又被写过
+  // 迁移时每个源文件的完整版本键：只记字节数的旧 sources 一律判过期。
   db.exec(`CREATE TABLE IF NOT EXISTS sources (
     file TEXT PRIMARY KEY,
     size INTEGER NOT NULL,
+    version TEXT,
     migrated_at TEXT NOT NULL
   )`)
+  ensureSourceVersionColumn(db)
+}
+
+export function ensureSourceVersionColumn(db) {
+  const columns = db.prepare('PRAGMA table_info(sources)').all().map((row) => row.name)
+  if (columns.length && !columns.includes('version')) db.exec('ALTER TABLE sources ADD COLUMN version TEXT')
 }
 
 /**
  * 打开库。create=false 时库不存在就返回 null（读路径不许顺手建出一个空库）。
+ * readOnly=true 用 SQLite 的只读连接；写路径必须显式传 false。
  * 先取 node:sqlite 再看文件：拿不到 node:sqlite 时，不管库在不在都报错。
  */
-export function openDatabase(dir, { create = false } = {}) {
-  return openDatabaseFile(path.join(dir, DB_FILE), { create })
+export function openDatabase(dir, { create = false, readOnly = false } = {}) {
+  return openDatabaseFile(path.join(dir, DB_FILE), { create, readOnly })
 }
 
 /** 同上，但直接给库文件路径（迁移先建在临时文件名上，对拍通过再改名）。建表失败时句柄当场关掉，不漏。 */
-export function openDatabaseFile(file, { create = false } = {}) {
+export function openDatabaseFile(file, { create = false, readOnly = false } = {}) {
   const { DatabaseSync } = loadSqlite()
   if (!create && !fs.existsSync(file)) return null
   if (create) fs.mkdirSync(path.dirname(file), { recursive: true })
-  const db = new DatabaseSync(file)
+  const db = new DatabaseSync(file, { readOnly: Boolean(readOnly && !create) })
   // 另一个进程正拿着写锁时等一会儿，而不是立刻抛原始的 "database is locked"（S4 复审抓到的）。
   // N3 把等待放到 5 秒（原来是 3 秒），并在 beginImmediate() 里再加有限次重试。
   // 契约仍不承诺多写者：这里只是把"两次写入撞上"从难看的原文错误变成"最多等一会儿"。
@@ -215,20 +224,31 @@ export function recordExists(db, id) {
   return Boolean(db.prepare('SELECT 1 AS ok FROM records WHERE id = ?').get(String(id)))
 }
 
-export function writeSources(db, sizes, at = new Date().toISOString()) {
-  const stmt = db.prepare('INSERT OR REPLACE INTO sources (file, size, migrated_at) VALUES (?, ?, ?)')
-  for (const [file, size] of Object.entries(sizes)) stmt.run(file, Number(size) || 0, at)
+export function writeSources(db, versions, at = new Date().toISOString()) {
+  ensureSourceVersionColumn(db)
+  const stmt = db.prepare('INSERT OR REPLACE INTO sources (file, size, version, migrated_at) VALUES (?, ?, ?, ?)')
+  for (const [file, version] of Object.entries(versions)) {
+    const key = String(version)
+    const size = key === 'missing' ? 0 : Number(key.split(':')[2])
+    stmt.run(file, Number.isFinite(size) ? size : -1, key, at)
+  }
+}
+
+export function invalidateSources(db) {
+  ensureSourceVersionColumn(db)
+  const st = db.prepare('INSERT OR REPLACE INTO sources (file, size, version, migrated_at) VALUES (?, ?, ?, ?)')
+  const at = new Date().toISOString()
+  for (const name of SOURCE_FILES) st.run(name, STALE_SIZE, 'stale', at)
 }
 
 // ---------------------------------------------------------------- 同步写入（阶段 5 · S4：写路径切 sqlite）
 //
 // 读早就能走 sqlite，写原来只在 JSONL 上——库一旦落后于 JSONL，读路径就报 STORAGE_STALE。
 // 这一节把写也接上，规矩和读一样：宁可报错，不许把"库缺了旧行"洗成"库是新的"。
-//   · 一次写入 = 一个事务：记录 / 事件 / 文件副作用 / sources 刷新全在里面，失败整组回滚；
+//   · 库内写入与 sources 刷新在同一个事务里；JSONL 先写，库写失败时 JSONL 保留并回 storeStale；
 //   · 进来先对账（checkFresh）：库和 JSONL 对不上就拒绝，让调用方重新迁移，而不是往上叠；
-//   · 双写时 JSONL 在事务里写（appendToStore 的 fileWrite）：崩在"写了 JSONL、还没提交"之间，
-//     库里没有这一行、sources 也没刷新 → 读路径 fail closed，重新迁移即可，不会读出半条；
-//   · 独写（不进 JSONL）时 JSONL 不动，sources 刷成同一批字节数（等于没变），读路径照样对得上。
+//   · 崩在"写了 JSONL、还没提交"之间，库里没有这一行、sources 也没刷新 →
+//     读路径 fail closed，重新迁移即可，不会读出半条。
 
 function storeNotMigrated() {
   return coded('这个目录还没有 ' + DB_FILE + '：先用 tools/migrate-storage.mjs 迁移，或者继续用 file 后端（不会替你建一个空库，也不会静默退回 file）。（store is not migrated）', 'STORAGE_NOT_MIGRATED')
@@ -253,25 +273,32 @@ function assertStoreReady(db, dir) {
  * @param {{ record?: object|null, events?: {kind: string, row: object}[], fileWrite?: null|(() => void) }} writes
  *   record    要插的记录（原样整行 JSON）；null 表示这次不写记录
  *   events    要插的事件（kind 见 EVENT_KINDS；同一层事务里逐一校验）
- *   fileWrite 双写时把同一批东西追加进 JSONL。在事务里、sources 刷新之前跑；抛了就整组回滚
- * @param {{ refreshSources?: boolean }} opts 默认刷新（双写与独写都刷；独写时字节数不变）
- * @returns {{ record: boolean, events: number }}
+ *   fileWrite 先把同一批东西追加进 JSONL，再写库；库失败不回滚 JSONL，返回 storeStale
+ * @param {{ refreshSources?: boolean }} opts 默认刷新
+ * @returns {{ record: boolean, events: number, storeStale: boolean }}
  */
 export function appendToStore(dir, { record = null, events = [], fileWrite = null } = {}, { refreshSources = true } = {}) {
-  const db = openDatabase(dir)
+  const db = openDatabase(dir, { readOnly: false })
   if (!db) throw storeNotMigrated()
+  let fileWritten = false
   try {
     beginImmediate(db)
     try {
+      // 先在事务里核旧 sources；过期时连 JSONL 都不能写。
       assertStoreReady(db, dir)
+      // JSONL 为准：先落 JSONL，再写库。库失败后回滚库，旧 sources 会让它保持过期。
+      if (typeof fileWrite === 'function') {
+        fileWrite()
+        fileWritten = true
+      }
       if (record) insertRecord(db, record)
       for (const e of events || []) insertEvent(db, e && e.kind, e && e.row)
-      if (typeof fileWrite === 'function') fileWrite()
-      if (refreshSources) writeSources(db, sourceSizes(dir))
+      if (refreshSources) writeSources(db, sourceVersions(dir))
       db.exec('COMMIT')
-      return { record: Boolean(record), events: (events || []).length }
+      return { record: Boolean(record), events: (events || []).length, storeStale: false }
     } catch (error) {
       try { db.exec('ROLLBACK') } catch { }
+      if (fileWritten) return { record: false, events: 0, storeStale: true, cause: error }
       throw error
     }
   } finally {
@@ -284,7 +311,7 @@ export function appendToStore(dir, { record = null, events = [], fileWrite = nul
  * 给写路径做"这条经历在不在""上次封存动作是什么"这类判断用——和写用同一套口径。
  */
 export function readFromStore(dir, fn) {
-  const db = openDatabase(dir)
+  const db = openDatabase(dir, { readOnly: true })
   if (!db) throw storeNotMigrated()
   try {
     db.exec('BEGIN')
@@ -307,35 +334,6 @@ export function recordOfStore(db, id) {
   const row = db.prepare('SELECT json FROM records WHERE id = ?').get(String(id))
   if (!row) return null
   try { return JSON.parse(row.json) } catch { return null }
-}
-
-/** 0.10 之前的旧 id 认领表：formerId → [当前 id...]（写路径认旧 id 用） */
-export function legacyOwnersOfStore(db) {
-  const owners = new Map()
-  for (const r of db.prepare('SELECT json FROM records ORDER BY rowid').all()) {
-    let row
-    try { row = JSON.parse(r.json) } catch { continue }
-    const former = row && row.formerId ? String(row.formerId) : ''
-    if (!former) continue
-    const list = owners.get(former)
-    if (list) list.push(String(row.id))
-    else owners.set(former, [String(row.id)])
-  }
-  return owners
-}
-
-/** 这条经历在库里的最后一次封存动作：{ action:'seal'|'unseal'|'', at, day, note, bad }。bad>0 表示封存事件有坏行。 */
-export function lastSealOfStore(db, id) {
-  const { rows, bad } = readEvents(db, 'seal')
-  const mine = rows.filter((r) => String(r.id) === String(id))
-  const last = mine[mine.length - 1] || null
-  return {
-    action: last ? String(last.action) : '',
-    at: last ? String(last.at || '') : '',
-    day: last ? String(last.day || '') : '',
-    note: last ? String(last.note || '') : '',
-    bad
-  }
 }
 
 /**
@@ -362,7 +360,7 @@ function withEraseLookup(dir, empty, fn) {
   if (!statDatabase(dir)) return empty
   let db
   try {
-    db = openDatabase(dir)
+    db = openDatabase(dir, { readOnly: true })
   } catch (error) {
     throw coded(DB_FILE + ' 查不了（' + String(error && error.message ? error.message : error) + '）：没法确认归属，这次撤回不做。', 'ERASE_STORE_UNREADABLE')
   }
@@ -377,6 +375,10 @@ function withEraseLookup(dir, empty, fn) {
 // ---------------------------------------------------------------- 读
 
 /** 源文件现在的字节数；不存在算 0。读不出来（权限、是目录）就抛。 */
+export function sourceVersions(dir) {
+  return versionsOf(dir, SOURCE_FILES)
+}
+
 export function sourceSizes(dir) {
   const out = {}
   for (const name of SOURCE_FILES) {
@@ -393,7 +395,7 @@ export function sourceSizes(dir) {
 }
 
 // 经历记录：想象抽屉的行（imagined: true）不是经历，算不合格（0.40，见 imagined-mark.js）
-const notImagined = (r) => !isImaginedRow(r)
+const notImagined = (r) => classifyRow(r).ok
 
 // 一列 json 文本 → { rows, bad }：解析不了或不合格的算坏行（和读 JSONL 时同一条判据）
 function parseColumn(texts, valid = null) {
@@ -426,9 +428,9 @@ function emptySnapshot() {
  *   · 库本身读不出来                              → STORAGE_UNREADABLE
  * 目录里既没有库、也没有任何 JSONL 数据：如实返回空。
  */
-export function readSnapshot(dir) {
+export function readSnapshot(dir, { checkFresh: checkFreshness = true } = {}) {
   let db
-  try { db = openDatabase(dir) } catch (error) {
+  try { db = openDatabase(dir, { readOnly: true }) } catch (error) {
     if (error && error.code === 'SQLITE_UNAVAILABLE') throw error
     throw unreadable(error)
   }
@@ -440,17 +442,18 @@ export function readSnapshot(dir) {
     return emptySnapshot()
   }
   try {
-    let tables
-    try { tables = tablesOf(db) } catch (error) { throw unreadable(error) }
-    if (!tables.has('records') || !tables.has('events')) {
-      throw coded(DB_FILE + ' 缺表（' + ['records', 'events'].filter((t) => !tables.has(t)).join('、') + '）：多半是阶段 1 早期只搬了记录的库。移走它重新迁移，否则记录在库里、事件不在，读一半就断。', 'STORAGE_INCOMPLETE')
-    }
-    checkFresh(db, dir, tables.has('sources'))
     let recordTexts
     let eventRows
     try {
+      // 新鲜度、记录和事件必须在同一个读事务里，原始库写入不能插进核对与读取之间。
       db.exec('BEGIN')
       try {
+        let tables
+        try { tables = tablesOf(db) } catch (error) { throw unreadable(error) }
+        if (!tables.has('records') || !tables.has('events')) {
+          throw coded(DB_FILE + ' 缺表（' + ['records', 'events'].filter((t) => !tables.has(t)).join('、') + '）：多半是阶段 1 早期只搬了记录的库。移走它重新迁移，否则记录在库里、事件不在，读一半就断。', 'STORAGE_INCOMPLETE')
+        }
+        if (checkFreshness) checkFresh(db, dir, tables.has('sources'))
         recordTexts = db.prepare('SELECT json FROM records ORDER BY rowid').all().map((r) => r.json)
         eventRows = db.prepare('SELECT kind, json FROM events ORDER BY seq').all()
         db.exec('COMMIT')
@@ -458,7 +461,10 @@ export function readSnapshot(dir) {
         try { db.exec('ROLLBACK') } catch { }
         throw error
       }
-    } catch (error) { throw unreadable(error) }
+    } catch (error) {
+      if (error && (error.code === 'STORAGE_STALE' || error.code === 'STORAGE_INCOMPLETE')) throw error
+      throw unreadable(error)
+    }
     const snap = emptySnapshot()
     snap.records = parseColumn(recordTexts, notImagined)
     const texts = {}
@@ -483,12 +489,17 @@ function unreadable(cause) {
 function checkFresh(db, dir, hasSources) {
   const recorded = new Map()
   if (hasSources) {
-    for (const r of db.prepare('SELECT file, size FROM sources').all()) recorded.set(r.file, Number(r.size))
+    let rows
+    try { rows = db.prepare('SELECT file, version FROM sources').all() } catch {
+      // 旧表只有 file/size/migrated_at：不能凭字节数认定新鲜。
+      throw coded('memory.sqlite 的 sources 只有旧字节数，没有文件版本键，按过期处理。请先无损重签或重新迁移。（STORAGE_STALE）', 'STORAGE_STALE', { files: [...SOURCE_FILES] })
+    }
+    for (const r of rows) recorded.set(r.file, r.version)
   }
-  const now = sourceSizes(dir)
-  const changed = SOURCE_FILES.filter((name) => now[name] !== (recorded.get(name) ?? 0))
+  const now = sourceVersions(dir)
+  const changed = SOURCE_FILES.filter((name) => typeof recorded.get(name) !== 'string' || now[name] !== recorded.get(name))
   if (changed.length) {
-    throw coded('memory.sqlite 和目录里的 JSONL 对不上：' + changed.join('、') + ' 在迁移之后变了（写路径还在 JSONL 上）。sqlite 读出来会少东西，所以拒绝；重新迁移，或继续用 file 后端。', 'STORAGE_STALE', { files: changed })
+    throw coded('memory.sqlite 和目录里的 JSONL 对不上：' + changed.join('、') + ' 的文件版本键变了。sqlite 读出来会少东西，所以拒绝；重新迁移、无损重签，或继续用 file 后端。', 'STORAGE_STALE', { files: changed })
   }
 }
 
@@ -533,13 +544,29 @@ function statDatabase(dir) {
   return st
 }
 
+/** 撤回回滚后：库事务已回滚、JSONL 已恢复原内容，只刷新原子改名带来的新文件身份。 */
+export function refreshStoreSources(dir) {
+  const db = openDatabase(dir, { readOnly: false })
+  if (!db) return
+  try {
+    beginImmediate(db)
+    try {
+      writeSources(db, sourceVersions(dir))
+      db.exec('COMMIT')
+    } catch (error) {
+      try { db.exec('ROLLBACK') } catch { }
+      throw error
+    }
+  } finally { try { db.close() } catch { } }
+}
+
 /** 擦除前的体检：库不存在 = { present:false }；存在但打不开/不全/0 字节 = 抛；过期 = fresh:false。 */
 export function eraseReadiness(dir) {
   // 没有库就不碰 node:sqlite：Node 20 上擦一个只用 file 后端的目录必须照常能跑
   if (!statDatabase(dir)) return { present: false, fresh: false }
   let db
   try {
-    db = openDatabase(dir)
+    db = openDatabase(dir, { readOnly: true })
   } catch (error) {
     if (error && error.code === 'SQLITE_UNAVAILABLE') throw error
     throw unreadable(error)
@@ -569,11 +596,6 @@ export function eraseReadiness(dir) {
 // 过期库擦完之后必须继续过期：把 sources 全都写成 -1 这个不可能等于真实字节数的哨兵。
 // 只靠"不刷新"不够——JSONL 删小之后可能恰好缩回迁移时记的字节数，checkFresh 就会误判成"对得上"。
 const STALE_SIZE = -1
-function invalidateSources(db) {
-  const st = db.prepare('INSERT OR REPLACE INTO sources (file, size, migrated_at) VALUES (?, ?, ?)')
-  const at = new Date().toISOString()
-  for (const name of SOURCE_FILES) st.run(name, STALE_SIZE, at)
-}
 
 // 库里的事件种类 → 指向经历的字段。exp_id 是写入时按同一字段算出来的索引（later/recall/unfinished 是 id，link 是 from）。
 export const STORE_EVENT_OWNERS = Object.freeze({ later: ['id'], recall: ['id'], unfinished: ['id'], link: ['from', 'to'] })
@@ -609,10 +631,59 @@ export function judgeStoreEvent(kind, expId, json, keys) {
  *   recordIds：要删的经历记录的主键（这条经历自己的当前 id）；不给就按 ids 全部当主键删（老行为）。
  *   aliasIds：这条经历的旧 id，只用来删挂在上面的事件；库里要是有记录拿它当主键，说明它也是别人的 id，整次拒绝。
  */
+// 撤回会碰到的库内归属冲突（只读）：
+// - 事件的索引（exp_id）和内容（json 里的 id / from / to）指向的经历对不上、又牵涉到要删的 id（判据和导入共用 judgeStoreEvent）；
+// - 记录主键和内容里的 id 对不上、又牵涉到要删的经历；
+// - 这条经历的旧 id 被库里另一条记录当主键用着。
+function storeConflictsIn(db, wanted, recordIds, aliasIds) {
+  const want = new Set(wanted)
+  let conflicts = 0
+  const dropSeqs = []
+  for (const row of db.prepare("SELECT seq, kind, exp_id, json FROM events WHERE kind IN ('later', 'recall', 'unfinished', 'link')").all()) {
+    const verdict = judgeStoreEvent(row.kind, row.exp_id, row.json, want)
+    if (verdict === 'conflict') conflicts += 1
+    else if (verdict === 'drop') dropSeqs.push(row.seq)
+  }
+  const recIds = new Set((Array.isArray(recordIds) ? recordIds : wanted).map(String))
+  const aliases = new Set((Array.isArray(aliasIds) ? aliasIds : []).map(String))
+  let recConflicts = 0
+  let aliasTaken = 0
+  for (const row of db.prepare('SELECT id, json FROM records').all()) {
+    let body = null
+    try { body = JSON.parse(row.json) } catch { body = null }
+    const pk = String(row.id)
+    const inner = body && body.id !== undefined && body.id !== null ? String(body.id) : ''
+    if (pk !== inner && (recIds.has(pk) || recIds.has(inner))) recConflicts += 1
+    if (aliases.has(pk)) aliasTaken += 1
+  }
+  return { conflicts, dropSeqs, recIds, recConflicts, aliasTaken }
+}
+
+function throwStoreConflicts({ conflicts, recConflicts, aliasTaken }) {
+  if (conflicts) {
+    throw coded(DB_FILE + ' 里有 ' + conflicts + ' 行事件的索引和内容指向的经历对不上，又牵涉到要撤回的经历：分不清归属，这次撤回不做（库和文件都没改）。先导出库里的内容核对，再重新迁移。', 'ERASE_STORE_INDEX_CONFLICT')
+  }
+  if (recConflicts || aliasTaken) {
+    throw coded(DB_FILE + ' 里' + (recConflicts ? '有 ' + recConflicts + ' 条记录的主键和内容里的 id 对不上' : '') + (recConflicts && aliasTaken ? '，' : '') + (aliasTaken ? '这条经历的旧 id 被另外 ' + aliasTaken + ' 条记录当主键用着' : '') + '：分不清归属，这次撤回不做（库和文件都没改）。', 'ERASE_STORE_RECORD_CONFLICT')
+  }
+}
+
+/**
+ * 写墓碑之前的预检（代码审3-应改2）：能事先看出来的库内归属冲突，在动任何文件之前就抛出，
+ * 码和 eraseFromStore 里的一样。没有库返回 false；打不开、查不了按 withEraseLookup 的规矩抛错。
+ */
+export function eraseStoreConflicts(dir, ids, { recordIds = null, aliasIds = [] } = {}) {
+  const wanted = [...new Set((Array.isArray(ids) ? ids : []).map(String).filter(Boolean))]
+  const found = withEraseLookup(dir, null, (db) => storeConflictsIn(db, wanted, recordIds, aliasIds))
+  if (!found) return false
+  throwStoreConflicts(found)
+  return true
+}
+
 export function eraseFromStore(dir, ids, { refreshSources = false, recordIds = null, aliasIds = [] } = {}) {
   if (!statDatabase(dir)) return { present: false, records: 0, events: 0 }
   const wanted = [...new Set((Array.isArray(ids) ? ids : []).map(String).filter(Boolean))]
-  const db = openDatabase(dir)
+  const db = openDatabase(dir, { readOnly: false })
   if (!db) return { present: false, records: 0, events: 0 }
   try {
     let records = 0
@@ -621,44 +692,19 @@ export function eraseFromStore(dir, ids, { refreshSources = false, recordIds = n
     db.exec('PRAGMA secure_delete = ON')
     beginImmediate(db)
     try {
-      // 先核对：事件的索引（exp_id）和内容（json 里的 id / from / to）指向的经历对不上、又牵涉到要删的 id，
-      // 按索引删就可能删掉别人的后记（第四轮复核实测）。不猜，整次拒绝；事务回滚，撤回那边会把 JSONL 也放回去。
-      // 判据和导入共用 judgeStoreEvent。seal 留着（封存状态不是正文）；章节的 exp_id 存的是章节 id，不在判据里。
-      const want = new Set(wanted)
-      let conflicts = 0
-      const dropSeqs = []
-      for (const row of db.prepare("SELECT seq, kind, exp_id, json FROM events WHERE kind IN ('later', 'recall', 'unfinished', 'link')").all()) {
-        const verdict = judgeStoreEvent(row.kind, row.exp_id, row.json, want)
-        if (verdict === 'conflict') conflicts += 1
-        else if (verdict === 'drop') dropSeqs.push(row.seq)
-      }
-      if (conflicts) {
-        throw coded(DB_FILE + ' 里有 ' + conflicts + ' 行事件的索引和内容指向的经历对不上，又牵涉到要撤回的经历：分不清归属，这次撤回不做（库和文件都没改）。先导出库里的内容核对，再重新迁移。', 'ERASE_STORE_INDEX_CONFLICT')
-      }
-      // 记录：主键和内容里的 id 对不上、又牵涉到要删的经历，按主键删就可能删掉别人的正文；
-      // 这条经历的旧 id 被库里另一条记录当主键用着，按旧 id 删事件也会删到别人头上。都分不清，整次拒绝。
-      const recIds = new Set((Array.isArray(recordIds) ? recordIds : wanted).map(String))
-      const aliases = new Set((Array.isArray(aliasIds) ? aliasIds : []).map(String))
-      let recConflicts = 0
-      let aliasTaken = 0
-      for (const row of db.prepare('SELECT id, json FROM records').all()) {
-        let body = null
-        try { body = JSON.parse(row.json) } catch { body = null }
-        const pk = String(row.id)
-        const inner = body && body.id !== undefined && body.id !== null ? String(body.id) : ''
-        if (pk !== inner && (recIds.has(pk) || recIds.has(inner))) recConflicts += 1
-        if (aliases.has(pk)) aliasTaken += 1
-      }
-      if (recConflicts || aliasTaken) {
-        throw coded(DB_FILE + ' 里' + (recConflicts ? '有 ' + recConflicts + ' 条记录的主键和内容里的 id 对不上' : '') + (recConflicts && aliasTaken ? '，' : '') + (aliasTaken ? '这条经历的旧 id 被另外 ' + aliasTaken + ' 条记录当主键用着' : '') + '：分不清归属，这次撤回不做（库和文件都没改）。', 'ERASE_STORE_RECORD_CONFLICT')
-      }
+      // 先核对（和写墓碑之前的预检 eraseStoreConflicts 同一份判据）：事件索引和内容对不上、
+      // 记录主键和内容 id 对不上、旧 id 被别的记录当主键用着，都分不清归属，整次拒绝；事务回滚。
+      const found = storeConflictsIn(db, wanted, recordIds, aliasIds)
+      throwStoreConflicts(found)
+      const recIds = found.recIds
+      const dropSeqs = found.dropSeqs
       const delRecord = db.prepare('DELETE FROM records WHERE id = ?')
       for (const id of recIds) records += Number(delRecord.run(id).changes || 0)
       // 事件：上面判成 drop 的（后记、想起、没弄完按 id，联想按两头），按行号删。
       // 以前按「不是 seal 就按 exp_id 删」，经历 id 恰好和某个章节 id 同名时会把章节删掉（第三轮复核实测）。
       const delSeq = db.prepare('DELETE FROM events WHERE seq = ?')
       for (const seq of dropSeqs) events += Number(delSeq.run(seq).changes || 0)
-      if (refreshSources) writeSources(db, sourceSizes(dir))
+      if (refreshSources) writeSources(db, sourceVersions(dir))
       else invalidateSources(db)
       db.exec('COMMIT')
     } catch (error) {

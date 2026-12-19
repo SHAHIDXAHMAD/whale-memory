@@ -1,5 +1,4 @@
-import fs from 'node:fs'
-import { selfExperience, sealEvents } from '../../packages/core/index.js'
+import { selfExperience } from '../../packages/core/index.js'
 
 // A host chooses a single-owner store and supplies a model callback. Only the
 // selected event and its visible notes can leave this adapter.
@@ -119,18 +118,7 @@ function selectedExperience(dir, id, asOf) {
   let row
   try { row = selfExperience.currentView(dir, id, { asOf }) } catch { return null }
   if (!row || row.sealed || row.author !== 'self' || row.source !== 'own-time') return null
-  let ledger
-  try { ledger = fs.readFileSync(sealEvents.eventsFile(dir), 'utf8') }
-  catch (err) { return err.code === 'ENOENT' ? row : null }
-  const last = new Map()
-  for (const line of ledger.split('\n')) {
-    if (!line.trim()) continue
-    let event
-    try { event = JSON.parse(line) } catch { return null }
-    if (typeof event?.id !== 'string' || !event.id.trim() || !sealEvents.ACTIONS.has(event.action) || !Number.isFinite(Date.parse(event.at))) return null
-    if (event.id === row.id || event.id === row.formerId) last.set(event.id, event.action)
-  }
-  return [...last.values()].includes('seal') ? null : row
+  return row
 }
 
 // Local owner only. The host supplies the authorization and directory, never

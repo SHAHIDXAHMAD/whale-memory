@@ -23,7 +23,7 @@
 | --- | --- | --- |
 | `records` | `id` 主键、`day`（索引）、`at`、`json` | 经历，一条一行；`json` 就是 JSONL 里那一行 |
 | `events` | `seq` 自增主键、`kind`、`exp_id`、`at`、`json`；索引 `(kind, exp_id)` | 六类事件，`seq` 是追加顺序；`json` 是原来那一行，形状不变 |
-| `sources` | `file` 主键、`size`、`migrated_at` | 迁移时每个源 JSONL 的字节数，读库时拿来判断过没过期 |
+| `sources` | `file` 主键、`size`、`version`、`migrated_at` | 每个源 JSONL 的完整版本键，读库时拿来判断过没过期；只有字节数的旧记录按过期处理 |
 
 `kind` 与原文件一一对应：
 
@@ -78,37 +78,55 @@ recall(dir, '海边', { backend: 'sqlite', limit: 3 })
 | 拿不到 `node:sqlite` | `SQLITE_UNAVAILABLE` |
 | 没有 `memory.sqlite`，但目录里有 JSONL 数据（没迁移过） | `STORAGE_NOT_MIGRATED` |
 | 库里表不全（只有 `records` 表的老库） | `STORAGE_INCOMPLETE` |
-| 迁移之后 JSONL 又被写过（任何一个源文件字节数对不上） | `STORAGE_STALE` |
+| 迁移之后 JSONL 又被写过、换过，或旧 `sources` 只有字节数 | `STORAGE_STALE` |
 | 库本身读不出来 | `STORAGE_UNREADABLE` |
 | 封存事件有坏行（和 file 一样） | `SEAL_EVENTS_CORRUPT` |
 
-目录里既没有库、也没有任何 JSONL 数据时，如实返回空数组。读路径不会顺手建库。
+目录里既没有库、也没有任何 JSONL 数据时，如实返回空数组。读路径不会顺手建库。sqlite 的新鲜度核对、读记录、读事件在同一个只读事务里完成。
+
+### 默认展示的一致读
+
+`loadAll`、事件、事实、召回、醒来、书、分层视图等默认展示读取，在读前、读后核 `self-experience.jsonl`、`tombstones.jsonl`、`seal-events.jsonl` 的完整版本键。变化就整次重算一次，再变抛 `MEMORY_CHANGED`。经历文件同一个 ino 真正变长算追加，不算变化；同长度原地改写、换文件、变短，以及墓碑或封存日志变化，都要重算或报错。
+
+想起事件在核验通过后才提交，重试不会重复记。`active-memory` 的轮次状态也一样；模型请求这类有副作用的计算不自动重试，发现变化就放弃本次提交。分页交出页面前会复核；`iterate` 每次 `next()` 前复核，file 和 sqlite 都一样。
+
+版本键是 bigint stat 的 `dev:ino:size:mtimeNs:ctimeNs`，文件不存在是 `missing`。分页索引、想起计数和 sqlite 的 `sources` 共用这一套；缓存交给调用方的是复制件。
 
 ## 写：`backend` 选项
 
 下面四个写动作也认 `backend`：
 
 ```js
-addExperience(dir, { text: '海边' }, { backend: 'sqlite' })                     // 默认双写：JSONL + 库
-addExperience(dir, { text: '海边' }, { backend: 'sqlite', dualWrite: false })   // 只写库，JSONL 不动
+addExperience(dir, { text: '海边' }, { backend: 'sqlite' })   // 同一行先写 JSONL，再写库
 reviseExperience(dir, { id, thought }, { backend: 'sqlite' })
 setSealed(dir, { id, sealed: true }, { backend: 'sqlite' })
 markRecalled(dir, id, { backend: 'sqlite', query: '码头' })
 recall(dir, '码头', { backend: 'sqlite', mark: true })                          // sqlite 下也可以 mark
 ```
 
-- **默认双写。** 先造出一行，JSONL 和库各存这同一行，所以两边读出来逐字段相同。
-- **一次写入一个事务。** 记录、事件、JSONL 追加、`sources` 刷新在同一个事务里，任何一步失败整组回滚。
-- **先对账再写。** 库没迁移、表不全、JSONL 迁移后又变过，都直接拒绝（`STORAGE_NOT_MIGRATED`、`STORAGE_INCOMPLETE`、`STORAGE_STALE`）。
+- **JSONL 为准。** 先写 JSONL，再写库。库写失败时 JSONL 已经生效，回 `{ ok: true, storeStale: true }`（新增经历的回执是在原行上带 `storeStale: true`）；库按过期处理，重新迁移前拒绝 sqlite 读取。
+- **`dualWrite: false` 已删除。** 写入口和 `recall` 一收到这个选项就抛 `DUAL_WRITE_REMOVED`，一个字节都不写。
+- **库内写入是一个事务。** 记录、事件和 `sources` 刷新一起提交；这不回滚已经写成的 JSONL。
+- **先对账再写。** 库没迁移、表不全、JSONL 迁移后又变过，都直接拒绝（`STORAGE_NOT_MIGRATED`、`STORAGE_INCOMPLETE`、`STORAGE_STALE`），JSONL 也不写。
 - **封存的重复动作**（已封存又封存、没封存却解封）仍返回 `noop: true`，不写第二条。
 - **`markRecalled` 返回 `false` 就是没记上。** 它吞掉所有错误，库过期（`STORAGE_STALE`）、锁住（`STORE_BUSY`）都返回 `false`，不会让召回中断。
 - **库被别的写者锁住时**，会等 5 秒（`busy_timeout`），再重试 3 次，仍然锁不上就报 `STORE_BUSY`。
 
-### 只写库（`dualWrite: false`）要小心
+### 封存历史核对与修复工具
 
-这份记忆就只剩库里有，JSONL 里没有。**不要按「删库重迁」来恢复**：迁移只从 JSONL 重建，独写进去的行会一起消失。遇到 `STORAGE_STALE` 时，先把库里的东西导出来（`loadAll(dir, { backend: 'sqlite', includeSealed: true, reason: 'rescue' })` 或 `exportMemory(dir, { backend: 'sqlite' })`；0.43 起不带 `includeSealed` 的普通读取会漏掉封存的那些），再决定删库重迁还是补一次迁移。注意 `STORAGE_STALE` 时按 sqlite 读本身就会拒绝，这时只能先补一次迁移或直接备份库文件。
+目录里有 `memory.sqlite` 时，file 后端的默认展示读取也会先核两边的封存历史。库必须和 JSONL 相同，或只是 JSONL 的一段前缀；库里多出 JSONL 没有的封存，或顺序分叉，抛 `STORAGE_SEAL_DIVERGED`。没有 `node:sqlite`、核不了时抛 `STORAGE_SEAL_UNVERIFIABLE`，不会把唯一可能留着封存证据的库当成无关文件。
 
-**封存状态以你正在读的那个后端为准。** 两个后端各有一份封存事件：`setSealed(..., { backend: 'sqlite', dualWrite: false })` 只写进库，按 sqlite 读会挡住它，按 file 读（默认）、CLI、MCP、只认 JSONL 的事实读取都还看得见它，反过来也一样。库不承诺两个后端的封存状态一致：要么一直双写（默认），要么所有读取都走同一个后端。备份也要对库做，不能只备份 JSONL。独写的行被撤回时仍会写墓碑（哈希取库里那一行 JSON）。
+```bash
+node tools/check-seal-storage.mjs <memory-dir>                 # 只核对，不写
+node tools/repair-seal-events.mjs <memory-dir>                 # 演练：报可补几行
+node tools/repair-seal-events.mjs <memory-dir> --write         # 先备份，再补连续尾巴
+node tools/resign-storage.mjs <memory-dir>                     # 演练：逐行核对
+node tools/resign-storage.mjs <memory-dir> --write             # 先备份库，再无损重签 sources
+```
+
+补写只接受「JSONL 是库的完整前缀，只缺连续尾巴」。中间缺行或顺序不同会拒绝，必须重建或人工裁决，不按时间猜顺序。重签只改 `sources`：记录和六类事件必须逐行、按顺序完全一致；复制目录或恢复备份后文件身份变了，可以用它，不必重迁。
+
+低层 `openBackend({ kind: 'sqlite' })` 的原始追加会在同一个事务里作废 `sources`，所以默认 sqlite 读取立刻报 `STORAGE_STALE`，直到重新迁移。
 
 ### 进程中途被杀
 
@@ -164,8 +182,8 @@ sqlite 后端的事务规则（一个后端对象只有一条连接）：
 
 - **sqlite 读不比 file 快。** 全量读和 `loadAll` 在 file 上更快（sqlite 要逐行 `JSON.parse`），召回基本持平。
 - **没有 id 的旧格式记录**不能进 sqlite，这样的目录先留在 file 后端。
-- **过期判断只比字节数。** 只追加的文件，追加一定变长；同长度的手工改写查不出来。
-- **不承诺多写者。** sqlite 有事务，但契约里「单写者」的承诺没改。同机同目录里 file 后端的写走同一把目录写锁 `.write.lock`，这是加固，不是承诺；跨机、共享盘不在内。
-- **Node 版本。** 没有 `node:sqlite` 的 Node（20、22.5 以下）上只能用 file 后端；22.5 到 22.12 需要加 `--experimental-sqlite`。
+- **版本键不是正文哈希。** 它含 dev / ino / size / mtimeNs / ctimeNs，能识别同长度原地改写、改回 mtime 和改名替换；不提供跨机器、跨文件系统都稳定的文件身份。
+- **不承诺多写者。** sqlite 有事务，但契约里「单写者」的承诺没改。同机业务写先拿目录外的 `.<目录名>.write.lock`，再拿目录内 `.write.lock`，这是加固，不是承诺；跨机、共享盘不在内。
+- **Node 版本。** 没有 `node:sqlite` 的 Node（20、22.5 以下）只能读取不含 `memory.sqlite` 的 file 目录；目录里有库时默认读取会因无法核封存历史而拒绝。22.5 到 22.12 需要加 `--experimental-sqlite`。
 
 规模与耗时见 [规模与观测](scale-zh.md)，对应的实测数字见 [报告](reports/storage-backend-zh.md)。

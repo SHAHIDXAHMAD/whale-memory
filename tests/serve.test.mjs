@@ -237,7 +237,7 @@ test('幂等键：同一个键重试只写一条并标 Idempotent-Replay；同�
   assert.equal(first.status, 200)
   assert.equal(retry.status, 200)
   assert.equal(retry.headers['Idempotent-Replay'], 'true')
-  assert.deepEqual(retry.body, first.body)
+  assert.deepEqual(retry.body, { ...first.body, result: { ...first.body.result, replayed: true } })
   assert.equal(c.call('memory_read', {}).body.result.items.length, 1)
 
   const other = c.call('memory_write', { text: '另一件事' }, key)
@@ -596,8 +596,8 @@ test('复审 4.1：真库 + 真锁——revise / seal / link / unfinished / writ
   const c = client(app)
   const calls = [
     ['memory_revise', { id: a.id, thought: '后来想通了' }],
-    ['memory_seal', { id: b.id, sealed: true }],
     ['memory_link', { from: a.id, to: b.id, reason: '同一天的事' }],
+    ['memory_seal', { id: b.id, sealed: true }],
     ['memory_unfinished', { id: a.id, state: 'done' }],
     ['memory_write', { text: '锁着的时候写不进去' }]
   ]
@@ -811,13 +811,16 @@ test('复审 4.9：argv[1] 指向不存在的路径时，import serve / mcp 模�
 test('复审 4.10：幂等缓存满了也先查再淘汰（最老的键重试仍是重放）；命中后再核对有效期（时钟回拨也不重放过期的）', (t) => {
   const dir = tmp(t)
   let runs = 0
-  const app = createApp(cfgFor(dir), { tools: [fakeTool('memory_write', () => ({ ok: true, id: 'id-' + (++runs) }))] })
+  // 审23-应改1：重放时回执里的经历 id 按当前身份过滤，假工具编出来的 id 在库里不存在会被去掉；
+  // 所以「是不是同一份回执」改用不按身份过滤的 at 来认（这条测的是缓存淘汰，不是 id）
+  const app = createApp(cfgFor(dir), { tools: [fakeTool('memory_write', () => ({ ok: true, id: 'id-' + (++runs), at: 'at-' + runs }))] })
   const c = client(app)
   for (let i = 0; i < IDEMPOTENCY_MAX; i += 1) c.call('memory_write', { text: 't' + i }, { 'idempotency-key': 'k-' + i })
   assert.equal(app.metrics().idempotencyKeys, IDEMPOTENCY_MAX)
   const oldest = c.call('memory_write', { text: 't0' }, { 'idempotency-key': 'k-0' })
   assert.equal(oldest.headers && oldest.headers['Idempotent-Replay'], 'true', '满容量时最老的键重试也要重放，不能多写一条')
-  assert.equal(oldest.body.result.id, 'id-1')
+  assert.equal(oldest.body.result.at, 'at-1')
+  assert.equal(oldest.body.result.id, undefined, '库里没有这条经历：重放不交出这个 id')
   assert.equal(runs, IDEMPOTENCY_MAX)
   c.call('memory_write', { text: 'new' }, { 'idempotency-key': 'k-new' })
   assert.equal(app.metrics().idempotencyKeys, IDEMPOTENCY_MAX, '插入新键前才淘汰，总数不超')
@@ -874,7 +877,8 @@ test('复审 4.11：500 类错误不把原始消息（本机路径）回给调�
   assert.deepEqual([doc.status, doc.body.ok], [200, true])
   assert.equal('dir' in doc.body.report, false)
   assert.equal(JSON.stringify(doc.body).includes(mark), false, JSON.stringify(doc.body))
-  assert.match(doc.body.report.checks[0].detail, /^<memory-dir>/)
+  assert.equal(doc.body.report.checks[0].detail, undefined)
+  assert.equal(typeof doc.body.report.counts.checks, 'number')
   const failed = client(createApp(cfgFor(dir), { logError: (line) => logged.push(line), doctor: () => { throw Object.assign(new Error('EACCES ' + dir), { code: 'EACCES' }) } })).get('/v1/doctor')
   assert.deepEqual([failed.status, failed.body.error.code, failed.body.error.detail], [500, 'doctor_failed', 'EACCES'])
   assert.equal(JSON.stringify(failed.body).includes(mark), false)

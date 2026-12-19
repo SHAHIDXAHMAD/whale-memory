@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { withFileLock } from '../file-lock.js'
 import { kindOf } from '../sqlite-store.js'
+import { classifyRow } from '../identity.js'
 
 const FILE = 'self-experience.jsonl'
 
@@ -89,7 +90,7 @@ export class FileBackend {
 
   /** 全部记录。坏行直接抛错——展示路径不许把坏行当空。 */
   async all() {
-    return readLines(this.file)
+    return readLines(this.file, (row) => classifyRow(row).ok)
   }
 
   /** 某一类事件，按文件顺序。坏行、不合格行直接抛错。 */

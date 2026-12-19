@@ -18,6 +18,8 @@ import { recall, renderTwoPart, markRecalled } from './self-experience.js'
 import { CUE_HINT_COVER, CUE_HINT_LINE, CUE_SHORT_UNITS, cueHintFor, lookupCues } from './cue-table.js'
 import { isPrivateKey } from './waking.js'
 import { openView, sealedSwitch } from './visibility.js'
+import { withConsistentRead } from './consistent-read.js'
+import { assertSealStorage } from './seal-storage.js'
 
 const DAY = 24 * 3600 * 1000
 
@@ -62,7 +64,23 @@ export function surface(memDir, { chatKey = '', text = '', seen = {}, history, e
     return { block: '', reason: 'vetoed' }
   }
   if (!isPrivateKey(chatKey)) return { block: '', reason: 'not-private' }
-  if (!String(text || '').trim()) return { block: '', reason: 'no-hit' }
+  // 审23-阻断2：整段展示计算（开门、库 / JSONL 封存核对、线索、召回、去重判断）共用一次一致读；
+  // 空文本、线索旁路这些提前返回也在门里面，坏封存日志、库分叉都照实报出去，不伪装成成功的 no-hit。
+  // 有副作用的频控（cueGate.note）挪到核验通过之后，最多一次；作废的那次计算不会占掉频控次数。
+  const planned = withConsistentRead(memDir, () => {
+    assertSealStorage(memDir)
+    openView(memDir)
+    return planSurface(memDir, { text, seen, history, now, mode, cueTable, cueGate, turn, cueHint, cuePrefilter, cueMinCover })
+  })
+  if (!planned.hit) return planned.result
+  const { hit, cue, decided } = planned
+  if (decided && decided.hint && cueGate) cueGate.note(decided.key, turn)
+  return present(memDir, { hit, cue, decided, text, seen, now, excerptChars })
+}
+
+// 线索 / 召回 / 去重这一段：只读、无副作用，在一致读里可以整段重算
+function planSurface(memDir, { text, seen, history, now, mode, cueTable, cueGate, turn, cueHint, cuePrefilter, cueMinCover }) {
+  if (!String(text || '').trim()) return { result: { block: '', reason: 'no-hit' } }
 
   // 线索表旁路（可选，默认不跳过）：一个线索都对不上、而且这条消息够短，才不跑全库检索。
   // 跳过判断错了的代价是"这次没递"——和 no-hit 同一个结果，不会递错东西；但会漏（数字见文档）。
@@ -80,30 +98,32 @@ export function surface(memDir, { chatKey = '', text = '', seen = {}, history, e
     // 再算覆盖率、最佳候选、提醒和频控键（不然 bestId / hintKey 会带出封存 id）
     cue = visibleCues(memDir, lookupCues(cueTable, text))
     const maySkip = cuePrefilter === 'any' || (cuePrefilter === 'short' && cue.units > 0 && cue.units <= CUE_SHORT_UNITS)
-    if (maySkip && cue.cover <= 0) return { block: '', reason: 'no-cue', cue: cueInfo(cue) }
+    if (maySkip && cue.cover <= 0) return { result: { block: '', reason: 'no-cue', cue: cueInfo(cue) } }
   }
 
   const hit = recall(memDir, text, { limit: 1, mode })[0]
-  if (!hit) return { block: '', reason: 'no-hit', ...(cue ? { cue: cueInfo(cue) } : {}) }
+  if (!hit) return { result: { block: '', reason: 'no-hit', ...(cue ? { cue: cueInfo(cue) } : {}) } }
 
   if (history && alreadyInHistory(hit.then.text, history)) {
-    return { block: '', reason: 'in-history', ...(cue ? { cue: cueInfo(cue) } : {}) }
+    return { result: { block: '', reason: 'in-history', ...(cue ? { cue: cueInfo(cue) } : {}) } }
   }
 
   const last = Number(seen[hit.id] || 0)
-  if (last && now - last < DAY) return { block: '', reason: 'recently-shown', ...(cue ? { cue: cueInfo(cue) } : {}) }
+  if (last && now - last < DAY) return { result: { block: '', reason: 'recently-shown', ...(cue ? { cue: cueInfo(cue) } : {}) } }
 
   // 迟疑提醒：覆盖率达到门槛才加这一行，且受频控约束（同标题连贴 ≤3 次、间隔 ≥2 轮）。
-  // 这一行不改注入了什么，只让她把"不确定"说出来。
+  // 这一行不改注入了什么，只让她把"不确定"说出来。这里只判断（gate.allow 只读），记次数在核验通过之后。
   const decided = cue ? cueHintFor({ lookup: cue, gate: cueGate, turn, minCover: cueMinCover, enabled: cueHint }) : null
-  if (decided && decided.hint && cueGate) cueGate.note(decided.key, turn)
+  return { hit, cue: cue ? cueInfo(cue, decided) : null, decided }
+}
 
+function present(memDir, { hit, cue, decided, text, seen, now, excerptChars }) {
   let confirmed = false
   return {
     block: (decided && decided.hint ? CUE_HINT_LINE + '\n' : '') + renderTwoPart(hit, excerptChars === undefined ? undefined : { excerpt: { query: text, maxChars: excerptChars } }),
     id: hit.id,
     reason: 'ok',
-    ...(cue ? { cue: cueInfo(cue, decided) } : {}),
+    ...(cue ? { cue } : {}),
     confirm() {
       // 同一次展示只记一次：宿主重试或重复确认不会把想起次数加成 2。
       if (confirmed) return true
@@ -122,7 +142,16 @@ function visibleCues(memDir, lookup) {
   // 先打开视图（读封存状态）再看命中：一个命中都没有、接着走线索旁路提前返回时，坏封存日志也要照实报出去
   const view = openView(memDir)
   if (!lookup.hits.length) return lookup
-  const hits = lookup.hits.filter((h) => !view.hidesId(h.id))
+  // 审23b-阻断2：和 HTTP 重放同一口径，只留「现在能解析、而且看得见」的身份。
+  // 以前只排除隐藏键：导入换目录、目录暂时不在时，一致读两次都是 missing 照样通过，
+  // 旧线索表里后来封存的 id（这时既不在隐藏集合里、也不存在）会从 cue.bestId 带出去。
+  const state = view.identityState
+  const visible = (id) => {
+    if (!state || view.hidesId(id)) return false
+    const hit = state.resolve(id)
+    return hit?.kind === 'found' && !state.byCur.get(hit.cur)?.isHidden
+  }
+  const hits = lookup.hits.filter((h) => visible(h.id))
   if (hits.length === lookup.hits.length) return lookup
   return { ...lookup, hits, cover: hits.length ? hits[0].cover : 0, bestId: hits.length ? hits[0].id : '' }
 }

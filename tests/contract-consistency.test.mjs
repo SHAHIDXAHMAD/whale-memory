@@ -276,12 +276,14 @@ auxiliary('selfPrompt.verify', c => {
   if (!c.promptReady) { selfPrompt.save(c.data, '夜航时保持安静，⟦PROMPT_TEXT⟧'); c.promptReady = true }
   return selfPrompt.verify(c.data)
 })
+// 统一身份 ② 2.1：空操作只回 { ok, noop: true }（不交回原来那条的 id）。C4 克隆出来的目录里这一句已经写过，所以接受 noop。
+const wroteOrNoop = (out) => { assert.equal(out.ok, true); assert.ok(out.noop === true || (typeof out.id === 'string' && out.id)) }
 auxiliary('unsaid.listUnsaid', c => {
-  if (!c.unsaidReady) { const out = unsaid.leaveUnsaid(c.dir, { chatKey: PRIVATE, text: '未寄出的短笺，⟦UNSAID_TEXT⟧' }); assert.equal(out.ok, true); assert.ok(out.id); c.unsaidReady = true }
+  if (!c.unsaidReady) { const out = unsaid.leaveUnsaid(c.dir, { chatKey: PRIVATE, text: '未寄出的短笺，⟦UNSAID_TEXT⟧' }); wroteOrNoop(out); c.unsaidReady = true }
   return unsaid.listUnsaid(c.dir, { chatKey: PRIVATE })
 })
 auxiliary('imagined.listImagined', c => {
-  if (!c.imaginedReady) { const out = imagined.leaveImagined(c.dir, { chatKey: PRIVATE, text: '假想一条航线，⟦IMAGINED_TEXT⟧' }); assert.equal(out.ok, true); assert.ok(out.id); c.imaginedReady = true }
+  if (!c.imaginedReady) { const out = imagined.leaveImagined(c.dir, { chatKey: PRIVATE, text: '假想一条航线，⟦IMAGINED_TEXT⟧' }); wroteOrNoop(out); c.imaginedReady = true }
   return imagined.listImagined(c.dir, { chatKey: PRIVATE })
 })
 auxiliary('factStore.loadFacts', c => factStore.loadFacts(c.dir))
@@ -1042,7 +1044,7 @@ describe('C7 改变记忆状态的写操作只追加', () => {
     writeJsonl(c.dir, 'chapter-events.jsonl', [historyRow('ch_history', { action: 'open', name: '历史章节', from: '2025-01-01' })])
     return {}
   }, [
-    { marker: '灯塔月-⟦C7_OPEN⟧', run: (c, s) => { const out = chapterEvents.open(c.dir, { name: '灯塔月-⟦C7_OPEN⟧', from: '2026-01-01' }); s.id = out.row.id; return out } },
+    { marker: '灯塔月-⟦C7_OPEN⟧', run: (c, s) => { const out = chapterEvents.open(c.dir, { name: '灯塔月-⟦C7_OPEN⟧', from: '2026-01-01' }); s.id = out.id; return out /* ② 2.1：开章回执直接带新行 id，不再交回 row */ } },
     { marker: '灯塔季-⟦C7_RENAME⟧', run: (c, s) => chapterEvents.rename(c.dir, { id: s.id, name: '灯塔季-⟦C7_RENAME⟧' }) },
     { marker: '"action":"close"', run: (c, s) => chapterEvents.close(c.dir, { id: s.id, to: '2026-01-31' }) }
   ])
@@ -1227,14 +1229,21 @@ describe('C2 / C3 / C5 写入前相近经历摘要路径', () => {
     assert.equal(out.written, true)
     assert.equal(text(out).includes(first.id), false)
   })
-  test('C3 | addExperienceChecked 坏封存行不写 similar 且不泄露正文', t => {
+  // 统一身份 ② 2.1 v2.1：写前查相近按「展示读取」走完整门禁。封存日志坏行时封存状态未知，
+  // 不再降级写入，而是报 SEAL_EVENTS_CORRUPT、一个字节不写（fail closed，比原来更严）。
+  test('C3 | addExperienceChecked 坏封存行报错、不写，也不泄露相近经历', t => {
     const c = fixture(t)
     const first = exp.addExperience(c.dir, { text: '坏行相近正文 ⟦SIMILAR_CORRUPT⟧' })
     corruptSeal(c.dir)
-    const out = exp.addExperienceChecked(c.dir, { text: '坏行相近正文 ⟦SIMILAR_CORRUPT⟧' }, { now: NOW })
-    assert.equal(out.written, true)
-    assert.equal(text(out).includes(first.id), false)
-    assert.equal(text(out).includes('坏行相近正文 ⟦SIMILAR_CORRUPT⟧'), true, '新正文应按降级路径正常写入')
+    const file = path.join(c.dir, 'self-experience.jsonl')
+    const before = fs.readFileSync(file, 'utf8')
+    let caught = null
+    try { exp.addExperienceChecked(c.dir, { text: '坏行相近正文 ⟦SIMILAR_CORRUPT⟧' }, { now: NOW }) } catch (error) { caught = error }
+    assert.ok(caught, '封存日志坏行时必须报错')
+    assert.equal(caught.code, 'SEAL_EVENTS_CORRUPT')
+    assert.equal(text(caught.message).includes(first.id), false)
+    assert.equal(text(caught.message).includes('⟦SIMILAR_CORRUPT⟧'), false)
+    assert.equal(fs.readFileSync(file, 'utf8'), before, '被拒时经历文件零改动')
   })
 })
 

@@ -63,10 +63,12 @@ test('契约 §0.1-1：六个动作（+ v1.1 的擦除/导出）的名字、参�
   assert.equal(rows.length, 1)
   const hits = recall(dir, 'API', { limit: 3, includeSealed: false, asOf: null, backend: 'file', ranker: 'literal', gate: 'cover', mode: 'strict' })
   assert.ok(hits.length >= 1)
-  const seal = setSealed(dir, { id: made.id, sealed: true, note: '记一下' })
-  assert.deepEqual(Object.keys(seal).sort(), ['at', 'id', 'noop', 'ok', 'sealed'])
+  // 统一身份 ②（2.1 v2，改了 ① 1.9 第二列）：封存后的经历，业务写（含后记）按「找不到」回。
+  // 所以后记放在封存之前调用；两个动作的名字、参数、返回面照旧核。
   const revised = reviseExperience(dir, { id: made.id, thought: '又想到', reason: '复盘', feeling: ['释然'] })
   assert.equal(revised.ok, true)
+  const seal = setSealed(dir, { id: made.id, sealed: true, note: '记一下' })
+  assert.deepEqual(Object.keys(seal).sort(), ['at', 'id', 'noop', 'ok', 'sealed'])
   assert.equal(typeof book.renderBook(dir, { asOf: null, includeSealed: false, title: 't', now: new Date() }), 'string')
   assert.equal(typeof exportMemory(dir, { includeSealed: true, backend: 'file' }), 'string')
   const erased = eraseExperience(dir, { id: made.id, reason: '她要求撤回', actor: 'self' })

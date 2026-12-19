@@ -143,7 +143,7 @@ test('解包后的包目录：不靠仓库其余部分，whale-memory doctor 与
   assert.equal(doc.status, 0, doc.stdout + doc.stderr)
   const report = JSON.parse(doc.stdout)
   assert.equal(report.ok, true)
-  assert.equal(report.checks.length, 7)
+  assert.equal(report.checks.length, 8)
 
   const self = wm(['selftest', '--data', data])
   assert.equal(self.status, 0, self.stderr)

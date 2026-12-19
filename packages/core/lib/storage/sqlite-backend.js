@@ -16,7 +16,7 @@
 //   · 同一个事务里别并发跑两个嵌套分组（Promise.all 两个嵌套 transaction）：SAVEPOINT 是栈，交错会乱。
 import path from 'node:path'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { DB_FILE, requireSqlite, openDatabase, insertRecord, insertEvent, recordExists, readEvents, readRecords, kindOf } from '../sqlite-store.js'
+import { DB_FILE, requireSqlite, openDatabase, insertRecord, insertEvent, recordExists, readEvents, readRecords, kindOf, invalidateSources } from '../sqlite-store.js'
 
 // 回滚本身失败时（盘满、连接已坏这类）不能把真正的错误盖掉：包一层，原错误优先。
 // 这是 crash-drills 的复审发现：ROLLBACK 没包 try 时，SQLITE_FULL 之类的二次失败会顶掉原始错误。
@@ -69,6 +69,26 @@ export class SqliteBackend {
     return this.#exclusive(async () => fn(this.#open()))
   }
 
+  // 原始运维读取也用只读连接，并在同一个读事务里取数；事务内部的读取沿用该事务连接。
+  async #read(fn) {
+    if (this.inTransaction) return fn(this.#open())
+    this.#open()
+    const db = openDatabase(this.dir, { readOnly: true })
+    try {
+      db.exec('BEGIN')
+      try {
+        const out = fn(db)
+        db.exec('COMMIT')
+        return out
+      } catch (error) {
+        rollbackQuiet(db)
+        throw error
+      }
+    } finally {
+      try { db.close() } catch { }
+    }
+  }
+
   // 一组同步写入要么全成、要么全不成：事务里用 SAVEPOINT，事务外用 BEGIN IMMEDIATE
   #group(db, fn) {
     if (this.inTransaction) {
@@ -97,7 +117,11 @@ export class SqliteBackend {
 
   /** @param {object} record */
   async append(record) {
-    return this.#run((db) => insertRecord(db, record))
+    return this.#run((db) => this.#group(db, () => {
+      const out = insertRecord(db, record)
+      invalidateSources(db)
+      return out
+    }))
   }
 
   /**
@@ -112,7 +136,9 @@ export class SqliteBackend {
         const missing = k.expIds(row).filter((id) => !recordExists(db, id))
         if (missing.length) throw new Error('找不到这条经历：' + missing.join('、') + '（事件没有写入）')
       }
-      return insertEvent(db, kind, row)
+      const out = insertEvent(db, kind, row)
+      invalidateSources(db)
+      return out
     }))
   }
 
@@ -126,12 +152,13 @@ export class SqliteBackend {
     return this.#run((db) => this.#group(db, () => {
       insertRecord(db, record)
       for (const e of events) insertEvent(db, e && e.kind, e && e.row)
+      invalidateSources(db)
       return record
     }))
   }
 
   async all() {
-    return this.#run((db) => {
+    return this.#read((db) => {
       const { rows, bad } = readRecords(db)
       // 坏数据整体失败，不当空
       if (bad) throw new Error('memory.sqlite 里有 ' + bad + ' 条记录解析不了（拒绝当作空）')
@@ -142,7 +169,7 @@ export class SqliteBackend {
   /** 某一类事件，按追加顺序。坏行整体失败，不当空。 */
   async events(kind) {
     kindOf(kind)
-    return this.#run((db) => {
+    return this.#read((db) => {
       const { rows, bad } = readEvents(db, kind)
       if (bad) throw new Error('memory.sqlite 里 ' + kind + ' 事件有 ' + bad + ' 条解析不了或不合格（拒绝当作空）')
       return rows
@@ -151,7 +178,7 @@ export class SqliteBackend {
 
   /** @param {string} id */
   async byId(id) {
-    return this.#run((db) => {
+    return this.#read((db) => {
       const row = db.prepare('SELECT json FROM records WHERE id = ?').get(String(id))
       return row ? JSON.parse(row.json) : null
     })
@@ -159,11 +186,11 @@ export class SqliteBackend {
 
   /** 按本地日取（契约里的 day 语义）。 */
   async byDay(day) {
-    return this.#run((db) => db.prepare('SELECT json FROM records WHERE day = ? ORDER BY rowid').all(String(day)).map((r) => JSON.parse(r.json)))
+    return this.#read((db) => db.prepare('SELECT json FROM records WHERE day = ? ORDER BY rowid').all(String(day)).map((r) => JSON.parse(r.json)))
   }
 
   async count() {
-    return this.#run((db) => db.prepare('SELECT COUNT(*) AS c FROM records').get().c)
+    return this.#read((db) => db.prepare('SELECT COUNT(*) AS c FROM records').get().c)
   }
 
   /**

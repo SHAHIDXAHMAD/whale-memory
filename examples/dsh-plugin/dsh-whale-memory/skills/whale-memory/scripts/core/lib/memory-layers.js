@@ -1,6 +1,7 @@
 import { internals as expInternals } from './self-experience.js'
 import { readAll as readTombstones } from './tombstones.js'
 import { beforeImaginedLabel } from './event-evidence.js'
+import { withConsistentRead } from './consistent-read.js'
 
 export const layers = ['working', 'episodic', 'reflective', 'then', 'later']
 
@@ -71,7 +72,12 @@ function sourcedRows(rows, allows, retired) {
 }
 
 // Views share an event id and its seal. Keep original field paths for citations.
-export function visibleEvents(dir, { asOf = null, backend = 'file', allows = () => true } = {}) {
+export function visibleEvents(dir, options = {}) {
+  // 经历、墓碑和来源闭包在同一次一致读里完成；异步调用方可以复用这份快照。
+  return withConsistentRead(dir, () => visibleEventsOnce(dir, options))
+}
+
+function visibleEventsOnce(dir, { asOf = null, backend = 'file', allows = () => true } = {}) {
   // 默认视图（封存按现在算）；引用了看不见的经历的回想也一起关掉（出处规则，见 visibility.js 的 closeDependents）
   const rows = expInternals.loadView(dir, { asOf, backend, closeDependents: true })
   const tombstones = readTombstones(dir)

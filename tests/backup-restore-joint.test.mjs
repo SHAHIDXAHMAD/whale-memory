@@ -14,6 +14,8 @@ import { eraseExperience } from '../packages/core/lib/erase.js'
 import { restoreCheck } from '../packages/core/lib/ops/restore-check.js'
 import { backup } from '../packages/core/lib/ops/backup.js'
 import { lineHash } from '../packages/core/lib/withdrawal-plan.js'
+import { legacyOnlyRecord, insertLegacyRecord, insertLegacyLater } from './_legacy-store.mjs'
+import { resignStorage } from '../tools/lib/resign-storage.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const sqlite = typeof process.getBuiltinModule === 'function' ? process.getBuiltinModule('node:sqlite') : null
@@ -39,12 +41,7 @@ const migrate = (mem) => {
   const r = spawnSync(process.execPath, [path.join(root, 'tools/migrate-storage.mjs'), mem, '--write'], { encoding: 'utf8', timeout: 2 * 60 * 1000 })
   assert.equal(r.status, 0, r.stdout + r.stderr)
 }
-const appendToStore = async (mem, row) => {
-  const { openBackend } = await import('../packages/core/lib/storage/backend.js')
-  const be = await openBackend({ kind: 'sqlite', dir: mem })
-  await be.append(row)
-  await be.close()
-}
+const appendToStore = async (mem, row) => insertLegacyRecord(mem, row)
 
 const AT = '2025-03-01T10:00:00.000Z'
 const MINUTE_ID = 'exp_legacy_' + AT.replace(/\D/g, '').slice(0, 12)
@@ -54,6 +51,9 @@ const legacy = (text, at = AT) => JSON.stringify({ text, at })
 const tomb = (id, hash, ids) => JSON.stringify({ v: 1, id, at: AT, reason: '测试', actor: 'self', hash, ...(ids ? { ids } : {}) })
 const ids = (rows) => rows.map((r) => r.id)
 const append = (dir, name, line) => fs.appendFileSync(path.join(dir, name), line + '\n', 'utf8')
+// 统一身份 ②（2.1 v2.1）：业务写 setFact 带 expId 时在锁里解析身份，弱旧 id / 只在库里的 id 一律 EXPERIENCE_NOT_FOUND。
+// 这里要的是「旧版本早就挂在弱旧 id 上的事实」这种旧数据，所以按 setFact 的行格式直接追加原始事件造数。
+const rawFact = (dir, key, value, expId) => append(dir, 'fact-events.jsonl', JSON.stringify({ v: 1, type: 'fact_set', id: 'fact_fixture_' + Math.random().toString(36).slice(2, 10), key, value, expId, at: AT, day: AT.slice(0, 10) }))
 
 sq('旧 id 在 JSONL 里是两条共用的、过期的库里只见过一条：挂在它上面的事实不能当成撤回那条的一起删', (t) => {
   const { mem, out } = layout(t)
@@ -61,37 +61,40 @@ sq('旧 id 在 JSONL 里是两条共用的、过期的库里只见过一条：�
   append(mem, 'self-experience.jsonl', modern(A, '迁移进库的那条', { formerId: MINUTE_ID }))
   migrate(mem)
   append(mem, 'self-experience.jsonl', legacy('后来追加、只在 JSONL 里的同一分钟那条'))
-  factKey.setFact(mem, { key: '那天.地点', value: '码头', expId: MINUTE_ID })
+  rawFact(mem, '那天.地点', '码头', MINUTE_ID)
   const pkg = archive.exportArchive(mem, out, { name: 'pkg' })
   const target = fresh(t)
   fs.cpSync(mem, target, { recursive: true })
-  eraseExperience(target, { id: A, reason: '测试：撤回', actor: 'self' })
-  assert.equal(factKey.currentFacts(target).length, 1, '撤回时共用的旧 id 上的事实不删')
-  archive.importArchive(pkg.dir, target, { force: true })
-  assert.ok(!ids(exp.loadAll(target)).includes(A))
-  assert.equal(factKey.currentFacts(target).length, 1, '导入也不删')
+  // 统一身份 ① fix2 保守规则（brief-fix2-conservative）：A 有共用的旧 id，撤回直接拒绝、零改动（不再走到导入那一步）
+  void pkg
+  assert.throws(() => eraseExperience(target, { id: A, reason: '测试：撤回', actor: 'self' }), (e) => e.code === 'ERASE_SHARED_ALIAS')
+  assert.equal(fs.existsSync(path.join(target, 'tombstones.jsonl')), false, '没写墓碑')
+  assert.equal(factKey.readFacts(target, { includeSealed: true, reason: 'test:joint' }).current.length, 1, '共用的旧 id 上的事实不删')
+  // 代码审1 建议：全量里在，默认视图里看不见（共用旧 id 上的事实说不准是谁的）
+  assert.equal(factKey.currentFacts(target).length, 0, '默认视图看不见共用旧 id 上的事实')
 })
 
-sq('JSONL 那一行用哈希认出了撤回的显式 id、库里同一条重新序列化过：一起剔掉，不报分不清', (t) => {
+sq('JSONL 那一行用哈希认出了撤回的显式 id、库里同一条重新序列化过：一起剔掉，不报分不清', async (t) => {
   const { mem, out } = layout(t)
   fs.writeFileSync(path.join(mem, 'self-experience.jsonl'), ' ' + modern(MINUTE_ID, '行首多一个空格的那条') + '\n' + modern('exp_keep', '留着的') + '\n', 'utf8')
   migrate(mem)
   const pkg = archive.exportArchive(mem, out, { name: 'pkg' })
   eraseExperience(mem, { id: MINUTE_ID, reason: '测试：撤回', actor: 'self' })
   archive.importArchive(pkg.dir, mem, { force: true })
+  await resignStorage(mem, { write: true })
   assert.deepEqual(ids(exp.loadAll(mem)), ['exp_keep'])
   assert.deepEqual(ids(exp.loadAll(mem, { backend: 'sqlite' })), ['exp_keep'])
 })
 
-test('早期墓碑按哈希唯一认出了同一分钟里的那一条：只剔它，另一条留着，不报分不清', (t) => {
+// 统一身份 ① fix2 保守规则（brief-fix2-conservative）：旧墓碑只记了分钟旧 id（不是哪一条的当前 id），证明不了，整次拒绝导入
+test('早期墓碑只记了同一分钟的旧 id、哈希能对上其中一条：也证明不了是哪条的当前 id，拒绝导入', (t) => {
   const { mem, out } = layout(t)
   const a = legacy('撤回的那条')
   const b = JSON.stringify({ text: '同一分钟的另一条', at: AT })
   fs.writeFileSync(path.join(mem, 'self-experience.jsonl'), a + '\n' + b + '\n', 'utf8')
   const pkg = archive.exportArchive(mem, out, { name: 'pkg' })
   fs.writeFileSync(path.join(mem, 'tombstones.jsonl'), tomb(MINUTE_ID, lineHash(a)) + '\n', 'utf8')
-  archive.importArchive(pkg.dir, mem, { force: true })
-  assert.deepEqual(exp.loadAll(mem).map((r) => r.then.text), ['同一分钟的另一条'])
+  assert.throws(() => archive.importArchive(pkg.dir, mem, { force: true }), (e) => e.code === 'IMPORT_TOMBSTONE_UNCERTAIN' && e.count === 2)
 })
 
 test('只记了日期的旧经历，它的旧 id 不到 12 位：另一份备份里显式用这个 id 的经历不会被当成撤回的删掉', (t) => {
@@ -116,14 +119,15 @@ sq('墓碑里的旧 id 在备份里是两条共用的、又有事实挂在上面
   const B = 'exp_legacy_20250301100030_bbbb2222'
   await appendToStore(mem, modernRow(A, '只写进库的那条', { formerId: MINUTE_ID }))
   await appendToStore(mem, modernRow(B, '后来写的同一分钟那条', { formerId: MINUTE_ID }))
-  factKey.setFact(mem, { key: '那天.地点', value: '码头', expId: MINUTE_ID })
+  rawFact(mem, '那天.地点', '码头', MINUTE_ID)
   const pkg = archive.exportArchive(mem, out, { name: 'pkg' })
   // 目标：另一份副本里 A 独占这个旧 id，正常撤回 A，墓碑记下了旧 id
   const target = fresh(t)
   fs.writeFileSync(path.join(target, 'self-experience.jsonl'), modern(A, '只写进库的那条', { formerId: MINUTE_ID }) + '\n', 'utf8')
   eraseExperience(target, { id: A, reason: '测试：撤回', actor: 'self' })
   assert.ok(JSON.parse(fs.readFileSync(path.join(target, 'tombstones.jsonl'), 'utf8').trim()).ids.includes(MINUTE_ID))
-  assert.throws(() => archive.importArchive(pkg.dir, target, { force: true }), /共用/)
+  // 统一身份 ① fix2 保守规则（brief-fix2-conservative）：B 的旧 id 出现在墓碑里、又证明不了，按「分不清」拒绝，不再单列「共用」
+  assert.throws(() => archive.importArchive(pkg.dir, target, { force: true }), (e) => e.code === 'IMPORT_TOMBSTONE_UNCERTAIN')
 })
 
 sq('撤回：这条经历的旧 id 被库里另一条经历当主键用着——不删别人，整次拒绝', async (t) => {
@@ -132,18 +136,21 @@ sq('撤回：这条经历的旧 id 被库里另一条经历当主键用着——
   append(mem, 'self-experience.jsonl', modern(A, '有旧 id 的那条', { formerId: MINUTE_ID }))
   migrate(mem)
   await appendToStore(mem, modernRow(MINUTE_ID, '只在库里、显式用了这个 id 的另一条'))
-  exp.reviseExperience(mem, { id: MINUTE_ID, thought: '另一条的后记' }, { backend: 'sqlite', dualWrite: false })
+  insertLegacyLater(mem, MINUTE_ID, '另一条的后记')
   assert.throws(() => eraseExperience(mem, { id: A, reason: '测试：撤回', actor: 'self' }), (e) => e.code === 'ERASE_STORE_RECORD_CONFLICT')
-  const rows = exp.loadAll(mem, { backend: 'sqlite' })
+  const rows = exp.loadAll(mem, { backend: 'sqlite', includeSealed: true, reason: 'test:conflict' })
   assert.ok(ids(rows).includes(MINUTE_ID) && ids(rows).includes(A), '两条都还在')
   assert.equal(rows.find((r) => r.id === MINUTE_ID).later.length, 1, '别人的后记还在')
+// 统一身份 ① 代码审3-应改2：能事先看出的库内归属冲突在写墓碑之前就拒绝，不写墓碑，A 不会变成 retired
+  assert.equal(fs.existsSync(path.join(mem, 'tombstones.jsonl')), false, '没写墓碑')
+  assert.equal(rows.find((r) => r.id === A).retired, undefined, 'A 不是 retired')
 })
 
 sq('撤回：库里记录的主键和内容身份对不上——不删别人的正文，整次拒绝', async (t) => {
   const { mem } = layout(t)
   const a = exp.addExperience(mem, { text: '迁移前的 A' })
   migrate(mem)
-  const b = exp.addExperience(mem, { text: '只在库里的 B' }, { backend: 'sqlite', dualWrite: false })
+  const b = insertLegacyRecord(mem, legacyOnlyRecord(mem, '只在库里的 B'))
   const db = new sqlite.DatabaseSync(path.join(mem, 'memory.sqlite'))
   const ja = db.prepare('SELECT json FROM records WHERE id = ?').get(a.id).json
   const jb = db.prepare('SELECT json FROM records WHERE id = ?').get(b.id).json
@@ -152,6 +159,7 @@ sq('撤回：库里记录的主键和内容身份对不上——不删别人的�
   upd.run(ja, b.id)
   db.close()
   assert.throws(() => eraseExperience(mem, { id: a.id, reason: '测试：撤回', actor: 'self' }), (e) => e.code === 'ERASE_STORE_RECORD_CONFLICT')
+  // 统一身份 ① 代码审3-应改2：能事先看出的库内归属冲突在写墓碑之前就拒绝，不写墓碑
   assert.equal(fs.existsSync(path.join(mem, 'tombstones.jsonl')), false, '没写墓碑')
 })
 
@@ -175,7 +183,7 @@ sq('恢复演练：库里的记录 JSON 合法但没有正文，判不可恢复'
   const { mem, out } = layout(t)
   exp.addExperience(mem, { text: '迁移前的一条' })
   migrate(mem)
-  const b = exp.addExperience(mem, { text: '只在库里的一条' }, { backend: 'sqlite', dualWrite: false })
+  const b = insertLegacyRecord(mem, legacyOnlyRecord(mem, '只在库里的一条'))
   const db = new sqlite.DatabaseSync(path.join(mem, 'memory.sqlite'))
   db.prepare("UPDATE records SET json = '{}' WHERE id = ?").run(b.id)
   db.close()

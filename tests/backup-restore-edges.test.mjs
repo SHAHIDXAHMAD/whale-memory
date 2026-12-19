@@ -16,6 +16,8 @@ import * as chapterEvents from '../packages/core/lib/chapter-events.js'
 import { eraseExperience } from '../packages/core/lib/erase.js'
 import { restoreCheck } from '../packages/core/lib/ops/restore-check.js'
 import { lineHash } from '../packages/core/lib/withdrawal-plan.js'
+import { legacyOnlyRecord, insertLegacyRecord, insertLegacyLater } from './_legacy-store.mjs'
+import { resignStorage } from '../tools/lib/resign-storage.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const sqlite = typeof process.getBuiltinModule === 'function' ? process.getBuiltinModule('node:sqlite') : null
@@ -58,8 +60,9 @@ test('导入不错删：旧格式经历的分钟级旧 id 被另一条经历当�
   const pkg = archive.exportArchive(mem, out, { name: 'pkg' })
   eraseExperience(mem, { id: MINUTE_ID, reason: '测试：撤回显式那条', actor: 'self' })
   assert.deepEqual(ids(exp.loadAll(mem)), [old.id], '撤回只动显式那条')
-  archive.importArchive(pkg.dir, mem, { force: true })
-  assert.deepEqual(ids(exp.loadAll(mem)), [old.id], '导入旧备份之后，旧格式那条不能跟着被删')
+  // 统一身份 ① fix2 保守规则（brief-fix2-conservative）：旧格式那条的旧 id 出现在墓碑里、又证明不了，整次拒绝导入
+  assert.throws(() => archive.importArchive(pkg.dir, mem, { force: true }), (e) => e.code === 'IMPORT_TOMBSTONE_UNCERTAIN')
+  assert.deepEqual(ids(exp.loadAll(mem)), [old.id], '拒绝导入之后，旧格式那条不能跟着被删')
 })
 
 test('墓碑有坏行：拒绝导入，目标目录原样不动', (t) => {
@@ -108,7 +111,7 @@ test('导入不改没碰到的文件：只有不相干的墓碑时，经历文�
   assert.equal(fs.readFileSync(path.join(fresh, 'self-experience.jsonl'), 'utf8'), modern('exp_keep', '留着的这条'))
 })
 
-sq('库里按种类认归属：经历 id 和章节 id 同名时，撤回和导入都不会删章节', (t) => {
+sq('库里按种类认归属：经历 id 和章节 id 同名时，撤回和导入都不会删章节', async (t) => {
   const { mem, out } = layout(t)
   chapterEvents.open(mem, { name: '海边的那些天', from: '2025-03-01' })
   const chId = chapterEvents.chapters(mem)[0].id
@@ -122,6 +125,7 @@ sq('库里按种类认归属：经历 id 和章节 id 同名时，撤回和导�
   }
   assert.equal(chaptersInDb(mem), 1, '撤回不删章节')
   archive.importArchive(pkg.dir, mem, { force: true })
+  await resignStorage(mem, { write: true })
   assert.equal(chaptersInDb(mem), 1, '导入也不删章节')
   assert.deepEqual(ids(exp.loadAll(mem, { backend: 'sqlite' })), ['exp_keep'])
 })
@@ -131,8 +135,8 @@ sq('库里事件的索引和内容对不上、又牵涉到撤回过的经历：�
   exp.addExperience(mem, { text: '迁移前的一条' })
   migrate(mem)
   const a = exp.addExperience(mem, { text: '要撤回的' }, { backend: 'sqlite' })
-  const b = exp.addExperience(mem, { text: '别人的' }, { backend: 'sqlite', dualWrite: false })
-  exp.reviseExperience(mem, { id: b.id, thought: '别人的后记' }, { backend: 'sqlite', dualWrite: false })
+  const b = insertLegacyRecord(mem, legacyOnlyRecord(mem, '别人的'))
+  insertLegacyLater(mem, b.id, '别人的后记')
   // 干净的一份留作导入目标：在它上面正常撤回 a，得到墓碑
   const target = path.join(tmp(t), 'plugin-data', 'biomimetic-memory')
   fs.cpSync(mem, target, { recursive: true })
@@ -146,7 +150,7 @@ sq('库里事件的索引和内容对不上、又牵涉到撤回过的经历：�
   // 撤回：拒绝，b 的后记还在，a 也还在（库和文件都没改）
   assert.throws(() => eraseExperience(mem, { id: a.id, reason: '测试：撤回', actor: 'self' }), (e) => e.code === 'ERASE_STORE_INDEX_CONFLICT')
   assert.equal(laterOfB(mem), 1, '别人的后记不能被删')
-  assert.ok(exp.loadAll(mem, { backend: 'sqlite' }).some((r) => r.id === a.id))
+  assert.ok(exp.loadAll(mem, { backend: 'sqlite', includeSealed: true, reason: 'test:erase-conflict' }).some((r) => r.id === a.id))
   // 导入：带冲突的备份导进有 a 墓碑的目录，拒绝
   const pkg = archive.exportArchive(mem, out, { name: 'pkg' })
   assert.throws(() => archive.importArchive(pkg.dir, target, { force: true }), /对不上/)
@@ -194,7 +198,7 @@ sq('恢复演练用严格读法：库里有解析不了的记录就判不可恢�
   const { mem, out } = layout(t)
   exp.addExperience(mem, { text: '迁移前的一条' })
   migrate(mem)
-  exp.addExperience(mem, { text: '只在库里的一条' }, { backend: 'sqlite', dualWrite: false })
+  insertLegacyRecord(mem, legacyOnlyRecord(mem, '只在库里的一条'))
   const db = new sqlite.DatabaseSync(path.join(mem, 'memory.sqlite'))
   db.prepare("UPDATE records SET json = '{这一行坏了' WHERE rowid = (SELECT max(rowid) FROM records)").run()
   db.close()

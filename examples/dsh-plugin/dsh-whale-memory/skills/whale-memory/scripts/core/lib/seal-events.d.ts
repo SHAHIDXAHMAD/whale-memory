@@ -19,7 +19,10 @@ export interface SealedInfo {
 export function eventsFile(memDir: string): string
 /** 同一把锁里重读 → 判断 → 追加；已是这个状态就 noop，不写第二条 */
 /** keys：这条经历的其他身份（旧 id）；initial：行内旧式封存标记。按这些键上最晚的动作判断是不是 noop */
-export function decide(memDir: string, opts: { id: string; action: SealAction; note?: string; dryRun?: boolean; keys?: string[]; initial?: boolean }, lockOpts?: Record<string, unknown>): { row: SealEvent | null; noop: boolean }
+export function decide(memDir: string, opts: { id: string; action: SealAction; note?: string; dryRun?: boolean; keys?: string[]; initial?: boolean }, lockOpts?: Record<string, unknown>):
+  | { ok: true; noop: false; id: string; at: string; action: SealAction; note: string }
+  | { ok: true; noop: false; action: SealAction; dryRun: true }
+  | { ok: true; noop: true; action: SealAction }
 export function readAll(memDir: string): { rows: SealEvent[]; bad: number }
 /** 现在（或截至 until）仍封存着的经历；strict 时坏行会抛 SEAL_EVENTS_CORRUPT */
 export function sealedByExp(memDir: string, opts?: { until?: number | null; strict?: boolean }): Map<string, SealedInfo>

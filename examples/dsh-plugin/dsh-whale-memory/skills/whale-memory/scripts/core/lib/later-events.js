@@ -6,6 +6,8 @@ import path from 'node:path'
 import { withFileLock } from './file-lock.js'
 import { before } from './as-of.js'
 import { readView } from './visibility.js'
+import { isExperienceKey } from './identity.js'
+import { inputError } from './write-receipt.js'
 
 const FILE = 'later-events.jsonl'
 
@@ -16,8 +18,8 @@ export function eventsFile(memDir) {
 // 造一行后记事件，但**不落盘**。写路径切 sqlite 时，JSONL 与库必须存同一行（逐字段相同），
 // 所以"造行"和"写行"拆开：append = buildRow + appendRow。
 export function buildRow({ id, thought, reason = '', feeling = [] } = {}) {
-  if (!String(id || '').trim()) throw new Error('id cannot be empty（id 不能为空）')
-  if (!String(thought || '').trim()) throw new Error('thought cannot be empty（thought 不能为空）')
+  if (!isExperienceKey(id)) throw Object.assign(new Error('id cannot be empty or invalid（id 不能为空，且必须是合法经历键）'), { code: 'INVALID_EXPERIENCE_KEY' })
+  if (!String(thought || '').trim()) throw inputError('thought cannot be empty（thought 不能为空）')
   const now = new Date()
   const row = {
     id: String(id),
@@ -36,7 +38,7 @@ export function append(memDir, payload = {}, opts = {}) {
 
 // 追加一行**已经造好**的事件（双写用：同一行同时进 JSONL 与库）
 export function appendRow(memDir, row, opts = {}) {
-  if (!isValid(row)) throw new Error('later 事件不合格（缺 id / thought），拒绝写入')
+  if (!isValid(row)) throw inputError('later 事件不合格（缺 id / thought），拒绝写入', 'LATER_EVENT_INVALID')
   fs.mkdirSync(memDir, { recursive: true })
   return withFileLock(eventsFile(memDir) + '.lock', () => {
     const file = eventsFile(memDir)
@@ -90,7 +92,7 @@ function readRaw(memDir) {
 
 // 一行算不算合格的后记事件。文件和 SQLite 两个容器用同一条判据，坏行的口径才一致
 export function isValid(r) {
-  return Boolean(r && r.id && r.thought)
+  return Boolean(r && isExperienceKey(r.id) && r.thought)
 }
 
 // until：只要这一刻之前（含）写下的后记，「翻回那天的自己」用

@@ -60,7 +60,7 @@ export const indexFile = (dir) => path.join(dir, INDEX)
 export const internals = { FILE, INDEX }
 
 const coded = (message, code, extra = {}) => Object.assign(new Error(message), { code }, extra)
-const fail = (error, extra = {}) => ({ ok: false, error, ...extra })
+const fail = (error, extra = {}) => ({ ok: false, code: extra.code || 'INVALID_INPUT', error, ...extra })
 
 function gate(chatKey) {
   if (isPrivateKey(chatKey)) return null
@@ -421,7 +421,7 @@ function append(dir, row) {
 }
 
 /**
- * 写下一条想象。同一句还开着时重复写是 noop，返回原来那条的 id（在同一把锁里取）。
+ * 写下一条想象。同一句还开着时重复写是 noop（在同一把锁里判断）；统一身份 ② 2.1 起空操作只回 { ok, noop: true }，不交回原来那条的 id。
  * 输入不对返回 { ok: false }；抽屉读不出来抛；抽屉认不清（坏行、归属不明）返回 { ok: false, code }。
  */
 export function leaveImagined(dir, { chatKey, text } = {}) {
@@ -431,18 +431,17 @@ export function leaveImagined(dir, { chatKey, text } = {}) {
   if (!t) return fail('text cannot be empty.（text 不能是空的。）')
   const n = [...t].length
   if (n > LIMITS.text) return fail('text is too long (' + n + '/' + LIMITS.text + ' chars).（text 太长（' + n + '/' + LIMITS.text + ' 字）。）')
-  // 先建目录再拿锁：目录不存在时 withWriteLock 不加锁
-  fs.mkdirSync(dir, { recursive: true })
+  // 审23-阻断4：目录在外锁里建（create），不在锁外抢先建出来
   return withWriteLock(dir, () => {
     const s = scan(dir)
     const stop = blocked(s)
     if (stop) return stop
     const same = openMatch(dir, s, t)
-    if (same) return { ok: true, id: same, noop: true }
+    if (same) return { ok: true, noop: true }
     const row = { id: newId(s.items), ...stamp(), imagined: true, act: 'leave', imagining: { text: t } }
     append(dir, row)
-    return { ok: true, id: row.id, writtenDay: row.day, noop: false }
-  })
+    return { ok: true, id: row.id, at: row.at, noop: false }
+  }, { create: true })
 }
 
 /** 放下一条：之后默认不显示，查看全部（all）时还在，原文不删。不用理由；放下两次是 noop。 */
@@ -457,10 +456,11 @@ export function letGoImagined(dir, { chatKey, id } = {}) {
     if (stop) return stop
     const item = s.items.get(key)
     if (!item) return fail('No such item in the drawer: ' + key + '（抽屉里没有这一条：' + key + '）')
-    if (item.status === 'letgo') return { ok: true, id: key, noop: true }
-    append(dir, { id: key, ...stamp(), imagined: true, act: 'letgo' })
-    return { ok: true, id: key, noop: false }
-  })
+    if (item.status === 'letgo') return { ok: true, noop: true, id: key }
+    const row = { id: key, ...stamp(), imagined: true, act: 'letgo' }
+    append(dir, row)
+    return { ok: true, id: key, at: row.at, noop: false }
+  }, { missing: () => fail('No such item in the drawer: ' + key + '（抽屉里没有这一条：' + key + '）') })
 }
 
 // list 的条数：没给（undefined / null）用默认；给了要是 1 到 listMax 的整数，否则返回 null
@@ -506,6 +506,9 @@ export function listImagined(dir, { chatKey, all = false, limit, before } = {}) 
     const body = texts(dir, page)
     const items = page.map((x) => ({ id: x.id, imagined: true, text: body.get(x.id), writtenDay: x.writtenDay, status: x.status, ...(x.status === 'letgo' ? { letGoDay: x.letGoDay } : {}) }))
     return { ok: true, imagined: true, note: NOTE, items, total, more, next: more ? page[0].id : null }
+  }, {
+    // 记忆目录都还没有：抽屉一定是空的（审23b-阻断1：不在锁外跑整段读写回调）
+    missing: () => cursor ? fail('No such item in the drawer: ' + cursor + '（抽屉里没有这一条：' + cursor + '）') : { ok: true, imagined: true, note: NOTE, items: [], total: 0, more: false, next: null }
   })
 }
 

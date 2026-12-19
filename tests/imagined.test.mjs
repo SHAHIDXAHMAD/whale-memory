@@ -54,7 +54,9 @@ test('T1 写下、放下、打开看：每一行都带 imagined: true，正文�
   assert.equal(a.ok, true)
   assert.equal(a.noop, false)
   assert.match(a.id, /^imag_[a-z0-9]+$/)
-  assert.match(a.writtenDay, /^\d{4}-\d{2}-\d{2}$/)
+  // 统一身份 ② 2.1：新写的回执只给新行的 id / at（不再给 writtenDay）；列表里的日期仍叫 writtenDay
+  assert.match(a.at, /^\d{4}-\d{2}-\d{2}T/)
+  assert.equal('writtenDay' in a, false)
   const b = leave(mem, '怕那台旧收音机哪天再也修不好')
   assert.notEqual(a.id, b.id)
 
@@ -79,7 +81,9 @@ test('T1 写下、放下、打开看：每一行都带 imagined: true，正文�
   }
 
   // 放下：默认不显示，all 时还在，带放下那天；原文不删
-  assert.deepEqual(imagined.letGoImagined(mem, { chatKey: OWNER, id: b.id }), { ok: true, id: b.id, noop: false })
+  const gone = imagined.letGoImagined(mem, { chatKey: OWNER, id: b.id })
+  assert.deepEqual(gone, { ok: true, id: b.id, at: gone.at, noop: false })
+  assert.match(gone.at, /^\d{4}-\d{2}-\d{2}T/)
   assert.deepEqual(imagined.listImagined(mem, { chatKey: OWNER }).items.map((x) => x.id), [a.id])
   const all = imagined.listImagined(mem, { chatKey: OWNER, all: true }).items
   assert.deepEqual(all.map((x) => [x.id, x.status]), [[a.id, 'open'], [b.id, 'letgo']])
@@ -89,11 +93,12 @@ test('T1 写下、放下、打开看：每一行都带 imagined: true，正文�
   assert.equal('reason' in lines(mem).at(-1), false, '放下不用理由')
 })
 
-test('T1 去重：同一句还开着时再写是 noop，返回原来那条的 id；放下的同一句可以重写；放下两次是 noop', (t) => {
+// 统一身份 ② 2.1：空操作只回 { ok, noop: true }，不再交回存储里原来那条的 id（原名「返回原来那条的 id」）
+test('T1 去重：同一句还开着时再写是 noop，不交回原来那条的 id；放下的同一句可以重写；放下两次是 noop', (t) => {
   const { mem } = layout(t)
   const a = leave(mem, '想去看海')
-  assert.deepEqual(leave(mem, '想去看海'), { ok: true, id: a.id, noop: true })
-  assert.deepEqual(leave(mem, ' 想去看海 '), { ok: true, id: a.id, noop: true })
+  assert.deepEqual(leave(mem, '想去看海'), { ok: true, noop: true })
+  assert.deepEqual(leave(mem, ' 想去看海 '), { ok: true, noop: true })
   assert.equal(lines(mem).length, 1)
   assert.equal(imagined.letGoImagined(mem, { chatKey: OWNER, id: a.id }).noop, false)
   assert.equal(imagined.letGoImagined(mem, { chatKey: OWNER, id: a.id }).noop, true)
@@ -204,8 +209,15 @@ test('T4 行坏、顺序坏：badLines 数到；list 和写入都拒绝，只给
   assert.ok(!cli.stdout.includes('秘密暗号甲'))
   const app = createApp({ data, mem, owner: false, readonly: false, lang: 'zh', token: 'test-token-' + 'x'.repeat(32) }, { doctor: runDoctor })
   const res = app.handle({ method: 'GET', url: '/v1/doctor', headers: { host: '127.0.0.1:7411', authorization: 'Bearer test-token-' + 'x'.repeat(32) } })
-  const body = JSON.stringify(res.response ? res.response.body : res.body)
-  assert.match(body, /imagined-events\.jsonl 5 行认不出来/)
+  const payload = res.response ? res.response.body : res.body
+  const body = JSON.stringify(payload)
+  // 统一身份 ② 2.6：/v1/doctor 经本机授权后也只给固定状态、检查名和条数，不给自由文本 detail。
+  // 审23-建议：坏行数以结构化计数给出（文件名 → 行数），这里照旧精确核 5 行。
+  assert.equal(payload.report.ok, false)
+  assert.deepEqual(payload.report.checks.find((c) => c.name === '坏行'), { name: '坏行', ok: false, badLines: { 'imagined-events.jsonl': 5 } })
+  assert.equal(JSON.stringify(payload.report).includes('认不出来'), false, '自由文本 detail 不出门')
+  assert.ok(!body.includes('秘密暗号甲'))
+  assert.ok(!body.includes(mem), 'HTTP 体检不回显路径')
 })
 
 test('T4 体检：只有合法抽屉、还没写经历的新库不算经历丢了；重复放下不算坏', (t) => {

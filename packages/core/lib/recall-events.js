@@ -6,6 +6,8 @@ import path from 'node:path'
 import { withFileLock } from './file-lock.js'
 import { before } from './as-of.js'
 import { readView } from './visibility.js'
+import { isExperienceKey } from './identity.js'
+import { fileVersion } from './file-version.js'
 
 const FILE = 'recall-events.jsonl'
 
@@ -21,7 +23,7 @@ function ensureDir(memDir) {
 
 // 造一行想起事件，但**不落盘**（写路径切 sqlite 时两边存同一行，见 later-events.buildRow）
 export function buildRow({ id, query = '', chatKey = '', backfilled = false } = {}) {
-  if (!String(id || '').trim()) throw new Error('id cannot be empty（id 不能为空）')
+  if (!isExperienceKey(id)) throw Object.assign(new Error('id cannot be empty or invalid（id 不能为空，且必须是合法经历键）'), { code: 'INVALID_EXPERIENCE_KEY' })
   const row = {
     id: String(id),
     at: new Date().toISOString(),
@@ -92,7 +94,7 @@ function readRaw(memDir) {
 
 // 一行算不算合格的想起事件。文件和 SQLite 两个容器用同一条判据，坏行的口径才一致
 export function isValid(r) {
-  return Boolean(r && r.id)
+  return Boolean(r && isExperienceKey(r.id))
 }
 
 // 进程内缓存：同一进程里连续 recall 不再重复解析整个事件文件
@@ -103,17 +105,20 @@ export function countByExp(memDir, { until = null, includeSealed, reason } = {})
   return readView(memDir, () => rawCounts(memDir, until), { includeSealed, reason, kind: 'eventMap' })
 }
 
-// 原样计数（缓存的是原样结果；默认视图每次现按封存状态过滤）
+function cloneCounts(map) {
+  return new Map([...map].map(([id, value]) => [id, { ...value }]))
+}
+
+// 原样计数（缓存只存内部值；调用方拿到 Map 和值的复制件）
 function rawCounts(memDir, until) {
   const file = eventsFile(memDir)
-  let stamp = ''
-  try { const st = fs.statSync(file); stamp = st.mtimeMs + ':' + st.size } catch { }
+  const stamp = fileVersion(file)
   const hit = until === null ? memo.get(memDir) : null
-  if (hit && hit.stamp === stamp) return hit.map
+  if (hit && hit.stamp === stamp) return cloneCounts(hit.map)
 
   const map = countRows(readRaw(memDir).rows, { until })
   if (until === null) memo.set(memDir, { stamp, map })
-  return map
+  return cloneCounts(map)
 }
 
 // 同上，但输入是已经读出来的行（不碰文件、不走缓存）：SQLite 后端走这里

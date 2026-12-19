@@ -32,6 +32,20 @@ export function isLockTimeout(value) {
 // 单写者假设（"不会有别人同时写"）到这里结束。锁里只做本地文件/库操作，不联网、不做长任务。
 // 默认等 30 秒、每 5ms 探一次：写入本身很短，真等这么久只有一种可能——有人拿着锁卡住了（那就报错）。
 export const WRITE_LOCK = '.write.lock'
+export function outerWriteLockPath(dir) {
+  const base = path.resolve(String(dir))
+  return path.join(path.dirname(base), '.' + path.basename(base) + '.write.lock')
+}
+
+// 本进程正在 withWriteLock 里的目录（同步调用栈里的重入用）。锁里的代码都是同步的，同一进程里不会交错。
+// 只认 withWriteLock 自己拿的锁：别人用 withOuterWriteLock 拿着外锁（比如导入）时，业务写照样要等。
+const heldWrite = new Set()
+
+/** 换目录时也稳定的兄弟锁。导入全程持有；业务写在外锁里再拿目录内旧锁。 */
+export function withOuterWriteLock(dir, fn, { timeoutMs = writeLockTimeoutMs, pollMs = 5, ...rest } = {}) {
+  return withFileLock(outerWriteLockPath(dir), fn, { timeoutMs, pollMs, ...rest })
+}
+
 const DEFAULT_WRITE_LOCK_TIMEOUT_MS = 30000
 let writeLockTimeoutMs = DEFAULT_WRITE_LOCK_TIMEOUT_MS
 
@@ -48,13 +62,43 @@ export function setWriteLockTimeout(ms) {
   return previous
 }
 
-export function withWriteLock(dir, fn, { timeoutMs = writeLockTimeoutMs, pollMs = 5, ...rest } = {}) {
-  const base = String(dir)
-  // 目录还不存在时没有"别人正在这里写"这回事，直接跑；也不为了一次必然失败的"找不到这条"
-  // 先把空目录建出来（tests/mkdir-behavior.test.mjs 钉着这条）。真要写的入口（addExperience）
-  // 自己在拿锁之前建目录，所以"从零开始写"仍然会被锁住。
-  if (!fs.existsSync(base)) return fn()
-  return withFileLock(path.join(base, WRITE_LOCK), fn, { timeoutMs, pollMs, ...rest })
+/**
+ * 目录写锁。审23-阻断4：顺序固定为「先拿目录外的兄弟锁 → 再判断目录在不在、要不要建 → 再拿目录内的旧锁」。
+ * 以前先判断目录、不在就不加锁直接跑：导入在两次改名之间目录恰好不存在，业务写就绕过了外锁，还可能抢先把目录建出来。
+ * - create: true：要真写的入口用。上级目录先建（导入不会挪走上级目录），目标目录在外锁里建。
+ * - create: false（默认）：不建目录（tests/mkdir-behavior.test.mjs 钉着「不为必然失败的找不到建空目录」）。
+ *   目录不存在、但上级目录在：在外锁里跑 missing()（给了的话）或 fn。
+ *   连上级目录都不存在：不建上级目录、不拿锁，也不跑 fn；给了 missing 就返回它，没给抛 MEMORY_DIR_MISSING（审23b-阻断1）。
+ * 同一调用栈里重入（比如业务写里再追加事件）直接执行，不会自己等自己。
+ */
+// 上级目录都不存在：调用方给了 missing 就用它的确定结果；没给就 fail closed，不替它猜
+function dirMissing(missing, base) {
+  if (typeof missing === 'function') return missing()
+  throw Object.assign(new Error('记忆目录和它的上一级都不存在：' + path.basename(base) + '。（MEMORY_DIR_MISSING）'), { code: 'MEMORY_DIR_MISSING' })
+}
+
+export function withWriteLock(dir, fn, { timeoutMs = writeLockTimeoutMs, pollMs = 5, create = false, missing = null, ...rest } = {}) {
+  const base = path.resolve(String(dir))
+  if (heldWrite.has(base)) {
+    if (create) fs.mkdirSync(base, { recursive: true })
+    return fn()
+  }
+  const opts = { timeoutMs, pollMs, ...rest }
+  const parent = path.dirname(base)
+  if (create) fs.mkdirSync(parent, { recursive: true })
+  // 审23b-阻断1：上级目录都不存在时外锁没地方放。以前在这里无锁跑完整的写回调：
+  // 检查之后恰好有导入把目录装上，回调就在锁外解析身份、追加事件。现在只给确定的「缺失」结果，不跑 fn。
+  else if (!fs.existsSync(parent)) return dirMissing(missing, base)
+  const held = (run) => {
+    heldWrite.add(base)
+    try { return run() } finally { heldWrite.delete(base) }
+  }
+  return withOuterWriteLock(base, () => {
+    if (create) fs.mkdirSync(base, { recursive: true })
+    // 外锁拿在手里：导入换不了目录。目录不存在时有 missing 就给确定的缺失结果，没有就在锁里跑 fn（它只会读到空）
+    else if (!fs.existsSync(base)) return typeof missing === 'function' ? missing() : held(fn)
+    return withFileLock(path.join(base, WRITE_LOCK), () => held(fn), opts)
+  }, opts)
 }
 
 // 临时文件 + fsync + rename 原子替换。中途崩了只会留下 <file>.tmp-*，正式文件保持旧内容。

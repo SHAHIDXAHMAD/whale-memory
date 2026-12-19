@@ -24,7 +24,9 @@ test('工具抛错：前两次照旧，第 3 次起回执里提醒，并带 repe
   const { call } = setup(t)
   const one = call('memory_revise', { thought: '当时没想明白' })
   assert.equal(one.isError, true)
-  assert.deepEqual(one.structuredContent, { ok: false, error: one.structuredContent.error })
+  // 统一身份 ② 2.2：写函数失败一律带 code；回执形状仍然只有 ok / code / error 三个字段
+  assert.deepEqual(one.structuredContent, { ok: false, code: one.structuredContent.code, error: one.structuredContent.error })
+  assert.match(one.structuredContent.code, /^[A-Z_]+$/)
   assert.match(one.structuredContent.error, /Missing id/)
   assert.equal(JSON.stringify(one.structuredContent).includes('连续失败'), false, '第 1 次不提醒')
   assert.equal(JSON.stringify(call('memory_revise', { thought: '当时没想明白' }).structuredContent).includes('连续失败'), false, '第 2 次不提醒')

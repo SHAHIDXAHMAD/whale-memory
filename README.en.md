@@ -82,7 +82,6 @@ So you can ask her "what did you think then" and "how do you see it now", and ea
   From 0.43 sealing is **filtered by default**: every read (listing, reading by id, recall, the book, recap, unfinished items, links, linked facts) leaves out what she has sealed **now**,
   also when looking back at an earlier day, and it comes back once she unseals it; references and links to it on other records are removed too, with no "something sealed" placeholder and no count of sealed items.
   When you really need everything (backup, export, migration, health checks, or she wants to look herself), pass `{ includeSealed: true, reason: 'what it is for' }`; without `reason` the read throws (`includeSealed` only accepts a boolean).
-  The seal state is the one in the backend you are reading: a seal written only to SQLite (`dualWrite: false`) only takes effect there.
 - **It never treats an imagining as something that happened.** The futures she imagines (hopes, fears) live in a separate drawer that never comes up by itself and can never be used to show that anything happened (0.40+, off by default; see section 4 of [host-boundary-zh.md](docs/host-boundary-zh.md)).
 
 ## Use it from code

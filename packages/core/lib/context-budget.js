@@ -1,5 +1,5 @@
 import { renderTwoPart } from './self-experience.js'
-import { sealedSwitch } from './visibility.js'
+import { dropMarked, sealedSwitch } from './visibility.js'
 
 export function renderHitsForContext(hits, { query = '', budgetChars, excerptChars = 1200, lang = 'zh', now = null, includeSealed = false } = {}) {
   if (sealedSwitch(includeSealed)) throw new Error('includeSealed is unavailable in context')
@@ -7,8 +7,7 @@ export function renderHitsForContext(hits, { query = '', budgetChars, excerptCha
   if (!Number.isSafeInteger(excerptChars) || excerptChars < 80) throw new RangeError('excerptChars must be an integer >= 80')
   let text = ''
   const included = [], omitted = []
-  for (const hit of hits) {
-    if (hit.sealed) continue
+  for (const hit of dropMarked(hits)) {
     const prefix = (text ? '\n\n' : '') + '[id: ' + hit.id + ']\n'
     const room = budgetChars - text.length
     const view = size => prefix + renderTwoPart(hit, { lang, now, excerpt: { query, maxChars: size } })

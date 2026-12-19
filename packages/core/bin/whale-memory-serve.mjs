@@ -43,6 +43,8 @@ import { parseArgs as parseDataArgs, buildTools, imaginedOffTool } from './whale
 import { snapshot as coreMetrics } from '../lib/metrics.js'
 import { isLockTimeout, setWriteLockTimeout } from '../lib/file-lock.js'
 import { inside } from '../lib/archive.js'
+import { assertSealReadable } from '../lib/visibility.js'
+import { writeFailure } from '../lib/write-receipt.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const VERSION = (() => { try { return JSON.parse(fs.readFileSync(path.join(HERE, '..', 'package.json'), 'utf8')).version } catch { return '0.0.0' } })()
@@ -70,6 +72,8 @@ export const HTTP_LIMITS = Object.freeze({
 // 认幂等键的工具：返回的都是「回执」（id / ok / noop / at）。读工具与醒来不认——它们的返回里有正文，
 // 不值得为了重放在内存里多留一份。抽屉只有写动作认（见 idempotentCall）。
 export const IDEMPOTENT_TOOLS = Object.freeze(['memory_write', 'memory_revise', 'memory_unfinished', 'memory_seal', 'memory_link', 'memory_chapter', 'memory_unsaid'])
+// 回执里的 id / from / to / refs 是经历键的工具（重放时按当前身份过滤）
+const EXPERIENCE_ID_TOOLS = new Set(['memory_write', 'memory_revise', 'memory_unfinished', 'memory_link'])
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', 'localhost'])
 // Host 头整串匹配：回环名字，可带 :端口。'127.0.0.1:x@evil.com'、'[::1]evil.com'、'localhost:' 都不算
@@ -288,6 +292,8 @@ function classify(error) {
   const code = typeof error?.code === 'string' ? error.code : ''
   const message = String(error && error.message ? error.message : error)
   if (code === 'LOCK_TIMEOUT' || code === 'STORE_BUSY') return { status: 503, code: 'busy', message: BUSY_MESSAGE, detail: code, retryAfter: RETRY_AFTER_SECONDS }
+  // 审23-应改2：库层标明可以原样给调用方看的输入错误（只含调用方给的值），外壳只做协议转换：400 rejected，带上 code
+  if (error?.publicMessage === true) return { status: 400, code: 'rejected', message, detail: code || undefined }
   if (code) return { status: 500, code: 'storage_error', message: STORAGE_MESSAGE, detail: code, raw: message }
   if (error instanceof TypeError || error instanceof RangeError || error instanceof ReferenceError || error instanceof SyntaxError) return { status: 500, code: 'internal_error', message: INTERNAL_MESSAGE, detail: error.name, raw: error.stack || message }
   return { status: 400, code: 'rejected', message }
@@ -300,16 +306,33 @@ const fail = (status, code, message, extra = {}) => ({ status, body: { ok: false
 const busy = (detail) => fail(503, 'busy', BUSY_MESSAGE, { detail, headers: { 'Retry-After': String(RETRY_AFTER_SECONDS) } })
 const tooLarge = () => fail(413, 'too_large', 'The request body is over ' + MAX_BODY_BYTES + ' bytes（请求体超过 ' + MAX_BODY_BYTES + ' 字节）')
 
-// 体检报告去掉本机绝对路径：report.dir 删掉，各项 detail 里的目录换成标记
-function scrubReport(report, cfg) {
-  if (!report || typeof report !== 'object' || Array.isArray(report)) return report
-  const { dir, ...rest } = report
-  const marks = [[dir, '<memory-dir>'], [cfg.mem && path.resolve(cfg.mem), '<memory-dir>'], [cfg.data && path.resolve(cfg.data), '<data-root>']]
-    .filter(([p]) => typeof p === 'string' && p)
-    .sort((a, b) => b[0].length - a[0].length)
-  const clean = (s) => marks.reduce((acc, [p, mark]) => acc.split(p).join(mark), s)
-  if (Array.isArray(rest.checks)) rest.checks = rest.checks.map((c) => (c && typeof c.detail === 'string' ? { ...c, detail: clean(c.detail) } : c))
-  return rest
+// 坏行计数只认「小写文件名.jsonl → 非负整数」，别的键（路径、id、自由文本）一律丢掉
+function badLineCounts(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const out = {}
+  for (const [name, count] of Object.entries(value)) {
+    if (/^[a-z][a-z-]*\.jsonl$/.test(name) && Number.isSafeInteger(count) && count >= 0) out[name] = count
+  }
+  return Object.keys(out).length ? out : null
+}
+
+// HTTP doctor 只给固定检查名、布尔状态和条数。路径、经历 id、正文、自由文本 detail 一律不出门。
+function scrubReport(report) {
+  const checks = Array.isArray(report?.checks) ? report.checks : []
+  return {
+    ok: Boolean(report?.ok),
+    // 审23-建议：只放行结构化坏行计数（固定文件名 → 非负整数），自由文本 detail 照旧一律不出门
+    checks: checks.map((c) => {
+      const out = { name: String(c?.name || ''), ok: Boolean(c?.ok) }
+      const counts = badLineCounts(c?.badLines)
+      return counts ? { ...out, badLines: counts } : out
+    }),
+    counts: {
+      checks: checks.length,
+      passed: checks.filter((c) => c?.ok).length,
+      failed: checks.filter((c) => !c?.ok).length
+    }
+  }
 }
 
 // ── 应用（纯函数：不碰 socket，方便测试，也方便嵌进别的 Node 宿主）──────────
@@ -353,6 +376,35 @@ export function createApp(cfg, { doctor = null, tools: toolsOverride = null, now
     idem.set(key, entry)
   }
   const toolStat = (name) => (stats.tools[name] ||= { count: 0, errors: 0, msTotal: 0, msMax: 0 })
+
+  function replayResult(tool, result, args, state) {
+    // 管理操作是明确例外；当前 id、墓碑字段等仍按历史回执保留。
+    if (tool.name === 'memory_seal') return { ...result, replayed: true }
+    const supplied = new Set()
+    for (const key of ['id', 'from', 'to', 'expId']) if (typeof args[key] === 'string') supplied.add(args[key])
+    for (const id of Array.isArray(args.refs) ? args.refs : []) if (typeof id === 'string') supplied.add(id)
+    const base = { ok: true }
+    for (const key of ['code', 'noop', 'id', 'at', 'from', 'to', 'choice', 'state', 'status', 'action', 'name', 'note', 'feeling', 'refs']) {
+      if (result?.[key] !== undefined) base[key] = result[key]
+    }
+    // 审23-应改1：按统一身份集合判断，「现在看得见的身份」才留。以前只删「找得到且隐藏」的，
+    // 撤回以后已经没有实体、只剩墓碑的键（resolve 是 notfound），还有歧义的弱旧 id，都会原样重放出去。
+    // 只有经历类工具的这几个字段是经历键；章节、抽屉回执里的 id 是它们自己的键，不按经历解析。
+    const experienceIds = EXPERIENCE_ID_TOOLS.has(tool.name)
+    const hidden = (id) => {
+      if (typeof id !== 'string' || supplied.has(id) || !experienceIds) return false
+      const hit = state?.resolve(id)
+      if (hit?.kind !== 'found') return true
+      return Boolean(state.byCur.get(hit.cur)?.isHidden)
+    }
+    for (const key of ['id', 'from', 'to']) if (hidden(base[key])) delete base[key]
+    if (Array.isArray(base.refs)) {
+      const kept = base.refs.filter((id) => !hidden(id))
+      if (kept.length) base.refs = kept
+      else delete base.refs
+    }
+    return { ...base, replayed: true }
+  }
 
   /** 第一步：只看请求行和头。返回 { response } 表示已经有结论；返回 { finish } 表示要读完请求体再说。 */
   function route({ method, url, headers = {} }) {
@@ -441,8 +493,17 @@ export function createApp(cfg, { doctor = null, tools: toolsOverride = null, now
       if (seen && t - seen.at > IDEMPOTENCY_TTL_MS) { idem.delete(cacheKey); seen = undefined }   // 命中了也再核对一次有效期
       if (seen) {
         if (seen.hash !== hash) return fail(409, 'idempotency_conflict', 'This Idempotency-Key was already used with different arguments（这个 Idempotency-Key 已经配过另一组参数）')
-        stats.idempotentReplays += 1
-        return { status: 200, headers: { 'Idempotent-Replay': 'true' }, body: seen.body }
+        try {
+          // ② 2.4：先开当前读取门。读不出来就报错，既不交旧成功，也绝不重新执行写操作。
+          const view = assertSealReadable(cfg.mem)
+          const result = replayResult(tool, seen.body.result, args, view.identityState)
+          stats.idempotentReplays += 1
+          return { status: 200, headers: { 'Idempotent-Replay': 'true' }, body: { ...seen.body, result } }
+        } catch (e) {
+          const c = classify(e)
+          if (c.status >= 500 && c.status !== 503) logFailure(label, c)
+          return fail(c.status, c.code, c.message, { detail: c.detail, headers: c.retryAfter ? { 'Retry-After': String(c.retryAfter) } : undefined })
+        }
       }
     }
 
@@ -450,13 +511,14 @@ export function createApp(cfg, { doctor = null, tools: toolsOverride = null, now
     const started = now()
     let out
     try {
-      const result = tool.run(args)
+      let result = tool.run(args)
       const ok = !(result && result.ok === false)
-      if (!ok && isLockTimeout(result.error)) {
+      if (!ok && (isLockTimeout(result) || isLockTimeout(result.error))) {
         // 有几个库函数把等锁超时吞成了 { ok:false, error }（契约如此，不改库）：在这里认出来，按「稍后重试」回
         stat.errors += 1
         out = busy('LOCK_TIMEOUT')
       } else {
+        if (!ok && result && typeof result === 'object') result = writeFailure({ code: result.code, message: result.error })
         // 「跑了，但库说不行」（目标不存在等，契约 §4-2）：仍是 200，ok 为 false——调用方一律先看 ok。
         // 只有 ok 不为 false 的回执才占幂等键：失败的那次不该在之后的重试里被重放
         out = { status: 200, body: { ok, result } }

@@ -81,7 +81,7 @@ factKey.derive(rows, { until })           // 纯函数：事件行 → 现行
 - **与 `fact-cards.jsonl` 并存。** 那是另一套「关于他的稳定事实」（`fact-store.js`），口径不同：它带置信度，单值类（项目、地点、名字、关系）的旧值标 `supersededBy`，预算和喜好类可以同时保留多条。
 - **没有 undo API。** 撤销就是再写一次旧值。
 - **`value` 里抄的原话不会跟着清。** 如果你把记录原句写进 `value`，又让 `expId` 指另一条，撤回后按字节扫目录仍能搜到那句话。撤回前先用 `factsForExp(dir, id, { includeSealed: true, reason: 'erase-check' })` 看有哪些事实指向它（经历封存着时默认视图给的是空清单）。
-- **判坏的口径略有不同。** `erase` 只看一行能不能解析，`fact-key` 还按 `isValid` 判，所以可能出现「`erase` 删得动、`currentFacts` 却抛」；方向是保守的（读路径更严）。
+- **判坏的口径一样。** `erase` 和 `fact-key` 都按 `isValid` 判：事实文件里有一行不合格，`currentFacts` 会抛 `FACT_EVENTS_CORRUPT`，撤回也整次拒绝（`ERASE_EVENTS_CORRUPT`）。导入要剔行时事实文件有坏行，也拒绝导入（`IMPORT_FACTS_CORRUPT`）。
 - **`doctor` 不检查这个文件。** 它的坏行体检不包含 `fact-events.jsonl`，要自己留意。
 - **并发。** `erase` 不拿 `fact-events.jsonl.lock`（与其他事件文件一样）；和 `setFact` 同时跑，最后一次 rename 胜出。
 - `value` 不做 trim：`'拿铁'` 和 `'  拿铁  '` 算两代。

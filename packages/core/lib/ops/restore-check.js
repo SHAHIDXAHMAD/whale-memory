@@ -26,11 +26,11 @@ import * as linkEvents from '../link-events.js'
 import * as chapterEvents from '../chapter-events.js'
 import * as unsaid from '../unsaid.js'
 import * as imagined from '../imagined.js'
-import { isImaginedRow } from '../imagined-mark.js'
 import * as factKey from '../fact-key.js'
 import * as tombstones from '../tombstones.js'
 import { DB_FILE, sqliteAvailable, openDatabase, readSnapshot } from '../sqlite-store.js'
 import { withdrawnIds } from '../withdrawal-plan.js'
+import { classifyRow } from '../identity.js'
 
 // 库文件和它的旁文件：备份一般用 VACUUM INTO 重新打成一份，字节和原目录里的不同，所以按内容比；
 // 只有两边都有主库、而且按内容比过了，才把它们从逐字节比对里拿掉（只剩一个孤零零的 -wal 之类照样逐字节比）
@@ -43,13 +43,13 @@ const FULL = { includeSealed: true, reason: 'restore-check' }
 // 读通了还要看同一个快照里每一类事件有没有坏行：经历视图会跳过坏的后记、想起这些，业务接口却会拒读。
 function readStoreStrict(memDir) {
   try {
-    const rows = loadAll(memDir, { backend: 'sqlite', includeSealed: true, reason: 'restore-check' })
-    const snap = readSnapshot(memDir)
-    const bad = (snap.records.bad || 0) + Object.values(snap.events).reduce((n, e) => n + (e.bad || 0), 0)
-    if (bad) return { ok: false, code: 'STORE_BAD_ROWS', message: '库里有 ' + bad + ' 行记录或事件解析不了或不合格' }
-    // JSON 合法不等于是一条读得出来的经历：没有正文的、主键和内容里的 id 对不上的，业务读出来会少一条或者身份错位
+    // 复制目录后版本键变更是另一项新鲜度问题；先独立核库里的坏行，不能让 STORAGE_STALE 把坏行盖掉。
+    const raw = readSnapshot(memDir, { checkFresh: false })
+    const rawBad = (raw.records.bad || 0) + Object.values(raw.events).reduce((n, e) => n + (e.bad || 0), 0)
+    if (rawBad) return { ok: false, code: 'STORE_BAD_ROWS', message: '库里有 ' + rawBad + ' 行记录或事件解析不了或不合格' }
     const misfit = storeRecordMisfits(memDir)
     if (misfit) return { ok: false, code: 'STORE_BAD_RECORDS', message: '库里有 ' + misfit + ' 条记录没有正文、或者主键和内容里的 id 对不上' }
+    const rows = loadAll(memDir, { backend: 'sqlite', includeSealed: true, reason: 'restore-check' })
     return { ok: true, rows }
   } catch (error) {
     return { ok: false, code: String((error && error.code) || 'ERROR'), message: String((error && error.message) || error) }
@@ -58,7 +58,7 @@ function readStoreStrict(memDir) {
 
 // 库里每条记录能不能形成一条读得出来的经历：要有正文，主键要等于按读路径算出来的 id
 function storeRecordMisfits(memDir) {
-  const db = openDatabase(memDir)
+  const db = openDatabase(memDir, { readOnly: true })
   if (!db) return 0
   try {
     let n = 0
@@ -101,7 +101,7 @@ function sameDbBytes(a, b) {
 // 在一个读事务里读完，保证两张表是同一个时刻的。比的是业务会用到的列（id、day、at、json；kind、exp_id、at、json），
 // 不比 rowid / seq 的具体数值（VACUUM 会重排 rowid，剔除会留下 seq 空洞）。
 function storeContent(memDir) {
-  const db = openDatabase(memDir)
+  const db = openDatabase(memDir, { readOnly: true })
   if (!db) return null
   try {
     db.exec('BEGIN')
@@ -110,9 +110,10 @@ function storeContent(memDir) {
         .map((r) => ({ id: String(r.id), key: JSON.stringify([r.id, r.day, r.at, r.json]), json: String(r.json) }))
       const events = db.prepare('SELECT kind, exp_id, at, json FROM events ORDER BY seq').all()
         .map((e) => ({ kind: String(e.kind), key: JSON.stringify([e.kind, e.exp_id, e.at, e.json]), json: String(e.json) }))
-      // 新鲜度登记（每个源 JSONL 的字节数）：决定库读不读得通、写不写得进；迁移时间不比
+      // 新鲜度登记（完整文件版本键）：决定库读不读得通、写不写得进；迁移时间不比。
+      // 旧库没有 version 列时查询失败，按缺登记处理，不能退回只比 size。
       let sources = null
-      try { sources = JSON.stringify(db.prepare('SELECT file, size FROM sources ORDER BY file').all().map((r) => [r.file, Number(r.size)])) } catch { sources = null }
+      try { sources = JSON.stringify(db.prepare('SELECT file, size, version FROM sources ORDER BY file').all().map((r) => [r.file, Number(r.size), typeof r.version === 'string' ? r.version : null])) } catch { sources = null }
       return { records, events, sources }
     } finally {
       try { db.exec('COMMIT') } catch { }
@@ -162,11 +163,7 @@ function badExperiences(memDir) {
     if (!line.trim()) continue
     try {
       const r = JSON.parse(line)
-      // 合法旧记录可能没有 id 但顶层 text；只有"没有正文"或"解析失败"才算坏。
-      // 0.40：想象抽屉的行混进经历文件也算坏（和 self-experience 读经历同一条判据）
-      if (isImaginedRow(r)) { bad += 1; continue }
-      const body = (r.then && typeof r.then === 'object') ? r.then.text : r.text
-      if (!r || !String(body || '').trim()) bad += 1
+      if (!classifyRow(r).ok) bad += 1
     } catch { bad += 1 }
   }
   return bad
@@ -217,8 +214,11 @@ export function restoreCheck({ from, data = '' }) {
   check('备份包完整', true, manifest.files.length + ' 个文件，SHA-256 全部一致')
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-restore-check-'))
+  let packageDbCheck = null
   try {
     const restored = path.join(tmp, 'plugin-data', 'biomimetic-memory')
+    // 导入现在会先拒绝核不了的库。先留一份严格读库结果，恢复演练才能明确报「库能读」失败。
+    packageDbCheck = fs.existsSync(path.join(from, DB_FILE)) && sqliteAvailable() ? readStoreStrict(from) : null
     const imported = archive.importArchive(from, restored)
     const purged = (imported && imported.purged) || {}
     // 撤回过的：墓碑里的 id，加上导入按墓碑确认后剔掉的经历的当前 id（只靠旧 id 撤回的，墓碑里没有当前 id）
@@ -419,6 +419,9 @@ export function restoreCheck({ from, data = '' }) {
     }
   } catch (e) {
     check('恢复后能读', false, String(e.message || e))
+    if (packageDbCheck && !packageDbCheck.ok) {
+      check('库能读', false, DB_FILE + ' 按 sqlite 后端读不了（' + packageDbCheck.code + '）：' + packageDbCheck.message)
+    }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true })
   }

@@ -8,7 +8,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { withFileLock, writeFileAtomic } from './file-lock.js';
+import { withFileLock, withWriteLock, writeFileAtomic } from './file-lock.js';
 import { classifyEntry } from './storage-files.js';
 
 const FILE = 'fact-cards.jsonl';
@@ -113,14 +113,14 @@ export function saveFacts(dir, facts, { supersede = true } = {}) {
     const merged = mergeFacts([], incoming, Date.now(), supersede);
     return { added: merged.added, updated: merged.updated };
   }
-  fs.mkdirSync(dirPath, { recursive: true });
   const file = fileOf(dirPath);
-  return withFileLock(file + '.lock', () => {
+  // 审23-阻断4：业务写先拿目录写锁（外锁 → 建目录 → 内锁），和导入换目录互斥
+  return withWriteLock(dirPath, () => withFileLock(file + '.lock', () => {
     const merged = mergeFacts(loadFacts(dirPath), incoming, Date.now(), supersede);
     cleanupTemps(file);
     writeFileAtomic(file, serializeFacts(merged.rows));
     return { added: merged.added, updated: merged.updated };
-  });
+  }), { create: true });
 }
 
 function mergeFacts(existing, facts, now = Date.now(), supersede = true) {

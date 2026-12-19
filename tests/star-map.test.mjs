@@ -193,19 +193,21 @@ test('事件日志坏一行也报错（连线与星星大小都靠它）', (t) =
   // 三本事件账都要先存在：封了再解，两行都是有效的，B 仍然是看得见的
   assert.equal(exp.setSealed(mem, { id: b.id, sealed: true }).ok, true)
   assert.equal(exp.setSealed(mem, { id: b.id, sealed: false }).ok, true)
+  // 统一身份 ② 2.3：出图先开展示读取门（loadAll），封存日志坏行在门上就按读取门禁的标准码 SEAL_EVENTS_CORRUPT 拒绝；
+  // 照样整次失败（fail closed），只是错误码换成门禁统一的那个。联想 / 想起坏行仍由星图自己报 STARMAP_EVENT_CORRUPT。
   const cases = [
-    ['link-events.jsonl', '{"from":"x","to":"y"'],
-    ['recall-events.jsonl', 'not json at all'],
-    ['seal-events.jsonl', '{"id":"x",']
+    ['link-events.jsonl', '{"from":"x","to":"y"', 'STARMAP_EVENT_CORRUPT', /坏行/],
+    ['recall-events.jsonl', 'not json at all', 'STARMAP_EVENT_CORRUPT', /坏行/],
+    ['seal-events.jsonl', '{"id":"x",', 'SEAL_EVENTS_CORRUPT', /封存/]
   ]
-  for (const [name, broken] of cases) {
+  for (const [name, broken, code, message] of cases) {
     const file = path.join(mem, name)
     const backup = fs.readFileSync(file, 'utf8')
     try {
       fs.appendFileSync(file, broken + '\n', 'utf8')
       assert.throws(() => ok(mem), (error) => {
-        assert.equal(error.code, 'STARMAP_EVENT_CORRUPT', name + ' 的坏行没有报错')
-        assert.match(error.message, /坏行/)
+        assert.equal(error.code, code, name + ' 的坏行没有报错')
+        assert.match(error.message, message)
         return true
       }, name + ' 的坏行应当让出图失败')
     } finally {

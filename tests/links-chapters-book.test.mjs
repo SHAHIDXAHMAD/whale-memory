@@ -111,11 +111,11 @@ test('人生章节：名字、日期都要合法；重复开是空操作；改�
   const first = chapterEvents.open(dir, { name: '秋天', from: '2026-11-01' })
   assert.equal(first.noop, false)
   assert.equal(chapterEvents.open(dir, { name: '秋天', from: '2026-11-01' }).noop, true)
-  assert.equal(chapterEvents.rename(dir, { id: first.row.id, name: '秋天' }).noop, true, '同名不算改名')
+  assert.equal(chapterEvents.rename(dir, { id: first.id, name: '秋天' }).noop, true, '同名不算改名')
   assert.throws(() => chapterEvents.rename(dir, { id: 'ch_nope', name: '冬天' }), /找不到这个章节/)
   assert.throws(() => chapterEvents.rename(dir, { id: 'ch_nope', name: '冬天' }), /^Error: Chapter not found: ch_nope（找不到这个章节：ch_nope）$/)
-  assert.throws(() => chapterEvents.close(dir, { id: first.row.id, to: '2026-10-01' }), /早于开始日期/)
-  assert.equal(chapterEvents.close(dir, { id: first.row.id, to: '2026-11-30' }).noop, false)
+  assert.throws(() => chapterEvents.close(dir, { id: first.id, to: '2026-10-01' }), /早于开始日期/)
+  assert.equal(chapterEvents.close(dir, { id: first.id, to: '2026-11-30' }).noop, false)
   assert.equal(chapterEvents.chapters(dir)[0].to, '2026-11-30')
 })
 
@@ -161,7 +161,7 @@ for (const script of CLIS) {
 
     const opened = run(data, ['chapter', 'open', '--name', '冬天之前', '--from', '2026-11-16']).json
     assert.equal(opened.ok, true)
-    assert.equal(run(data, ['chapter', 'rename', '--id', opened.chapter.id, '--name', '入冬']).json.noop, false)
+    assert.equal(run(data, ['chapter', 'rename', '--id', opened.id, '--name', '入冬']).json.noop, false)
     const list = run(data, ['chapter', 'list']).json.chapters
     assert.deepEqual(list.map((c) => c.name), ['灯塔书店的那个秋天', '拿到钥匙的那周', '入冬'])
     assert.equal(list.find((c) => c.id === 'ch_shop').experiences, 3, '11-02、11-10、今天新写的一条（章节没写结束日期）；0.43 起封存的 11-12 不算进默认条数')

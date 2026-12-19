@@ -4,6 +4,7 @@ import { tokensOf, buildIndex, bm25Scores } from './hybrid-recall.js'
 import { queryTerms, matchedTerms, contentUnits, coverage } from './query-match.js'
 import { evidenceWindows } from './evidence-windows.js'
 import { beforeImaginedLabel } from './event-evidence.js'
+import { withConsistentRead } from './consistent-read.js'
 
 // 0.40：每个字段先截掉「（想象）」标签及其后面的部分——候选和它的原文窗口都不从想象里出（见 event-evidence.js）。
 // 没有标签的字段逐字不变。
@@ -22,6 +23,11 @@ function candidateEvidence(text, query, matched) {
 }
 
 export function recallWithCandidates(dir, query, opts = {}) {
+  // 基础命中和候选池是两次读取，必须作为一个整体重试。
+  return withConsistentRead(dir, () => recallWithCandidatesOnce(dir, query, opts))
+}
+
+function recallWithCandidatesOnce(dir, query, opts = {}) {
   const options = readOnlyOptions(opts)
   const { k = 3, floor = 1 / 3 } = options
   if (!Number.isSafeInteger(k) || k < 0) throw new RangeError('k must be a non-negative integer')

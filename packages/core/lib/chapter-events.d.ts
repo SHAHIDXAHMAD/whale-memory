@@ -36,8 +36,9 @@ export function isValid(row: unknown): boolean
 /** 这一天落在哪些章节里（章节可以重叠） */
 export function chaptersOn(list: Chapter[], day: string): Chapter[]
 /** from 默认今天；同名同起点重复提交是 noop */
-export function open(memDir: string, opts: { name: string; from?: string; to?: string; note?: string }, lockOpts?: Record<string, unknown>): { row: ChapterEvent | null; noop: boolean }
-export function rename(memDir: string, opts: { id: string; name: string }, lockOpts?: Record<string, unknown>): { row: ChapterEvent | null; noop: boolean }
+/** 统一身份 ② 2.1：回执只给本次新行的 id / at 和调用方给的值；空操作只回 { ok, noop: true }。输入错误抛带 code 的错（INVALID_INPUT / CHAPTER_NOT_FOUND / CHAPTER_END_BEFORE_START） */
+export function open(memDir: string, opts: { name: string; from?: string; to?: string; note?: string }, lockOpts?: Record<string, unknown>): { ok: true; noop: false; id: string; at: string; name: string; from: string; to: string; note: string } | { ok: true; noop: true }
+export function rename(memDir: string, opts: { id: string; name: string }, lockOpts?: Record<string, unknown>): { ok: true; noop: false; id: string; at: string; name: string } | { ok: true; noop: true }
 /** to 默认今天；再 close 一次可以改结束日期 */
-export function close(memDir: string, opts: { id: string; to?: string }, lockOpts?: Record<string, unknown>): { row: ChapterEvent | null; noop: boolean }
+export function close(memDir: string, opts: { id: string; to?: string }, lockOpts?: Record<string, unknown>): { ok: true; noop: false; id: string; at: string; to: string } | { ok: true; noop: true }
 export const internals: { FILE: string }

@@ -14,9 +14,9 @@ function fixture(t) {
   fs.mkdirSync(path.join(mem, 'prompt-overlay'), { recursive: true })
 
   const rows = [
-    { day: '2026-11-10', weight: 'important', kind: '读书', then: { text: '灯塔', quote: { text: '灯还亮着' }, unfinished: '想知道结尾' }, later: [{ thought: '后来懂了' }], recalls: 2 },
-    { day: '2026-11-11', weight: 'normal', kind: '想事', then: { text: '折纸' }, later: [], recalls: 0 },
-    { day: '2026-11-12', weight: 'minor', kind: '其它', then: { text: '码头' }, later: [], recalls: 1 }
+    { id: 'exp_metrics_a', day: '2026-11-10', weight: 'important', kind: '读书', then: { text: '灯塔', quote: { text: '灯还亮着' }, unfinished: '想知道结尾' }, later: [{ thought: '后来懂了' }], recalls: 2 },
+    { id: 'exp_metrics_b', day: '2026-11-11', weight: 'normal', kind: '想事', then: { text: '折纸' }, later: [], recalls: 0 },
+    { id: 'exp_metrics_c', day: '2026-11-12', weight: 'minor', kind: '其它', then: { text: '码头' }, later: [], recalls: 1 }
   ]
   fs.writeFileSync(path.join(mem, 'self-experience.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8')
   fs.writeFileSync(path.join(mem, 'autobiography.jsonl'), JSON.stringify({ day: '2026-11-10', event: '下雨' }) + '\n', 'utf8')

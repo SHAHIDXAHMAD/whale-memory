@@ -1,37 +1,21 @@
 // 导入备份时，哪些经历和事件属于撤回过的经历。
 //
-// 两个容器（JSONL 和 memory.sqlite）里的经历放在一起算一次归属——分开算再合并，两边对「这个旧 id 归谁」
-// 的看法可能不一样（比如库过期了，没见过后来追加的同一分钟的另一条），合并时就会错删或漏删（第五轮复核实测）。
-//
-// 规则和撤回时（erase.js 的 analyse）一样，不另起一套：
-//   · 当前 id 在墓碑里 → 这条是撤回过的；同一个当前 id 在两个容器里一起处理。
-//   · 旧 id（0.10 之前按时间算的那个，最多到分钟）只在它**独占**时才算数：几条经历共用、被另一条经历当成显式 id 用了、
-//     或者墓碑里登记过它是共用的（ambiguousIds），就不算。
-//   · 只靠旧 id 对上的，要用墓碑里记的「删除前那一行的哈希」核对是不是同一行（任何一个容器里那一行对上都算）。
-//     对不上：新格式墓碑（记了 ids，里面有撤回那条的当前 id）说明不是同一条，留着；
-//     旧格式墓碑（没记 ids）只有在它已经被别的行的哈希认领了时才算解决，否则分不清，报出来由调用方拒绝导入。
-//   · 显式 id 恰好长得像旧 id（exp_legacy_ + 最多 12 位数字）、又在墓碑里：墓碑里的这个 id 可能是别的经历的旧 id，
-//     没有哈希佐证就分不清，同样报出来。
-// 要删的事件键 = (墓碑 id ∪ 被删经历的当前 id ∪ 它独占的旧 id) − 留下来的经历的 id 和它独占的旧 id − 共用的旧 id。
-// 墓碑里的某个 id 在这份数据里是共用的旧 id、而且有事件挂在上面：分不清归谁，由调用方拒绝导入。
-// 事件种类和撤回时一样：后记、想起、没弄完按 id，联想按两头，事实键按 expId。封存事件保留（撤回时也保留），章节不指向经历。
+// 统一身份 ① 收尾（brief-fix2-conservative）：这一块改成保守规则，只认能证明的，拿不准就拒绝导入。
+//   · 被撤回过、要剔掉的身份，必须同时满足：它的当前 id 等于某条墓碑的 basis.cur（旧墓碑：id 或 ids 里的某项），
+//     并且它在备份里第一行的哈希（任何一个容器里的第一行）等于**同一条**墓碑记的 hash。
+//   · 备份里别的身份，只要当前 id 或任何原始旧 id 出现在墓碑的键里，就分不清，整次拒绝（IMPORT_TOMBSTONE_UNCERTAIN）。
+//     不再按 basis、ids、键的样子去判断归属。
+//   · 剔掉的事件：被证明的身份在备份里的 S（当前 id 和它在备份里独占的强旧 id）上的事件。别的事件一行都不动。
+//   · 两个容器（JSONL 和 memory.sqlite）里的同一行只算一次（按当前 id 和原始旧 id 取各容器出现次数的最大值）。
+//   · 剔完之后由调用方在剔完的数据上再核一遍可见性（visibilityOf / newlyVisible），剔前看不见、剔后看得见就拒绝。
+// 事件种类和撤回时一样：后记、想起、没弄完按 id，联想按两头，事实键按 expId。封存事件保留，章节不指向经历。
 import crypto from 'node:crypto'
-import { internals as expInternals } from './self-experience.js'
-import { openDatabase, beginImmediate, writeSources, sourceSizes, SOURCE_FILES, STORE_EVENT_OWNERS, judgeStoreEvent } from './sqlite-store.js'
+import { openDatabase, beginImmediate, writeSources, sourceVersions, invalidateSources, STORE_EVENT_OWNERS, judgeStoreEvent } from './sqlite-store.js'
+import { buildIdentityTable, classifyRow, sealState } from './identity.js'
+import { lastActions } from './seal-events.js'
 
 /** 一行的哈希：和墓碑里记的口径一样（不含行尾换行；CRLF 的 \r 也不算） */
 export const lineHash = (text) => crypto.createHash('sha256').update(String(text).replace(/\r$/, ''), 'utf8').digest('hex')
-
-// 旧 id 的样子：'exp_legacy_' + 时间里的数字截到 12 位（self-experience.js 的 preV010Id；只记了日期的就更短）
-const LEGACY_ALIAS_SHAPE = /^exp_legacy_[0-9]{1,12}$/
-
-// 一行算不算「一条经历」：和撤回时同一口径（self-experience 的 normalize，正文非空）
-function recordOf(row) {
-  if (!row || typeof row !== 'object') return null
-  let n = null
-  try { n = expInternals.normalize(row) } catch { return null }
-  return n && n.then && n.then.text ? n : null
-}
 
 /** 墓碑里出现过的所有 id（id 和 ids） */
 export function withdrawnIds(tombRows) {
@@ -43,99 +27,162 @@ export function withdrawnIds(tombRows) {
   return out
 }
 
+/** 墓碑的全部键（规格 1.2 的 TK）：id、ids、ambiguousIds、basis.cur / own / shared */
+export function tombKeys(tombRows) {
+  const out = new Set()
+  for (const t of tombRows || []) {
+    if (!t) continue
+    for (const k of [t.id, ...(t.ids || []), ...(t.ambiguousIds || [])]) if (k) out.add(String(k))
+    if (t.basis) for (const k of [t.basis.cur, ...(t.basis.own || []), ...(t.basis.shared || [])]) if (k) out.add(String(k))
+  }
+  return out
+}
+
+// 这条墓碑说的是不是「当前 id 为 cur 的那条被撤回了」：新墓碑只看 basis.cur，旧墓碑看 id 和 ids
+const namesCur = (t, cur) => (t.basis ? t.basis.cur === cur : (t.id === cur || (Array.isArray(t.ids) && t.ids.includes(cur))))
+
+// 同一行同时在 JSONL 和库里，是同一份数据的两个副本：按（当前 id，原始旧 id）取各容器出现次数的最大值，不相加；
+// 同一容器里的重复行仍各算一行（1.3 的 rowCount 按物理行）。
+function mergedRows(perContainer) {
+  const best = new Map()
+  for (const list of perContainer) {
+    const groups = new Map()
+    for (const info of list) {
+      const key = JSON.stringify([info.cls.cur, info.cls.raw])
+      if (!groups.has(key)) groups.set(key, [])
+      groups.get(key).push(info.raw)
+    }
+    for (const [key, rows] of groups) if (!best.has(key) || best.get(key).length < rows.length) best.set(key, rows)
+  }
+  return [...best.values()].flat()
+}
+
 /**
  * containers：[{ name, entries: [{ text, row, pk? }] }]，text 是这一行的原文（和墓碑哈希核对），row 是解析结果，
  * pk 是库里这一行的主键（只有库有）。tombRows：校验过的墓碑行。
  * 返回 {
  *   doomed: Map<容器名, Set<下标>>, removedIds: Set<被删经历的当前 id>, eventKeys: Set<id>,
- *   withdrawn: Set<墓碑里的 id>, unresolved: [当前 id], riskyKeys: Set<墓碑里的、在这份数据里是共用旧 id 的键>,
- *   pkConflicts: 库里主键和内容身份对不上、又牵涉到撤回的行数
+ *   withdrawn: Set<墓碑 id/ids>, uncertain: 分不清的身份数, pkConflicts: 库里主键和内容身份对不上、又牵涉到撤回的行数
  * }
  */
 export function planJoint(containers, tombRows) {
-  const withdrawn = withdrawnIds(tombRows)
-  const marksOf = new Map()
-  const ambiguousInTombs = new Set()
-  for (const t of tombRows || []) {
-    for (const k of withdrawnIds([t])) {
-      if (!marksOf.has(k)) marksOf.set(k, [])
-      marksOf.get(k).push(t)
-    }
-    if (t && Array.isArray(t.ambiguousIds)) for (const id of t.ambiguousIds) ambiguousInTombs.add(String(id))
-  }
+  const marks = (tombRows || []).filter(Boolean)
+  const withdrawn = withdrawnIds(marks)
+  const TK = tombKeys(marks)
 
   const infos = []
   for (const c of containers) {
     c.entries.forEach((e, i) => {
-      const rec = recordOf(e && e.row)
-      if (!rec) return
-      infos.push({ c: c.name, i, text: e.text, hash: lineHash(e.text), id: String(rec.id), alias: rec.formerId ? String(rec.formerId) : '', pk: e.pk === undefined ? null : String(e.pk) })
+      const cls = classifyRow(e && e.row)
+      if (!cls.ok) return // 坏行不归任何身份；读取端会整库拒读，这里不替它判断
+      infos.push({ c: c.name, i, text: e.text, hash: lineHash(e.text), id: cls.cur, cls, raw: e.row, pk: e.pk === undefined ? null : String(e.pk) })
     })
   }
+  // 备份自己的原始认领（不看任何墓碑）：S 是当前 id 加上在这份备份里只有它一行在用的旧 id
+  const backupTable = buildIdentityTable(mergedRows(containers.map((c) => infos.filter((info) => info.c === c.name))), [])
 
-  // 归属按不同的当前 id 数（同一条经历在两个容器里各有一行，只算一个）
-  const owners = new Map()
-  const explicit = new Set()
+  const byCur = new Map()
   for (const info of infos) {
-    if (!info.alias) { explicit.add(info.id); continue }
-    if (!owners.has(info.alias)) owners.set(info.alias, new Set())
-    owners.get(info.alias).add(info.id)
+    if (!byCur.has(info.id)) byCur.set(info.id, [])
+    byCur.get(info.id).push(info)
   }
-  const shared = new Set()
-  for (const [alias, ids] of owners) if (ids.size > 1 || explicit.has(alias) || ambiguousInTombs.has(alias)) shared.add(alias)
-  for (const a of ambiguousInTombs) shared.add(a)
-  const ownsAlias = (info) => Boolean(info.alias) && !shared.has(info.alias)
-  const hashMatches = (key, info) => (marksOf.get(key) || []).some((t) => String(t.hash || '') === info.hash)
-  const looksLikeAlias = (info) => !info.alias && LEGACY_ALIAS_SHAPE.test(info.id)
 
-  // 第一步：哪些当前 id 确认是撤回过的（任何一个容器里有证据就算）
   const confirmed = new Set()
-  for (const info of infos) {
-    if (withdrawn.has(info.id)) {
-      if (!looksLikeAlias(info) || hashMatches(info.id, info)) confirmed.add(info.id)
-    } else if (info.alias && withdrawn.has(info.alias) && hashMatches(info.alias, info)) {
-      confirmed.add(info.id)
-    }
-  }
-  // 一条墓碑有没有被哪一行认领：墓碑里的哈希就是删掉的那一行，哪一行的哈希等于它，墓碑说的就是那一行
-  const claimed = (t) => infos.some((x) => x.hash === String(t.hash || ''))
-
-  // 第二步：没确认的里面，分不清的报出来
-  const unresolved = []
-  for (const info of infos) {
-    if (confirmed.has(info.id)) continue
-    // 显式 id 长得像旧 id、又在墓碑里、自己的哈希对不上：那条墓碑被别的行认领了，说的就不是它；没被认领，分不清
-    if (withdrawn.has(info.id) && looksLikeAlias(info)) {
-      if (!(marksOf.get(info.id) || []).every((t) => claimed(t))) unresolved.push(info.id)
-      continue
-    }
-    // 只靠旧 id 对上、哈希不符：旧格式墓碑（没记 ids）没被别的行认领，就分不清
-    if (info.alias && withdrawn.has(info.alias)) {
-      const oldMarks = (marksOf.get(info.alias) || []).filter((t) => !Array.isArray(t.ids))
-      if (oldMarks.some((t) => !claimed(t))) unresolved.push(info.id)
-    }
+  let uncertain = 0
+  for (const [cur, list] of byCur) {
+    const keys = new Set([cur])
+    for (const info of list) if (info.cls.raw) keys.add(info.cls.raw)
+    if (![...keys].some((k) => TK.has(k))) continue
+    // 每个容器里这条身份的第一行；任何一个容器的第一行哈希等于「说它的那条墓碑」的哈希，就算证明了
+    const firstHashes = new Set(containers.map((c) => list.find((info) => info.c === c.name)).filter(Boolean).map((info) => info.hash))
+    // 代码审3-应改1：碰到这个身份（当前 id 或任何原始旧 id 在它的键里）的墓碑，每一条都必须能证明：
+    // 说的就是这个当前 id，并且哈希等于它的第一行。有一条证明不了就不算证明。
+    const touching = marks.filter((t) => [...tombKeys([t])].some((k) => keys.has(k)))
+    const proven = touching.length > 0 && touching.every((t) => namesCur(t, cur) && firstHashes.has(String(t.hash || '')))
+    if (proven) confirmed.add(cur)
+    else uncertain += 1
   }
 
   const doomed = new Map(containers.map((c) => [c.name, new Set()]))
-  const removalKeys = new Set()
-  const keptKeys = new Set()
-  for (const info of infos) {
-    const gone = confirmed.has(info.id)
-    if (gone) doomed.get(info.c).add(info.i)
-    const keys = gone ? removalKeys : keptKeys
-    keys.add(info.id)
-    if (ownsAlias(info)) keys.add(info.alias)
-  }
-  const eventKeys = new Set([...withdrawn, ...removalKeys].filter((k) => !keptKeys.has(k) && !shared.has(k)))
-  const riskyKeys = new Set([...withdrawn].filter((k) => shared.has(k)))
+  const eventKeys = new Set()
+  for (const info of infos) if (confirmed.has(info.id)) doomed.get(info.c).add(info.i)
+  for (const cur of confirmed) for (const k of backupTable.byCur.get(cur)?.S || [cur]) eventKeys.add(k)
 
   // 库里主键和内容身份对不上、又牵涉到撤回：按主键删和按内容删会删到不同的经历上，分不清
   let pkConflicts = 0
   for (const info of infos) {
     if (info.pk === null || info.pk === info.id) continue
-    if (withdrawn.has(info.pk) || withdrawn.has(info.id) || confirmed.has(info.pk) || confirmed.has(info.id) || eventKeys.has(info.pk)) pkConflicts += 1
+    if (TK.has(info.pk) || TK.has(info.id) || confirmed.has(info.pk) || confirmed.has(info.id) || eventKeys.has(info.pk)) pkConflicts += 1
   }
-  return { doomed, removedIds: confirmed, eventKeys, withdrawn, unresolved, riskyKeys, pkConflicts }
+  return { doomed, removedIds: confirmed, eventKeys, withdrawn, uncertain, pkConflicts }
+}
+
+/**
+ * 剔前剔后各算一次：每个身份看不看得见、每一行事件看不看得见（规格 1.4、1.5 的 H_all）。
+ * records：经历原始行；eventLines：[{ group, text, row, keys }]；sealRows：封存日志的合法行（按顺序）；tombRows：墓碑。
+ */
+export function visibilityOf(records, eventLines, sealRows, tombRows) {
+  const table = buildIdentityTable(records, tombRows)
+  const state = sealState(table, lastActions({ rows: sealRows || [], bad: 0 }))
+  const identities = new Map([...state.byCur].map(([cur, one]) => [cur, one.isHidden]))
+  // 键现在归谁（S 含这个键的身份）：剔行可能让共用的旧 id 变成某一条的强旧 id，事件就换了主人
+  const ownerOf = new Map()
+  for (const identity of table.identities) {
+    for (const k of identity.S) ownerOf.set(k, [...(ownerOf.get(k) || []), identity.cur])
+  }
+  // 代码审3-阻断1：不看事件行上的行内 sealed 标记——读取端并不都遵守它，不能当成永久隐藏。
+  // 只按归属键在不在 H_all、归属有没有变来比。
+  const lines = (eventLines || []).map((e) => ({
+    group: e.group,
+    text: e.text,
+    hidden: e.keys.some((k) => state.H_all.has(k)),
+    owners: JSON.stringify(e.keys.map((k) => (ownerOf.get(k) || []).slice().sort()))
+  }))
+  return { identities, lines }
+}
+
+/** 剔前看不见、剔后看得见的身份，加上剔前看不见、剔后看得见或换了主人的事件行，一共几个（只数，不报 id） */
+export function newlyVisible(before, after) {
+  let n = 0
+  for (const [cur, hidden] of after.identities) if (!hidden && before.identities.get(cur) === true) n += 1
+  const prev = new Map()
+  for (const line of before.lines) {
+    const k = line.group + '\u0000' + line.text
+    const seen = prev.get(k)
+    prev.set(k, { hidden: (seen ? seen.hidden : true) && line.hidden, owners: seen && seen.owners !== line.owners ? null : line.owners })
+  }
+  for (const line of after.lines) {
+    const was = prev.get(line.group + '\u0000' + line.text)
+    if (!was) continue
+    if ((was.hidden && !line.hidden) || was.owners !== line.owners) n += 1
+  }
+  return n
+}
+
+/** 库里的事件行（含封存），给剔前剔后的可见性核对用 */
+export function readStoreEventLines(dir) {
+  const db = openDatabase(dir, { readOnly: true })
+  if (!db) return { events: [], seals: [] }
+  try {
+    const events = []
+    const seals = []
+    for (const e of db.prepare('SELECT seq, kind, json FROM events ORDER BY seq').all()) {
+      const row = parseJson(e.json)
+      if (e.kind === 'seal') { if (row && typeof row.id === 'string' && (row.action === 'seal' || row.action === 'unseal')) seals.push(row); continue }
+      const fields = STORE_EVENT_OWNERS[e.kind]
+      if (!fields) continue
+      events.push({ group: 'sqlite:' + e.kind, text: String(e.json), row, keys: ownersOf(row, fields) })
+    }
+    return { events, seals }
+  } finally {
+    try { db.close() } catch { }
+  }
+}
+
+// 一行算不算「一条经历」：统一分类器（规格 1.1）；剔完复读时用
+function recordOf(row) {
+  const cls = classifyRow(row)
+  return cls.ok ? { id: cls.cur } : null
 }
 
 // 事件 JSONL：文件名 → 指向经历的字段（和 erase.js 的 EVENT_FILES 一致；封存、章节不在里面）
@@ -168,7 +215,7 @@ function parseJson(text) {
 
 /** 库里的全部经历行：[{ rid, pk, text, row }]（给 planJoint 用）；没有库返回 null */
 export function readStoreEntries(dir) {
-  const db = openDatabase(dir)
+  const db = openDatabase(dir, { readOnly: true })
   if (!db) return null
   try {
     return db.prepare('SELECT rowid AS rid, id, json FROM records').all()
@@ -181,7 +228,7 @@ export function readStoreEntries(dir) {
 /** 库里的事件有没有挂在这些键上的（不看种类之外的东西；给「共用旧 id 上有没有事件」用） */
 export function storeEventsOn(dir, keys) {
   if (!keys.size) return 0
-  const db = openDatabase(dir)
+  const db = openDatabase(dir, { readOnly: true })
   if (!db) return 0
   try {
     let n = 0
@@ -202,7 +249,7 @@ export function storeEventsOn(dir, keys) {
  * refreshSources：剔之前库和 JSONL 对得上时为 true，删完把 sources 刷成现在 JSONL 的字节数；否则写 -1，让库继续保持过期。
  */
 export function purgeStore(dir, entries, doomedIdx, keys, { refreshSources = false } = {}) {
-  const db = openDatabase(dir)
+  const db = openDatabase(dir, { readOnly: false })
   if (!db) return { records: 0, events: 0 }
   try {
     const doomedRowids = [...doomedIdx].map((i) => entries[i].rid)
@@ -226,8 +273,8 @@ export function purgeStore(dir, entries, doomedIdx, keys, { refreshSources = fal
       for (const rid of doomedRowids) delRec.run(rid)
       const delEv = db.prepare('DELETE FROM events WHERE seq = ?')
       for (const seq of doomedSeqs) delEv.run(seq)
-      if (refreshSources) writeSources(db, sourceSizes(dir))
-      else writeSources(db, Object.fromEntries(SOURCE_FILES.map((n) => [n, -1])))
+      if (refreshSources) writeSources(db, sourceVersions(dir))
+      else invalidateSources(db)
       db.exec('COMMIT')
     } catch (error) {
       try { db.exec('ROLLBACK') } catch { }
@@ -241,7 +288,7 @@ export function purgeStore(dir, entries, doomedIdx, keys, { refreshSources = fal
 
 /** 剔完之后复读：库里还有几行属于撤回过的经历（记录按主键和内容身份两头看，事件按索引和内容两头看） */
 export function storeLeftovers(dir, removedIds, keys) {
-  const db = openDatabase(dir)
+  const db = openDatabase(dir, { readOnly: true })
   if (!db) return 0
   try {
     let left = 0

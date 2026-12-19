@@ -7,11 +7,15 @@ import path from 'node:path'
 import os from 'node:os'
 import crypto from 'node:crypto'
 import { loadAll } from './self-experience.js'
-import { writeFileAtomic } from './file-lock.js'
+import { writeFileAtomic, withOuterWriteLock } from './file-lock.js'
 import { skipInBackup, skipNestedInBackup } from './storage-files.js'
 import { DB_FILE, sqliteAvailable, openDatabase, eraseReadiness } from './sqlite-store.js'
 import * as tombstones from './tombstones.js'
-import { planJoint, readStoreEntries, storeEventsOn, purgeStore, storeLeftovers, EVENT_OWNERS, ownersOf } from './withdrawal-plan.js'
+import { planJoint, readStoreEntries, readStoreEventLines, purgeStore, storeLeftovers, visibilityOf, newlyVisible, EVENT_OWNERS, ownersOf } from './withdrawal-plan.js'
+import * as sealEvents from './seal-events.js'
+import { buildIdentityTable, classifyRow, sealState } from './identity.js'
+import { isValid as factValid } from './fact-key.js'
+import { assertSealStorage } from './seal-storage.js'
 
 export const FORMAT = 'whale-memory-export'
 
@@ -313,6 +317,32 @@ function readTextOrNull(file) {
   }
 }
 
+function sealLines(text) {
+  return String(text || '').split('\n').filter((line) => line.trim())
+}
+
+const isPrefix = (a, b) => a.length <= b.length && a.every((line, i) => line === b[i])
+
+// 保留原顺序与重复行。只按前缀合并，绝不按时间猜顺序。
+function mergeSealHistory(stage, target) {
+  const live = readTextOrNull(path.join(target, 'seal-events.jsonl'))
+  const staged = readTextOrNull(path.join(stage, 'seal-events.jsonl'))
+  const a = sealLines(staged)
+  const b = sealLines(live)
+  if (isPrefix(b, a)) return live // 现有目录是备份前缀：用备份（已经在 stage）
+  if (isPrefix(a, b)) {
+    if (live !== null) fs.writeFileSync(path.join(stage, 'seal-events.jsonl'), live, 'utf8')
+    return live // 备份是现有目录前缀：用更长的现有日志
+  }
+  throw Object.assign(new Error('现有目录与备份的封存日志分叉，拒绝导入；请人工裁决。（IMPORT_SEAL_LOG_DIVERGED）'), { code: 'IMPORT_SEAL_LOG_DIVERGED' })
+}
+
+function assertImportStorage(dir) {
+  try { assertSealStorage(dir) } catch (error) {
+    throw Object.assign(new Error('导入前的库 / JSONL 封存一致性核对失败：' + String(error?.message || error) + '（IMPORT_STORAGE_DIVERGED）'), { code: 'IMPORT_STORAGE_DIVERGED', cause: error })
+  }
+}
+
 // SQLite 的旁文件：有 node:sqlite 时库用 VACUUM INTO 打成一份一致的单文件，这几个不单独拷
 const SQLITE_SIDE_FILES = new Set([DB_FILE + '-wal', DB_FILE + '-journal', DB_FILE + '-shm'])
 const EXPORT_ATTEMPTS = 3
@@ -563,6 +593,38 @@ export function verifyArchive(fromDir) {
   return manifest
 }
 
+// 剔前剔后的可见性核对用：JSONL 这一侧的经历行、五类事件行和封存日志
+function jsonlVisibilityInputs(dir) {
+  const recFile = path.join(dir, 'self-experience.jsonl')
+  const records = fs.existsSync(recFile) ? readEntries(recFile).map((e) => e.row) : []
+  const lines = []
+  for (const spec of EVENT_OWNERS) {
+    const file = path.join(dir, spec.name)
+    if (!fs.existsSync(file)) continue
+    for (const e of readEntries(file)) lines.push({ group: spec.name, text: e.text, row: e.row, keys: ownersOf(e.row, spec.keys) })
+  }
+  return { records, lines, seals: sealEvents.readAll(dir).rows }
+}
+
+function storeVisibilityInputs(dir) {
+  const { events, seals } = readStoreEventLines(dir)
+  return { records: (readStoreEntries(dir) || []).map((e) => e.row), lines: events, seals }
+}
+
+function importVisibility(dir) {
+  const file = path.join(dir, 'self-experience.jsonl')
+  const records = []
+  if (fs.existsSync(file)) {
+    for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+      if (!line.trim()) continue
+      try { const one = classifyRow(JSON.parse(line)); if (one.ok) records.push(one) } catch { }
+    }
+  }
+  const table = buildIdentityTable(records, tombstones.readAll(dir).rows)
+  const state = sealState(table, sealEvents.lastActionsByExp(dir))
+  return new Map([...state.byCur].map(([cur, one]) => [cur, one.isHidden]))
+}
+
 // 恢复：先整包校验；目标已有数据时默认拒绝，force 会先把现有目录改名备份
 //
 // 崩溃窗口（2026-11 修）：rename(target→backup) 之后、rename(stage→target) 之前进程被强杀，
@@ -572,7 +634,27 @@ export function verifyArchive(fromDir) {
 // - 崩在两次 rename 之间：把备份改回 target，删除暂存目录，等这次 import 重新来；
 // - 崩在装好之后、清日志之前：保留新目录与备份，只清日志；
 // - 自动恢复失败时保留日志与产物，报错并指出日志路径（可恢复标识）。
-export function importArchive(fromDir, memDir, { force = false } = {}) {
+export function importArchive(fromDir, memDir, opts = {}) {
+  const target = path.resolve(memDir)
+  // 代码审3-应改2：记下这次要新建的上级目录，导入没装上就把它们（仍是空的）删掉，不留新目录。
+  // 合并 ③ 后要在拿外锁之前记：外锁是 <父目录>/.<目录名>.write.lock，拿锁时就会把上级目录建出来；
+  // 也要在放锁之后删：锁还在时上级目录不是空的。
+  const createdParents = []
+  for (let dir = path.dirname(target); !fs.existsSync(dir); dir = path.dirname(dir)) {
+    createdParents.push(dir)
+    if (path.dirname(dir) === dir) break
+  }
+  try {
+    return withOuterWriteLock(target, () => importArchiveLocked(fromDir, memDir, opts))
+  } finally {
+    // 装上了的话目标目录就在里面，上级目录不空，不会被删；只删本次新建、现在还是空的，从最深的一层起
+    for (const dir of createdParents) {
+      try { if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir) } catch { }
+    }
+  }
+}
+
+function importArchiveLocked(fromDir, memDir, { force = false } = {}) {
   const target = path.resolve(memDir)
   const recovery = recoverImport(target)
   if (recovery.action === 'in-progress') throw recoveryBusyError()
@@ -582,6 +664,9 @@ export function importArchive(fromDir, memDir, { force = false } = {}) {
   const manifest = verifyArchive(src)
   const exists = fs.existsSync(target) && fs.readdirSync(target).length > 0
   if (exists && !force) throw new Error('Target already has data: ' + memDir + '. To overwrite, add --force true (the existing data is backed up first).（目标已有数据：' + memDir + '。确认覆盖请加 --force true（会先备份））')
+  // 安装前，现有目录与备份两边都必须能证明封存历史没有分叉。
+  assertImportStorage(target)
+  assertImportStorage(src)
   fs.mkdirSync(path.dirname(target), { recursive: true })
   const stage = fs.mkdtempSync(target + '.import-stage-')
   let backup = exists && force ? target + '.pre-import-' + stamp() + '-' + crypto.randomUUID() : ''
@@ -605,6 +690,11 @@ export function importArchive(fromDir, memDir, { force = false } = {}) {
     // 墓碑与审计账本并进新目录，否则记录回来了、撤回记录没了（验收抓到的）。
     // 现有目录的墓碑原文先记下来：切换目录之前再读一遍，这期间又有人撤回了就拒绝——
     // 不然新写的墓碑会跟着旧目录一起被换走，撤回过的正文却随备份回来（第三轮复核实测）。
+    // 先按备份自身墓碑算一次，再与合并现有目录墓碑后的结果比较。
+    // 先合并封存日志，后面的可见性核对全部使用合并后的历史。
+    const liveSealFile = path.join(target, 'seal-events.jsonl')
+    const liveSealAtMerge = mergeSealHistory(stage, target)
+    const visibilityBeforeTombMerge = importVisibility(stage)
     const liveTombFile = path.join(target, 'tombstones.jsonl')
     const liveTombAtMerge = readTextOrNull(liveTombFile)
     for (const name of ['tombstones.jsonl', 'audit.jsonl']) {
@@ -615,6 +705,15 @@ export function importArchive(fromDir, memDir, { force = false } = {}) {
       const seen = new Set(staged)
       const merged = staged.concat(readLines(live).filter((line) => !seen.has(line)))
       fs.writeFileSync(path.join(stage, name), merged.join('\n') + (merged.length ? '\n' : ''), 'utf8')
+    }
+
+    const visibilityAfterTombMerge = importVisibility(stage)
+    let wouldUnseal = 0
+    for (const [cur, hiddenBefore] of visibilityBeforeTombMerge) {
+      if (hiddenBefore && visibilityAfterTombMerge.get(cur) === false) wouldUnseal += 1
+    }
+    if (wouldUnseal) {
+      throw Object.assign(new Error('合并墓碑会让 ' + wouldUnseal + ' 条导入经历从看不见变成看得见，拒绝导入。（IMPORT_WOULD_UNSEAL）'), { code: 'IMPORT_WOULD_UNSEAL', count: wouldUnseal })
     }
 
     // 但"恢复"不该把撤回过的经历带回来：要求忘掉的东西，不能靠翻出一份旧备份复活。
@@ -660,19 +759,22 @@ export function importArchive(fromDir, memDir, { force = false } = {}) {
             }
           }
           const plan = planJoint([{ name: 'jsonl', entries: lines }, ...(dbEntries ? [{ name: 'sqlite', entries: dbEntries }] : [])], marks.rows)
-          if (plan.unresolved.length) throw refuse('有 ' + plan.unresolved.length + ' 条经历分不清是不是撤回过的那一条（墓碑里只有旧 id，那一行的哈希又对不上）')
+          // 只认能证明的：墓碑的键碰到了备份里的身份、又没按「当前 id + 第一行哈希」证明，就分不清，整次拒绝
+          if (plan.uncertain) {
+            throw Object.assign(refuse('有 ' + plan.uncertain + ' 条经历碰到了墓碑里的键，分不清是不是撤回过的那一条（当前 id 和第一行哈希证明不了）'), { code: 'IMPORT_TOMBSTONE_UNCERTAIN', count: plan.uncertain })
+          }
           if (plan.pkConflicts) throw refuse(DB_FILE + ' 里有 ' + plan.pkConflicts + ' 条记录的主键和内容里的 id 对不上，又牵涉到撤回过的经历')
           const keys = plan.eventKeys
-          // 墓碑里的某个 id 在这份数据里是几条经历共用的旧 id，又有事件挂在上面：分不清那些事件归谁
-          if (plan.riskyKeys.size) {
-            let onRisky = 0
-            for (const spec of EVENT_OWNERS) {
-              const file = path.join(stage, spec.name)
-              if (fs.existsSync(file)) onRisky += readEntries(file).filter((e) => ownersOf(e.row, spec.keys).some((id) => plan.riskyKeys.has(id))).length
-            }
-            if (dbEntries) onRisky += storeEventsOn(stage, plan.riskyKeys)
-            if (onRisky) throw refuse('有 ' + onRisky + ' 行事件挂在撤回时记下的旧 id 上，这个旧 id 在这份备份里是几条经历共用的，分不清归谁')
+          // 代码审3-阻断2：要剔行时，事实文件里有坏行（解析不了或事实模块判不合格）就拒绝：
+          // 坏行的 expId 说不清，剔完以后原本 fail closed 的事实读取可能直接放行。
+          if (plan.removedIds.size) {
+            const factFile = path.join(stage, 'fact-events.jsonl')
+            const badFacts = fs.existsSync(factFile) ? readEntries(factFile).filter((e) => !e.row || !factValid(e.row)).length : 0
+            if (badFacts) throw Object.assign(refuse('fact-events.jsonl 有 ' + badFacts + ' 行坏行，归属确认不了，剔掉撤回过的经历之后事实读取会变'), { code: 'IMPORT_FACTS_CORRUPT', count: badFacts })
           }
+          // 剔前先记下每个身份、每行事件看不看得见；剔完在剔完的数据上再算一遍（下面）
+          const visBefore = visibilityOf(...Object.values(jsonlVisibilityInputs(stage)), marks.rows)
+          const storeBefore = dbEntries ? visibilityOf(...Object.values(storeVisibilityInputs(stage)), marks.rows) : null
 
           // 经历
           const doomedJ = plan.doomed.get('jsonl')
@@ -707,6 +809,12 @@ export function importArchive(fromDir, memDir, { force = false } = {}) {
             const left = storeLeftovers(stage, plan.removedIds, keys)
             if (left) throw new Error('Withdrawn experiences are still in ' + DB_FILE + ' after cleanup (' + left + ' rows). Import refused.（清理之后 ' + DB_FILE + ' 里还有 ' + left + ' 行属于撤回过的经历，拒绝导入）')
           }
+          // 剔完再核一遍：任何身份、任何事件行，剔前看不见、剔后看得见，就拒绝导入（比如共用旧 id 剔掉一条后成了另一条的强旧 id）
+          let reappeared = newlyVisible(visBefore, visibilityOf(...Object.values(jsonlVisibilityInputs(stage)), marks.rows))
+          if (storeBefore) reappeared += newlyVisible(storeBefore, visibilityOf(...Object.values(storeVisibilityInputs(stage)), marks.rows))
+          if (reappeared) {
+            throw Object.assign(new Error('剔掉撤回过的经历之后，有 ' + reappeared + ' 条经历或事件会从看不见变成看得见，拒绝导入。（IMPORT_WOULD_UNSEAL）'), { code: 'IMPORT_WOULD_UNSEAL', count: reappeared })
+          }
           for (const id of plan.removedIds) removedIds.push(id)
         }
       }
@@ -717,6 +825,10 @@ export function importArchive(fromDir, memDir, { force = false } = {}) {
     // 这只能缩小窗口、不能消除它：导入前先停掉所有写入。
     if (readTextOrNull(liveTombFile) !== liveTombAtMerge) {
       throw new Error('Something was withdrawn in the target directory while importing. Import refused; stop all writers and import again.（导入期间目标目录里又有经历被撤回，拒绝导入；先停掉所有写入再导入）')
+    }
+    if (typeof internals.beforeInstall === 'function') internals.beforeInstall(target, stage)
+    if (readTextOrNull(liveSealFile) !== liveSealAtMerge) {
+      throw Object.assign(new Error('导入期间现有目录的封存日志又变了，拒绝导入，不吞掉这次动作。（IMPORT_SEAL_LOG_CHANGED）'), { code: 'IMPORT_SEAL_LOG_CHANGED' })
     }
 
     // 动手改目录之前先落盘日志：从这一刻起任何崩溃都能自动找回旧数据
@@ -731,6 +843,9 @@ export function importArchive(fromDir, memDir, { force = false } = {}) {
       if (readTextOrNull(path.join(backup, 'tombstones.jsonl')) !== liveTombAtMerge) {
         throw new Error('Something was withdrawn in the target directory while importing. Import refused; stop all writers and import again.（导入期间目标目录里又有经历被撤回，拒绝导入；先停掉所有写入再导入）')
       }
+      if (readTextOrNull(path.join(backup, 'seal-events.jsonl')) !== liveSealAtMerge) {
+        throw Object.assign(new Error('换目录时封存日志发生变化，已回滚导入。（IMPORT_SEAL_LOG_CHANGED）'), { code: 'IMPORT_SEAL_LOG_CHANGED' })
+      }
       writeImportJournal(target, { phase: 'backup-moved', backup, stage })
     } else if (fs.existsSync(target)) {
       // rmdir only accepts an empty directory; concurrent new data is preserved.
@@ -738,6 +853,8 @@ export function importArchive(fromDir, memDir, { force = false } = {}) {
       removedEmpty = true
       fsyncDir(path.dirname(target))
     }
+    // 回归测试用：旧目录已挪走、新目录还没装上的这段窗口（审23-阻断4）。生产默认 null
+    if (typeof internals.beforeRename === 'function') internals.beforeRename(target, stage)
     fs.renameSync(stage, target)
     installed = true
     fsyncDir(path.dirname(target))
@@ -788,6 +905,10 @@ export function importArchive(fromDir, memDir, { force = false } = {}) {
       try { fs.rmSync(stage, { recursive: true, force: true }) } catch { }
       // 成功、回滚成功、或根本没动过目录时，日志已无意义；失败且保留产物时上面会置 keepArtifacts
       if (!installed) removeImportJournal(target)
+      // 新建的上级目录由 importArchive 在放开外锁之后清理（见上面）
     }
   }
 }
+
+// 并发回归测试只在这里制造一次真实写入；生产默认 null。
+export const internals = { beforeInstall: null, beforeRename: null }

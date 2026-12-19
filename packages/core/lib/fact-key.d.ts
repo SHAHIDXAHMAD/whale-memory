@@ -18,13 +18,25 @@ export interface FactEvent {
   supersededAt?: string
 }
 
-export interface FactSetResult {
-  event: FactEvent
-  /** true = 最新一条本来就是同键同值，没有写新事件 */
-  noop: boolean
-  /** 被这一条取代的上一代 id；第一次写这个键时是空串 */
-  supersededBy: string
-}
+/**
+ * setFact 的回执（统一身份 ② 2.1 起）：只有本次新行的 id / at 和调用方给的值，不交回存储里的旧行。
+ * 空操作（最新一条本来就是同键同值）只回调用方给的 key / value。
+ */
+export type FactSetResult =
+  | {
+      ok: true
+      noop: false
+      id: string
+      at: string
+      key: string
+      value: string
+      about?: string
+      expId?: string
+      note?: string
+      /** 被这一条取代的上一代 id；第一次写这个键、或上一代属于看不见的经历（或核不清）时没有这个字段 */
+      supersededBy?: string
+    }
+  | { ok: true; noop: true; key: string; value: string }
 
 export interface FactDerived {
   all: FactEvent[]

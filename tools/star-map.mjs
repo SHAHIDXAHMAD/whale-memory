@@ -571,11 +571,10 @@ export function generateStarMap(memDir, { now = new Date(), width, height, title
   const w = dimension('width', width, DEFAULT_SIZE.width)
   const h = dimension('height', height, DEFAULT_SIZE.height)
   const dir = resolveMemoryDir(memDir)
-  assertEventsClean(dir)
-  // 展示口径：经历坏行、封存日志坏行都在这里抛（EXPERIENCE_CORRUPT / SEAL_EVENTS_CORRUPT），
-  // 不传 allowCorrupt —— 那张"看起来完整"的图比报错更会骗人。
-  // 展示用默认视图（0.43 起封存默认就挡）：封存日志坏行照样在这里抛 SEAL_EVENTS_CORRUPT
+  // 先开展示门，保留 SEAL_EVENTS_CORRUPT / EXPERIENCE_CORRUPT / TOMBSTONES_CORRUPT 原码。
   const rows = loadAll(dir)
+  assertEventsClean(dir)
+  // 不传 allowCorrupt —— 那张"看起来完整"的图比报错更会骗人。
   const model = buildGraph(rows)
   layoutGraph(model, { width: w, height: h })
   const sizes = model.nodes.map((x) => x.r)

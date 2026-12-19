@@ -71,7 +71,11 @@ test('日志可读但坏了一行：封存状态未知，默认展示也要挡�
 
   // 封存/解封本身还能工作：坏行不该把写入口也堵死，诊断工具需要看到 bad 计数。
   const out = decide(memDir, { id: row.id, action: 'unseal' })
-  assert.equal(out.ok, undefined)
-  assert.ok(out.row)
+  // 统一身份 ② 2.1：公开 seal.decide 的回执是白名单形状 { ok, noop, id, at, action, note }，不再交回存储行 row
+  assert.equal(out.ok, true)
+  assert.equal(out.noop, false)
+  assert.equal(out.id, row.id)
+  assert.equal(out.action, 'unseal')
+  assert.equal('row' in out, false)
   assert.equal(readAll(memDir).bad, 1)
 })

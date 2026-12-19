@@ -4,9 +4,9 @@
 // 宿主确实要看全（比如给本人核对自己的历史），传 includeSealed: true。
 import { query } from './evidence-policy.js'
 
-import { sealedSwitch } from './visibility.js'
+import { dropMarked, sealedSwitch } from './visibility.js'
 
-const visible = (experiences, includeSealed) => { const keep = sealedSwitch(includeSealed); return (experiences || []).filter((r) => r && (keep || !r.sealed)) }
+const visible = (experiences, includeSealed) => sealedSwitch(includeSealed) ? (experiences || []) : dropMarked(experiences).filter(Boolean)
 
 const moodOf = (r) => {
   const state = r.then && r.then.state

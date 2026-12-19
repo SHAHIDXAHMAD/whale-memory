@@ -124,13 +124,16 @@ test('大抽屉：读一遍就存索引，里面没有正文；之后只读新�
   assert.deepEqual(list(mem, { all: true, limit: 2, before: rowId(5) }).items.map((x) => [x.id, x.status]), [[rowId(3), 'letgo'], [rowId(4), 'open']])
 })
 
-test('有索引时判断重复照旧：同一句还开着是 noop、给原来的 id；放下以后再写是新的一条；字数一样的不算', (t) => {
+// 统一身份 ② 2.1：空操作只回 { ok, noop: true }，不交回原来那条的 id；改成核「文件一个字节没变」来证明查重找到了它
+test('有索引时判断重复照旧：同一句还开着是 noop、不写新行；放下以后再写是新的一条；字数一样的不算', (t) => {
   const { mem } = layout(t)
   big(mem)
   assert.equal(list(mem).ok, true)
   assert.ok(fs.existsSync(indexOf(mem)))
+  const sizeBefore = fs.statSync(file(mem)).size
   const again = leave(mem, textOf(42))
-  assert.deepEqual([again.ok, again.id, again.noop], [true, rowId(42), true])
+  assert.deepEqual(again, { ok: true, noop: true })
+  assert.equal(fs.statSync(file(mem)).size, sizeBefore, 'noop 一个字节都不写')
   assert.equal(letGo(mem, rowId(42)).ok, true)
   const anew = leave(mem, textOf(42))
   assert.equal(anew.noop, false)

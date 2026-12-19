@@ -4,7 +4,7 @@
 // 1. 同一组操作，file 与 sqlite 两个后端读出来**逐字段相同**（对拍：loadAll / 当前视图 / 召回 id 序列）；
 //    唯一允许不同的是随机生成的 exp_ id——两边各自生成，测试按"第一次出现的顺序"归一后再比；
 // 2. 默认仍是 file：不传 backend 不产生 memory.sqlite，行为与 0.27.0 逐字相同；
-// 3. 双写可关：dualWrite:false 时 JSONL 一个字节都不变，只有库里有；
+// 3. 双写不可关：dualWrite:false 抛 DUAL_WRITE_REMOVED，JSONL 一个字节都不变；
 // 4. 崩在两步之间：JSONL 多一行、库没提交 → 读路径 fail closed（STORAGE_STALE）→ 移走库重新迁移后两边一致；
 // 5. 库没迁移 / 库过期 / 一组写里有一条不合格 → 整次拒绝，一条都不落盘（记录与事件同事务）；
 // 6. recall({mark:true}) 在 sqlite 下解禁，记的那一笔与 file 后端读出来一致。
@@ -141,7 +141,7 @@ sq('S4 默认仍是 file：不传 backend 不产生 memory.sqlite，读写与 0.
   assert.equal(loadAll(dir).length, 2)
 })
 
-sq('S4 双写可关：dualWrite:false 时 JSONL 一个字节都不变，只有库里有', (t) => {
+sq('S4 双写不可关：dualWrite:false 抛 DUAL_WRITE_REMOVED，JSONL 一个字节都不变', (t) => {
   useClock(t)
   const dir = NEW(t)
   addExperience(dir, { text: '先写一条，让它能迁移' })
@@ -150,14 +150,12 @@ sq('S4 双写可关：dualWrite:false 时 JSONL 一个字节都不变，只有�
   const before = Object.fromEntries(jsonlFiles(dir).map((n) => [n, sha(path.join(dir, n))]))
   const fileCount = loadAll(dir).length
 
-  const only = addExperience(dir, { text: '只进库的那一条' }, { backend: 'sqlite', dualWrite: false })
+  assert.throws(() => addExperience(dir, { text: '只进库的那一条' }, { backend: 'sqlite', dualWrite: false }), (e) => e.code === 'DUAL_WRITE_REMOVED')
   for (const [name, digest] of Object.entries(before)) {
     assert.equal(sha(path.join(dir, name)), digest, name + ' 不许被碰一下')
   }
-  const sqlRows = loadAll(dir, { backend: 'sqlite' })
-  assert.equal(sqlRows.length, fileCount + 1, '库里要多出这一条')
-  assert.equal(sqlRows.some((r) => r.id === only.id), true)
-  assert.equal(loadAll(dir).length, fileCount, 'file 后端读不到它——因为它确实没进 JSONL')
+  assert.equal(loadAll(dir, { backend: 'sqlite' }).length, fileCount)
+  assert.equal(loadAll(dir).length, fileCount)
 })
 
 sq('S4 崩在两步之间：JSONL 多一行、库没提交 → 读路径 fail closed；移走库重新迁移后两边一致', (t) => {
@@ -226,15 +224,14 @@ sq('S4 recall({mark:true}) 在 sqlite 下能用：次数两边一致，JSONL 也
   assert.equal(markRecalled(dir, sqlRow.id, { backend: 'sqlite' }), true)
   assert.equal(Number(loadAll(dir, { backend: 'sqlite' })[0].recalls), 2)
 })
-sq('S4 复审修正：dualWrite:false 的记录被撤回时照样写墓碑（不许"删了却没墓碑"）', (t) => {
+sq('S4 双写记录被撤回时照样写墓碑（不许"删了却没墓碑"）', (t) => {
   useClock(t)
   const dir = NEW(t)
   addExperience(dir, { text: '先写一条，让它能迁移' })
   mock.timers.tick(1500)
   migrate(dir)
-  // 只进库、不进 JSONL 的那一条
-  const only = addExperience(dir, { text: '只在库里的那条' }, { backend: 'sqlite', dualWrite: false })
-  assert.equal(loadAll(dir).some((r) => r.id === only.id), false, '前提：JSONL 里没有它')
+  const only = addExperience(dir, { text: '双写的那一条' }, { backend: 'sqlite' })
+  assert.equal(loadAll(dir).some((r) => r.id === only.id), true, '前提：JSONL 里也有它')
 
   const result = eraseExperience(dir, { id: only.id, reason: '这条也不要了', actor: 'leo' })
   assert.equal(result.ok, true)
@@ -249,14 +246,14 @@ sq('S4 复审修正：dualWrite:false 的记录被撤回时照样写墓碑（不
   assert.ok(audit.read(dir, { action: 'erase' }).length >= 1, '审计里要有一条 erase')
 })
 
-sq('S4 复审修正：dualWrite:false 之后的并发/锁不再抛原始 database is locked（最多等 3 秒）', (t) => {
+sq('S4 复审修正：sqlite 双写并发/锁不抛原始 database is locked（最多等 3 秒）', (t) => {
   useClock(t)
   const dir = NEW(t)
   addExperience(dir, { text: '一条能迁移的' })
   migrate(dir)
   // 同一个进程里两个连接抢写：busy_timeout 生效时不该直接把 SQLITE_BUSY 冒到调用方
-  const first = addExperience(dir, { text: '第一条', }, { backend: 'sqlite', dualWrite: false })
-  const second = addExperience(dir, { text: '第二条' }, { backend: 'sqlite', dualWrite: false })
+  const first = addExperience(dir, { text: '第一条', }, { backend: 'sqlite' })
+  const second = addExperience(dir, { text: '第二条' }, { backend: 'sqlite' })
   assert.ok(first.id && second.id)
   assert.equal(loadAll(dir, { backend: 'sqlite' }).length, 3)
 })

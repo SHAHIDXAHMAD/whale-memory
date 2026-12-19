@@ -4,6 +4,94 @@
 
 ## [Unreleased]
 
+### Changed — 统一身份 ①：一条经历是谁、封没封、撤回和导入怎么认（见 [contract-v1-zh.md](docs/contract-v1-zh.md) §3.2-5 / §3.4-2 / 第四节、[擦除与审计](docs/erase-audit-zh.md)）
+
+以前几处代码各自判断「这个 id 是哪条经历的」，说法不一，旧数据里会出现封了的经历被放出来、事件挂错人的情况。现在只有一套判据（新模块 `lib/identity.js`）：当前 id 相同的行算一条经历；每条经历的旧 id（v1 行的 `formerId`，没有 id 的旧格式行按时间算出的 0.10 之前旧 id）分成三类：
+
+- **强**：只有这一行用着，归这条经历；
+- **弱**：几条经历共用、同一条的重复行各带一份，或者在墓碑里出现过，说不准归谁；
+- **死**：恰好等于另一条经历的当前 id，或者墓碑记下它对这条本来就是死的，不归这条经历。
+
+封存的规则是 **旧 id 只能挡，不能放**：只有当前 id 上的动作能放出一条经历；旧 id 上最后是封存就一直挡着，直到当前 id 上有更晚的动作。
+
+升级后你可能看到下面几类变化：
+
+**整库拒读**（默认读取抛 `EXPERIENCE_CORRUPT` / `TOMBSTONES_CORRUPT`，抢救开关照旧能跳过）：
+
+- v1 行缺正文、缺合法 id，`formerId` 写了但不合法，`then.refs` 不是合法 id 组成的数组，`then` 是数组；
+- 旧格式行的 `id` 是真值但不合法；
+- 经历键里有空白、逗号、全角逗号或竖线；
+- 墓碑行不合格，包括 `ambiguousIds`、`basis` 形状不对。
+
+**多挡**（以前看得见、现在看不见）：
+
+- 弱旧 id 上最后是封存的，所有用着它的经历一起挡；
+- 撤回过、记录又回来的经历（retired）一律看不见，比如撤回到一半失败留下的行、手工恢复回来的行；
+- 弱旧 id 上的后记、想起、未完、联想、事实默认不再出现（以前当无主事件列出）；
+- 指向弱旧 id、或者指向「没人用、最后是封存」的键的引用会被剥掉；
+- 墓碑键上的事件，只要这个键现在不属于某条看得见的经历，就不再出现；`pendingLegacyEvents` 默认也不再报这些组。
+
+**恢复可见**（以前一直挡着、现在放出，只有两类）：
+
+- 旧 id 恰好撞上另一条带 `formerId` 的经历的当前 id：以前两条一起挡，现在只挡被封的那一条；
+- 她在当前 id 上解封过、而旧 id 上或行内还有更早的封存：以前怎么都解不开，现在放出。只有她亲手在当前 id 上解封过才会这样。
+
+**事件归属**：
+
+- 旧 id 撞上别人的当前 id 时，事件不再合并到一起；
+- 自己指自己的别名不再重复计数，想起次数可能变少；
+- 未完状态按最后一条算；联想按两条经历去重，展示的理由可能换成最早的那条；
+- `factsForExp` 也包括强旧 id 上的事实；
+- 同一时刻的后记，行内的排在事件前面，事件按文件行序；
+- 重复行的事件挂在这次视图里的第一行上；`readTimeline({ id })` 只返回这一行；
+- 旧格式行内的想起次数在没有想起事件时照常读出；
+- `pendingLegacyEvents` 按五类事件的合法行收集，只有事实、未完或联想的组也会报；不合法的事件行不算。
+
+**写入和撤回**：
+
+- 写函数失败的返回带 `code`：找不到 `EXPERIENCE_NOT_FOUND`，几条共用 `EXPERIENCE_AMBIGUOUS`，键不合法 `INVALID_EXPERIENCE_KEY`。用弱旧 id 写入改为拒绝；库的写函数自己拒绝隐藏经历的别名，不再靠外壳预先过滤。
+- `then.refs` 给数组时逐个元素用，不再按逗号拆；元素不合法整条拒绝。MCP 和命令行把数组原样交给库。
+- `markRecalled`、`setFact` 的键不合法时拒绝；`setFact` 拿目录写锁。
+- 只靠旧 id 或行内标记挡着的经历，再封存会在当前 id 上追加一条（以前判成 noop）。
+- 新 id 生成时避开现有的当前 id、旧 id、墓碑和封存日志里的键。
+- 迁移工具（存储、后记、想起）拒绝新的坏行，按统一身份规划和校验。
+- 体检的「封存一致性」按身份核对；新增「身份诊断」一项，只报经历坏行、坏墓碑、retired 的条数。体检现在是八项。
+
+**撤回改成保守规则**（`eraseExperience`）：拿不准就整次拒绝，一个字节都不改，交给人处理。
+
+- 只认当前 id。给旧 id（强的也算）抛 `ERASE_NEEDS_CURRENT_ID`。
+- 这条经历有弱旧 id（和别的经历共用，或在墓碑里出现过）时不撤，抛 `ERASE_SHARED_ALIAS`。
+- 经历、墓碑、五类事件文件里有坏行（解析不了，或者模块自己判不合格）都整次拒绝：`ERASE_RECORDS_CORRUPT` / `ERASE_TOMBSTONES_CORRUPT` / `ERASE_EVENTS_CORRUPT`。
+- 只删这条经历现在的当前 id、强旧 id 上的事件和它的全部物理行；不再顺手清理孤儿事件，记录已经不在时回「没有这条」或「已撤回」，不改任何东西。
+- 先写墓碑、再删行。新墓碑多一个 `basis` 字段（`{ cur, curHeldBy, own, shared }`，`v` 仍是 1，旧版本读取会忽略它）。删行失败时文件放回、墓碑保留，这条经历是 retired、默认看不见。
+- 重撤（以前撤回过、记录又回来）只在每条提到它的墓碑都是它自己的、哈希等于它现在的第一行、它没有弱旧 id 时才做；否则抛 `ERASE_RETIRED_UNVERIFIED`。注意：有强旧 id 的经历撤回到一半失败后，那个旧 id 已经在墓碑里，重撤会被拒绝，需要人工处理。
+- 库里能事先看出来的归属冲突在写墓碑之前就拒绝（`ERASE_STORE_INDEX_CONFLICT` / `ERASE_STORE_RECORD_CONFLICT`），不留墓碑。只在库里、又带旧 id 或身份核不清的记录，抛 `ERASE_STORE_RECORD_UNCERTAIN`。
+- 对不存在的目录撤回，回 `alreadyGone`，不再建出空目录。
+
+**导入（恢复备份）改成保守规则**（`importArchive`）：只剔能证明是撤回过的经历，证明不了就拒绝导入，只报条数，目标目录不动，也不留下新建的目录。
+
+- 一条经历要剔掉，必须同时满足：它的当前 id 就是墓碑记的那条（新墓碑看 `basis.cur`，旧墓碑看 `id` / `ids`）；它在备份里第一行的哈希等于墓碑的哈希；碰到它的每一条墓碑都满足这两条。剔掉它的全部行，和它在备份里的当前 id、强旧 id 上的事件。不再按旧 id 的样子去推断归属。
+- 备份里别的经历碰到了墓碑的键、又证明不了，抛 `IMPORT_TOMBSTONE_UNCERTAIN`。
+- 合并墓碑之后、或者剔完之后，有经历或事件会从看不见变成看得见、或者事件换了主人，抛 `IMPORT_WOULD_UNSEAL`。
+- 要剔行时事实文件有坏行，抛 `IMPORT_FACTS_CORRUPT`。
+
+#### 升级前可以先做的
+
+- 跑一次 `whale-memory doctor <记忆目录>`：「身份诊断」报坏行、坏墓碑、retired 的条数；有坏行的先修，不然升级后默认读取会拒读。
+- 撤回时只传当前 id（`read` 里列出的那个）。要撤回有共用旧 id 的旧经历，先人工核对。
+- 依赖 `then.refs` 字符串拆分、`setSealed` 对旧 id 判 noop、撤回自动清残留事件的代码，按上面的说明改。
+
+### Changed — 统一身份 ②：回执、报错和读取门禁（见 [contract-v1-zh.md](docs/contract-v1-zh.md)）
+
+- **看不见的经历，写入一律回「找不到」。** 用当前 id 给封存了的经历写引用、改主意、联想、未完事项，也回 `EXPERIENCE_NOT_FOUND`，和不存在时一字不差。`setFact`（带 `expId`）和 `markRecalled` 也先解析经历：看不见的、不存在的都不写。封存、解封、撤回是管理操作，不受这条限制。
+- **写回执不再交回存储里原有的行。** 空操作只回 `{ ok: true, noop: true }` 加你这次给的值。`seal-events.decide`、`unfinished-events.decide`、章节等不再返回 `row`；`setFact` 空操作不再带旧事件和旧备注。
+- **报错统一带 `code`**，文字只回显你给的 id，不列候选、不写路径和行号。
+- **写前查相近**：命中时给出的相近经历按展示读取处理，走完整的封存门禁；封存日志坏时直接报错、不写，不再降级照写。
+- **HTTP 幂等重放**：重放回执带 `replayed: true`，并按现在的可见性再过滤一遍；读不出封存状态时报错，不交缓存的成功结果。
+- **全量视图的指路**：指向看不见经历的引用、联想、反向引用一律写成 `{ id, sealed: true }`；全量视图算出的图扩展 `via` 带 `view: 'full'`，自带过滤的纯函数遇到会删掉；`via.seeds` 不再截断。
+- **读取门禁登记表**（`tests/read-gate.test.mjs`）：自动清点全部公开入口（含各 MCP 配置、模式参数、工厂返回、`tools/` 脚本），未登记即失败；每个展示读取都要过坏数据门禁和封存金丝雀。
+- `api-tiers.json` 改为按函数标层；`/v1/doctor` 不再给经历 id 和坏行明细。
+
 ### Changed — 封存默认就挡（契约升级，见 [contract-v1-zh.md](docs/contract-v1-zh.md) §3.2-5 / §3.2-6 / §3.2-7 / §2.3-4）
 
 - **默认视图看不到现在封存着的经历。** 以前 `loadAll` 照样返回封存的记录（带 `sealed`），过滤靠各个调用方自己守，已经守出了分叉：封存的经历会经由引用、联想把 id 带出去，按时间往回看会冒出来，未完事项、联想、关联事实根本不看封存状态。现在只有一处判断（新模块 `lib/visibility.js`），所有默认读取口都走它：`loadAll`、`iterate`、`page`（`total` 也不算封存的）、`currentView`（点名读也一样返回 `null`）、`readTimeline`（含 `id` 分支）、`recall` 及 `recallWithCandidates` / `explainRecall` / `audit.recall`、`audit.readRecord`、`renderBook`、`recap`、`changedSince`、`unfinishedEvents.readAll` / `latestByExp`、`linkEvents.readAll` / `linksByExp`、`factKey.readFacts` / `currentFacts` / `historyOf` / `factsForExp`。
@@ -15,9 +103,12 @@
 - **命令行与 MCP。** `read` / `memory_read` 默认不再带 `sealedHidden`；`read --id`、MCP `memory_read` 点名读封存的那条不再给（命令行加 `--sealed true` 才给）；翻回那天也不给现在封存着的。`chapter list` / `memory_chapters` 的条数不含封存的。体检、管理页、星图、夜间整理、迁移与恢复演练这些要全量的地方都改成显式全量视图并写明用途。
 - **人物卡按场合认。** `personCard.pickPersonCard` 改用 `scopeKey.isGroupScope` / `isPrivateScope` 判断：`private:group_…`、`private_group_…` 这类群聊键不再退回私聊卡。正常私聊、精确同群不变；`private-…`（连字符）这种 scope-key 认不出的写法也不再退回。
 
+- **第 1 轮审稿后补的（仍在 0.43）**：写前查相近、未完事项、联想、关联事实按经历的完整身份判断（当前 id、强旧 id、行内旧式 `sealed` 标记；身份怎么认见上面「统一身份 ①」），身份的读取放在 `lib/record-identity.js`；公开读取接口不再透传内部的封存表；注入用的线索表按当前封存状态复核；按时间回看时，切片外的封存经历不再以「找不到了」的形式漏出 id；空库、回看到第一条之前的空结果也先确认封存状态；封存事件 id 必须是规范的非空字符串；命令行 `read` 的 `pending` 默认不报涉及封存经历的歧义组；`read --as-of` 一律不带封存理由；`renderChanged` 默认不渲染带封存标记的项；命令行和 MCP 的显式读取（含 `limit: 0`、`waking` / `memory_waking`）遇到坏封存日志报错，自动醒来块保持空白但通过 `onError` 交出原因；`laterEvents.list`、`recallEvents.list`、`factKey.readAll` 改走默认视图；星图用默认视图生成，不再报整库条数和封存件数（整库统计只在 `--inventory=<用途>` 下进 `--json`）；群聊键的 `/`、`=`、空白分隔写法认成群，`local:` 会话不再退回私聊人物卡（和 0.42 一样）。
+- **第 2 轮审稿后补的（仍在 0.43）**：正文在顶层 `text` 的旧格式记录也认行内 `sealed`；旧 id 上的封存、行内旧式封存都能用当前 id 上的解封放出（`setSealed` 文件 / SQLite 同一口径；旧 id 上的解封放不出任何一条，见上面「统一身份 ①」）；经历文件有坏行时，事件、事实、后记、想起记录的默认读取抛 `EXPERIENCE_CORRUPT`（身份认不全不放行）；图扩展在新旧快照混用时不再把封存的那条补回来；MCP / 命令行的写经历 `refs`、改主意、联想用旧 id 指向封存经历时按「找不到」回；封存事件写入口拒收不规范 id；显式读取（已经醒来过、`recall-local --limit 0`、空查询的 `recall-dual`、线索旁路）先确认封存状态；星图 `inventory` 必须写明用途；`internals.loadView` 不再带「挡掉了几条」；`laterEvents.readAll` / `groupByExp`、`recallEvents.readAll` / `countByExp` 归为原始存储接口，默认走默认视图，原样读取要 `includeSealed: true` + `reason`；`injection.surface` 只传 `includeSealed: true` 也拒绝；逐条读、分页的身份来自建索引那一遍（不再为身份整读、暂存整库正文）。
+
 - **第 1 轮审稿后补的（仍在 0.43）**：写前查相近、未完事项、联想、关联事实按经历的完整身份判断（当前 id、能安全认领的旧 id、行内旧式 `sealed` 标记），新增叶子模块 `lib/record-identity.js`；公开读取接口不再透传内部的封存表；注入用的线索表按当前封存状态复核；按时间回看时，切片外的封存经历不再以「找不到了」的形式漏出 id；空库、回看到第一条之前的空结果也先确认封存状态；封存事件 id 必须是规范的非空字符串；命令行 `read` 的 `pending` 默认不报涉及封存经历的歧义组；`read --as-of` 一律不带封存理由；`renderChanged` 默认不渲染带封存标记的项；命令行和 MCP 的显式读取（含 `limit: 0`、`waking` / `memory_waking`）遇到坏封存日志报错，自动醒来块保持空白但通过 `onError` 交出原因；`laterEvents.list`、`recallEvents.list`、`factKey.readAll` 改走默认视图；星图用默认视图生成，不再报整库条数和封存件数（整库统计只在 `--inventory=<用途>` 下进 `--json`）；群聊键的 `/`、`=`、空白分隔写法认成群，`local:` 会话不再退回私聊人物卡（和 0.42 一样）。
 - **第 2 轮审稿后补的（仍在 0.43）**：正文在顶层 `text` 的旧格式记录也认行内 `sealed`；封存状态按完整身份重放，旧 id 上的封存、行内旧式封存都能用当前 id 解封（`setSealed` 文件 / SQLite 同一口径）；经历文件有坏行时，事件、事实、后记、想起记录的默认读取抛 `EXPERIENCE_CORRUPT`（身份认不全不放行）；图扩展在新旧快照混用时不再把封存的那条补回来；MCP / 命令行的写经历 `refs`、改主意、联想用旧 id 指向封存经历时按「找不到」回；封存事件写入口拒收不规范 id；显式读取（已经醒来过、`recall-local --limit 0`、空查询的 `recall-dual`、线索旁路）先确认封存状态；星图 `inventory` 必须写明用途；`internals.loadView` 不再带「挡掉了几条」；`laterEvents.readAll` / `groupByExp`、`recallEvents.readAll` / `countByExp` 归为原始存储接口，默认走默认视图，原样读取要 `includeSealed: true` + `reason`；`injection.surface` 只传 `includeSealed: true` 也拒绝；逐条读、分页的身份来自建索引那一遍（不再为身份整读、暂存整库正文）。
-- **封存状态以你正在读的那个后端为准。** SQLite 只写库（`dualWrite: false`）时的封存只在库里生效，按 file 读照样看得见；见 [存储后端](docs/storage-backend-zh.md)。
+- **JSONL 为准。** `dualWrite: false` 已删除，传入抛 `DUAL_WRITE_REMOVED`；先写 JSONL 再写库，库写失败回 `storeStale`。目录里有库时，file 默认读取也核封存前缀，分叉拒读。版本键、一致读、补写 / 重签 / 核对工具和恢复时的外锁见 [存储后端](docs/storage-backend-zh.md)。
 
 #### 迁移办法（想要旧行为怎么写）
 

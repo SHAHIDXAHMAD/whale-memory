@@ -36,6 +36,7 @@ import * as tombstones from '../tombstones.js'
 import * as audit from '../audit.js'
 import * as imagined from '../imagined.js'
 import { DB_FILE } from '../sqlite-store.js'
+import { readIdentityTable } from '../record-identity.js'
 import { inventory, formatBytes, CATEGORIES, CATEGORY_LABELS } from './inventory.js'
 
 // 分类表和盘点也从这里给出去：装了包的人用 whale-memory-core/ops/doctor 就能拿到
@@ -64,6 +65,8 @@ const linesOf = (text) => text.split('\n').filter((line) => line.trim()).length
 
 // 一行一条检查项里的一项
 const check = (name, ok, detail) => ({ name, ok, detail })
+// 审23-建议：坏行数另给一份结构化计数（文件名 → 行数），HTTP 体检只放行这一份，不放自由文本 detail
+const withCounts = (result, counts) => (counts ? { ...result, badLines: counts } : result)
 
 // ---------------------------------------------------------------- 读
 
@@ -160,7 +163,7 @@ function checkBad(files, dir) {
   const broken = files.filter((f) => f.error)
   const bad = files.filter((f) => f.bad > 0)
   if (bad.length) {
-    return check('坏行', false, bad.map((f) => f.name + ' ' + f.bad + ' 行无法解析或不合格').join('；'))
+    return withCounts(check('坏行', false, bad.map((f) => f.name + ' ' + f.bad + ' 行无法解析或不合格').join('；')), Object.fromEntries(bad.map((f) => [f.name, f.bad])))
   }
   if (broken.length) {
     return check('坏行', false, broken.map((f) => f.name + ' 读不出来（' + f.error + '）').join('；'))
@@ -169,13 +172,13 @@ function checkBad(files, dir) {
   // 墓碑坏了说不清"哪条撤回过"，审计坏了这份留痕就不完整。
   try {
     const badTombs = tombstones.badLines(dir)
-    if (badTombs > 0) return check('坏行', false, 'tombstones.jsonl ' + badTombs + ' 行无法解析或不合格')
+    if (badTombs > 0) return withCounts(check('坏行', false, 'tombstones.jsonl ' + badTombs + ' 行无法解析或不合格'), { 'tombstones.jsonl': badTombs })
   } catch (error) {
     return check('坏行', false, 'tombstones.jsonl 读不出来（' + String((error && (error.code || error.message)) || error) + '）')
   }
   try {
     const badAudit = audit.badLines(dir)
-    if (badAudit > 0) return check('坏行', false, 'audit.jsonl ' + badAudit + ' 行无法解析或不合格')
+    if (badAudit > 0) return withCounts(check('坏行', false, 'audit.jsonl ' + badAudit + ' 行无法解析或不合格'), { 'audit.jsonl': badAudit })
   } catch (error) {
     return check('坏行', false, 'audit.jsonl 读不出来（' + String((error && (error.code || error.message)) || error) + '）')
   }
@@ -183,9 +186,13 @@ function checkBad(files, dir) {
   // 「只有想象、还没写经历」的新库不能因此被判成经历丢了。只报个数，不给内容。
   // 先记下、不立刻返回：抽屉坏了的那次体检，审计链照样要核。
   let drawerProblem = ''
+  let drawerCounts = null
   try {
     const badImagined = imagined.badLines(dir)
-    if (badImagined > 0) drawerProblem = imagined.internals.FILE + ' ' + badImagined + ' 行认不出来（抽屉在修好之前不读也不写）'
+    if (badImagined > 0) {
+      drawerProblem = imagined.internals.FILE + ' ' + badImagined + ' 行认不出来（抽屉在修好之前不读也不写）'
+      drawerCounts = { [imagined.internals.FILE]: badImagined }
+    }
   } catch (error) {
     drawerProblem = imagined.internals.FILE + ' 读不出来（' + String((error && (error.code || error.message)) || error) + '）'
   }
@@ -205,7 +212,7 @@ function checkBad(files, dir) {
   const looseNote = loose ? '；audit.jsonl 上链以后有 ' + loose + ' 行没有封印（旧版本写的，或者是后插进来的，链核不了它们）' : ''
   // 另一条链从起点接在后面：导入别的库的备份时正常，每段各自核过——不判失败，把段数摆出来
   const restartNote = restarts ? '；audit.jsonl 里有 ' + restarts + ' 处另起了一条链（导入过别的库的备份时会这样，每段各自完整）' : ''
-  if (drawerProblem) return check('坏行', false, drawerProblem + looseNote + restartNote)
+  if (drawerProblem) return withCounts(check('坏行', false, drawerProblem + looseNote + restartNote), drawerCounts)
   return check('坏行', true, '没有坏行（' + files.filter((f) => f.exists).length + ' 个文件读完了）' + looseNote + restartNote)
 }
 
@@ -242,15 +249,28 @@ function checkSeal(dir, files) {
   } catch (error) {
     return check('封存一致性', false, '经历读不出来，无法核对封存事件指向：' + String((error && (error.code || error.message)) || error))
   }
+  void records
+  // 代码审1-应改10：指向和顺序都按统一身份表核，不再只看单键。
+  // known（指向在不在）：当前 id 和所有原始旧 id（强、弱、死都算——封存日志里本来就可能挂在它们上面）；
+  // 「又出现」只看当前 id 和强旧 id：死的、弱的旧 id 本来就会留在别的行上。
+  let table
+  try {
+    table = readIdentityTable(dir, { skipBad: true })
+  } catch (error) {
+    return check('封存一致性', false, '经历读不出来，无法核对封存事件指向：' + String((error && (error.code || error.message)) || error))
+  }
   const known = new Set()
-  for (const r of records) {
-    known.add(r.id)
-    if (r.formerId) known.add(r.formerId) // 0.10 之前的旧 id：封存可能挂在它上面
+  const ownKeys = new Set()
+  for (const identity of table.identities) {
+    known.add(identity.cur)
+    ownKeys.add(identity.cur)
+    for (const key of identity.raws) known.add(key)
+    for (const key of identity.S) ownKeys.add(key)
   }
   // 共用旧 id（阶段 4 复审）：擦掉共用旧 id 里的一条后，旧后记可能归到剩下那条名下。
   // 旧数据里没有区分手段，这里只提示，不算失败。
   const sharedLegacy = tombs.rows.flatMap((r) => (Array.isArray(r.ambiguousIds) ? r.ambiguousIds : [])).filter((id) => known.has(id))
-  const resurrected = [...withdrawn].filter((id) => known.has(id))
+  const resurrected = [...withdrawn].filter((id) => ownKeys.has(id))
   if (resurrected.length) {
     return check('封存一致性', false, resurrected.length + ' 个已撤回的 id 又出现在经历文件里（撤回没生效或被恢复）：' + resurrected.slice(0, 3).join('、'))
   }
@@ -260,6 +280,14 @@ function checkSeal(dir, files) {
   }
   for (const id of withdrawn) known.add(id)
 
+  // 判断不了的不报「没封先解」：撤回过的、墓碑涉及的键，弱旧 id（说不准是谁的），retired 的身份
+  const strongOwner = new Map()
+  for (const identity of table.identities) for (const key of identity.S) if (key !== identity.cur) strongOwner.set(key, identity)
+  const undecidable = (id) => {
+    if (table.TK.has(id) || withdrawn.has(id) || table.W_all.has(id)) return true
+    const identity = table.byCur.get(id) || strongOwner.get(id)
+    return Boolean(identity && identity.retired)
+  }
   const orphan = []
   const repeated = []
   const earlyUnseal = []
@@ -269,7 +297,15 @@ function checkSeal(dir, files) {
     if (!known.has(id) && !orphan.includes(id)) orphan.push(id)
     const prev = lastAction.get(id)
     if (prev === undefined) {
-      if (row.action === 'unseal') earlyUnseal.push(id)
+      if (row.action === 'unseal' && !undecidable(id)) {
+        // 按身份判断（代码审2-应改6）：这条经历的任何键（当前 id、强旧 id、弱旧 id）上先有过动作，或者行内带着旧式封存，
+        // 就是在解开别处的封存（M11：seal(F) 之后 unseal(A)），不是「没封就先解封」。
+        const identity = table.byCur.get(id) || strongOwner.get(id)
+        const earlier = identity
+          ? (identity.inline || [...identity.S, ...identity.W].some((key) => key !== id && lastAction.has(key)))
+          : false
+        if (!earlier) earlyUnseal.push(id)
+      }
     } else if (prev === row.action) {
       if (!repeated.includes(id)) repeated.push(id)
     }
@@ -283,6 +319,18 @@ function checkSeal(dir, files) {
   if (earlyUnseal.length) problems.push(earlyUnseal.length + ' 个 id 没封就先解封（' + earlyUnseal.slice(0, 3).join('、') + '）')
   if (problems.length) return check('封存一致性', false, problems.join('；'))
   return check('封存一致性', true, '封存 ' + seals + ' 条 / 解封 ' + (rows.length - seals) + ' 条，指向的经历都在，动作顺序正常' + tombNote)
+}
+
+// 身份诊断：只报条数——经历坏行、坏墓碑、retired 的身份。
+// 「升级前后可见性变化」那一块（旧规则重放对比）已按 brief-fix2-conservative 第 11 条删掉：
+// 旧版认领规则重建不准，报出来的数反而误导（代码审2-应改6）。
+function checkIdentityUpgrade(dir) {
+  try {
+    const table = readIdentityTable(dir, { skipBad: true })
+    return check('身份与升级诊断', true, '经历坏行 ' + table.badRows + ' / 坏墓碑 ' + table.badTombstones + ' / retired ' + table.identities.filter((i) => i.retired).length)
+  } catch (error) {
+    return check('身份与升级诊断', false, String(error?.code || error?.message || error))
+  }
 }
 
 // 为什么某个码会失败：直接说清要做什么，别只丢一个错误码
@@ -365,6 +413,7 @@ export function runDoctor(dir) {
     checkLines(files, dirCheck.ok),
     checkBad(files, target),
     checkSeal(target, files),
+    checkIdentityUpgrade(target),
     checkStorage(target, files),
     checkInventory(inv)
   ]

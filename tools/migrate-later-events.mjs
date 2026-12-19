@@ -9,6 +9,8 @@ import { writeManifest, rollback as rollbackFromBackup } from './lib/migration-b
 import { withFileLock } from '../packages/core/lib/file-lock.js'
 import { eventsFile } from '../packages/core/lib/later-events.js'
 import { loadAll } from '../packages/core/lib/self-experience.js'
+import { buildIdentityTable, classifyRow } from '../packages/core/lib/identity.js'
+import * as tombstones from '../packages/core/lib/tombstones.js'
 
 const EXPERIENCES = 'self-experience.jsonl'
 
@@ -42,6 +44,7 @@ export function plan({ dataDir }) {
   const invalid = []
   const skipped = []
   for (const r of rows) {
+    if (!classifyRow(r).ok) { invalid.push({ id: String(r?.id || ''), reason: '没有 id 或经历行不合格' }); continue }
     const list = Array.isArray(r.later) ? r.later : []
     if (!list.length) continue
     const id = String(r.id || '').trim()
@@ -166,22 +169,11 @@ export function migrate({ dataDir, apply = false, backupDir = '' }) {
   // 旧后记可能挂在 formerId 上；读取时两条 id 会合并到同一条经历。
   // 抵扣与校验都按"当前 id"归并，否则合法旧 id 会被误判成缺一条。
   // 与读取端同一套规则：显式 id 优先；formerId 只有在不是任何一条的当前 id 时才作别名。
-  const idSet = new Set(rows.map((r) => String(r.id || '')).filter(Boolean))
-  const aliasSeen = new Map()
-  const ambiguous = new Set()
-  for (const r of rows) {
-    const id = String(r.id || '')
-    if (!id || !r.formerId) continue
-    const alias = String(r.formerId)
-    // 读取端 identify 会把撞上显式 id 的别名清掉；迁移也忽略这个别名。
-    if (idSet.has(alias)) continue
-    if (aliasSeen.has(alias) && aliasSeen.get(alias) !== id) ambiguous.add(alias)
-    else aliasSeen.set(alias, id)
+  const identityTable = buildIdentityTable(rows, tombstones.readAll(memDir(dataDir)).rows)
+  const ownerKey = (id) => {
+    const hit = identityTable.resolve(String(id))
+    return hit.kind === 'found' ? hit.cur : String(id)
   }
-  if (ambiguous.size) {
-    return { ok: false, error: 'formerId 指向多条经历，迁移前需人工确认：' + [...ambiguous].join(', '), ambiguous: [...ambiguous] }
-  }
-  const ownerKey = (id) => (idSet.has(String(id)) ? String(id) : (aliasSeen.get(String(id)) || String(id)))
 
   // 只有"文件里确实有这条 + 上次迁移回执也承认写过这条"才抵扣。
   const fileCounts = new Map()
@@ -243,8 +235,6 @@ export function migrate({ dataDir, apply = false, backupDir = '' }) {
     const id = String(r.id || '')
     if (!id) continue
     const existingForId = existingEvents.filter((e) => ownerKey(e.id) === id)
-    const existingCurrent = existingForId.filter((e) => String(e.id) === id)
-    const existingAlias = existingForId.filter((e) => String(e.id) !== id)
     const freshForId = fresh.filter((e) => ownerKey(e.id) === id)
     const keptInline = skippedIdsForView.has(id)
       ? (Array.isArray(r.later) ? r.later.filter(Boolean) : [])
@@ -252,8 +242,8 @@ export function migrate({ dataDir, apply = false, backupDir = '' }) {
     const items = [
       ...keptInline.map((e) => ({ sig: sigOf(e), at: String(e.at || ''), kind: 0 })),
       ...freshForId.map((e) => ({ sig: sigOf(e), at: String(e.at || ''), kind: 0 })),
-      ...existingCurrent.map((e) => ({ sig: sigOf(e), at: String(e.at || ''), kind: 1 })),
-      ...existingAlias.map((e) => ({ sig: sigOf(e), at: String(e.at || ''), kind: 2 }))
+      // 已有事件保持真实文件行序；formerId 不能在同刻被排到当前 id 后面。
+      ...existingForId.map((e) => ({ sig: sigOf(e), at: String(e.at || ''), kind: 1 }))
     ]
     items.sort((a, b) => (a.at === b.at ? a.kind - b.kind : a.at.localeCompare(b.at)))
     viewAfter.set(id, items.map((x) => x.sig))

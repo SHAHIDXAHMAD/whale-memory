@@ -5,7 +5,6 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import * as exp from '../lib/self-experience.js'
-import { hiddenAmong, notFoundMessage } from '../lib/visibility.js'
 import { explainRecall } from '../lib/recall-explain.js'
 import { recallDetail } from '../lib/detail-recall.js'
 import { recallLocal } from '../lib/local-recall.js'
@@ -32,6 +31,7 @@ import * as imagined from '../lib/imagined.js'
 import { NOT_AN_EXPERIENCE } from '../lib/imagined-mark.js'
 import { parseAsOf } from '../lib/as-of.js'
 import { changedSince } from '../lib/changed.js'
+import { writeFailure } from '../lib/write-receipt.js'
 
 const WEIGHTS = new Set(['important', 'normal', 'minor'])
 
@@ -246,9 +246,6 @@ try {
     if (process.argv.some((a) => /^--(?:imagined|imagining)(?:=|$)/.test(a))) throw new Error(NOT_AN_EXPERIENCE)
     const text = arg('text')
     if (typeof text !== 'string' || !text.trim()) throw new Error('Missing --text (it cannot be blank)（缺少 --text（不能是空白））')
-    // 出处指向看不见的经历（封存着的，含用旧 id 指）：按「找不到」拒绝，不借回执把它的当前 id 交回去
-    const hiddenRef = hiddenAmong(MEM_DIR, arg('refs', '') || '')[0]
-    if (hiddenRef) throw new Error('refs points to an experience that does not exist: ' + hiddenRef + '. A look-back can only cite experiences already written.（出处里有找不到的经历：' + hiddenRef + '。回想只能引用已经写下的经历。）')
     const row = exp.addExperience(MEM_DIR, {
       text,
       scene: arg('scene', '') || '',
@@ -260,7 +257,7 @@ try {
       kind: arg('kind', '其它') || '其它',
       refs: arg('refs', '') || ''
     })
-    out({ ok: true, id: row.id, day: row.day, ...(row.then.refs ? { refs: row.then.refs } : {}) })
+    out({ ok: true, id: row.id, at: row.at, ...(row.then.refs ? { refs: row.then.refs } : {}) })
   } else if (cmd === 'memory-layers') {
     const rows = readLayers(MEM_DIR, { layer: arg('layer', 'all'), asOf: arg('as-of') })
     const limit = limitArg('limit', 8)
@@ -361,7 +358,7 @@ try {
     const id = arg('id')
     const thought = arg('thought')
     if (!id || typeof thought !== 'string' || !thought.trim()) throw new Error('Need --id and --thought (they cannot be blank)（需要 --id 与 --thought（不能是空白））')
-    const res = hiddenAmong(MEM_DIR, [id]).length ? { ok: false, error: notFoundMessage(id) } : exp.reviseExperience(MEM_DIR, { id, thought, reason: arg('reason', '') || '', feeling: arg('feeling', '') || '' })
+    const res = exp.reviseExperience(MEM_DIR, { id, thought, reason: arg('reason', '') || '', feeling: arg('feeling', '') || '' })
     out(res)
     if (!res.ok) process.exitCode = 1
   } else if (cmd === 'export') {
@@ -400,8 +397,7 @@ try {
     out({ ok: true, recap: rc, text: recapLib.renderRecap(rc) })
   } else if (cmd === 'link') {
     // 事后联想：她发现两件事有关，亲手连起来；必须说为什么
-    const linkHidden = hiddenAmong(MEM_DIR, [arg('from', '') || '', arg('to', '') || ''])[0]
-    const res = linkHidden ? { ok: false, error: notFoundMessage(linkHidden) } : exp.linkExperiences(MEM_DIR, { from: arg('from', '') || '', to: arg('to', '') || '', reason: arg('reason', '') || '' })
+    const res = exp.linkExperiences(MEM_DIR, { from: arg('from', '') || '', to: arg('to', '') || '', reason: arg('reason', '') || '' })
     out(res)
     if (!res.ok) process.exitCode = 1
   } else if (cmd === 'chapter') {
@@ -417,7 +413,7 @@ try {
       const rows = exp.loadAll(MEM_DIR, { asOf })
       out({ ok: true, ...(asOf ? { asOf } : {}), chapters: list.map((c) => ({ ...c, experiences: rows.filter((r) => (r.chapters || []).some((x) => x.id === c.id)).length })) })
     } else throw new Error('chapter subcommands: open --name .. [--from 2026-11-01 --to ..] / rename --id .. --name .. / close --id .. [--to ..] / list [--as-of ..]（chapter 子命令：open --name .. [--from 2026-11-01 --to ..] / rename --id .. --name .. / close --id .. [--to ..] / list [--as-of ..]）')
-    if (res) out({ ok: true, noop: res.noop, ...(res.row ? { chapter: res.row } : {}) })
+    if (res) out(res)
   } else if (cmd === 'unsaid') {
     const sub = SUB
     const chatKey = arg('chat', '').trim()
@@ -525,6 +521,6 @@ try {
     })
   }
 } catch (e) {
-  out({ ok: false, error: String(e && e.message ? e.message : e) })
+  out(writeFailure(e))
   process.exit(1)
 }

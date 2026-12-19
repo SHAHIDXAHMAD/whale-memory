@@ -145,7 +145,10 @@ test('按块读：超过一个读块（1 MB）的抽屉，跨块的多字节行�
   assert.equal(imagined.badLines(mem), 0)
   assert.equal(list(mem, { limit: 1 }).items[0].text, '最后一条')
   // 重复写：同一句还开着是 noop，前面那一大堆里也能找到
-  assert.deepEqual(imagined.leaveImagined(mem, { chatKey: OWNER, text: textOf(17) }), { ok: true, id: rowId(17), noop: true })
+  // 统一身份 ② 2.1：空操作只回 { ok, noop: true }，不交回原来那条的 id；改核文件没变
+  const sizeBefore = fs.statSync(file(mem)).size
+  assert.deepEqual(imagined.leaveImagined(mem, { chatKey: OWNER, text: textOf(17) }), { ok: true, noop: true })
+  assert.equal(fs.statSync(file(mem)).size, sizeBefore)
 })
 
 test('超过 lineBytes 的一行算坏行、不攒进内存：整次不读不写，体检照样报个数', (t) => {
@@ -177,7 +180,7 @@ test('体检：抽屉文件超过 warnBytes 只提醒（notices、人读版「�
   assert.equal(imagined.drawerBytes(mem), fs.statSync(file(mem)).size)
   const big = runDoctor(mem)
   assert.equal(big.ok, true, '提醒不算没通过：' + JSON.stringify(big.checks))
-  assert.equal(big.checks.length, 7, '不新开检查项')
+  assert.equal(big.checks.length, 8, '抽屉提醒不新开检查项；身份诊断另有一项')
   assert.equal(big.notices.length, 1)
   assert.match(big.notices[0], new RegExp('imagined-events\\.jsonl 已经 64\\.0 MB（' + imagined.drawerBytes(mem) + ' 字节），超过提醒线 64\\.0 MB'))
   for (const c of big.checks) assert.doesNotMatch(c.detail, /提醒/, '提醒不进各项的说明：' + c.name)

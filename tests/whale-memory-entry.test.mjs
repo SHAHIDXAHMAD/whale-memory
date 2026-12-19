@@ -73,7 +73,7 @@ test('whale-memory write → recall → read：记忆命令原样交给记忆 CL
   assert.deepEqual(items[0].feeling, ['闷'])
 })
 
-test('whale-memory doctor <记忆目录> --json：对那个目录做七项体检，和 tools/doctor.mjs 同一份报告', (t) => {
+test('whale-memory doctor <记忆目录> --json：对那个目录做八项体检，和 tools/doctor.mjs 同一份报告', (t) => {
   const data = tmp(t)
   assert.equal(wm(['write', '--data', data, '--text', '体检前写一条'], data).status, 0)
   const mem = memDirOf(data)
@@ -83,7 +83,7 @@ test('whale-memory doctor <记忆目录> --json：对那个目录做七项体检
   assert.equal(report.version, 1)
   assert.equal(report.dir, path.resolve(mem))
   assert.equal(report.ok, true)
-  assert.deepEqual(report.checks.map((c) => c.name), ['数据目录', '文件存在', '行数', '坏行', '封存一致性', '迁移状态', '文件分类'])
+  assert.deepEqual(report.checks.map((c) => c.name), ['数据目录', '文件存在', '行数', '坏行', '封存一致性', '身份与升级诊断', '迁移状态', '文件分类'])
 
   const viaTool = run(path.join(root, 'tools/doctor.mjs'), [mem, '--json'], data)
   assert.equal(viaTool.status, 0, viaTool.stderr)

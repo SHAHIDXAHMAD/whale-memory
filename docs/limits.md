@@ -74,7 +74,7 @@ node adapters/cli/memory-cli.mjs purge --data <数据根目录> --yes true  # �
   ② 只想删这一份就**手动删目录**（前缀固定，`ls plugin-data/` 一眼能认出来）。
 - 恢复演练里的用法（确认一切正常、过几天再清）见 [`archive/runbook.md`](archive/runbook.md)。
 
-- **单条物理删除**用 `eraseExperience(dir, { id, reason, actor })`：把这一条连同关联事件删掉，只留一块墓碑（id / 时间 / 原因 / 删除前内容的哈希，不含正文）。见 [擦除与审计](erase-audit-zh.md)。这是破坏性操作：先备份，只由宿主在“她本人或你明确要求”时调用。
+- **单条物理删除**用 `eraseExperience(dir, { id, reason, actor })`：把这一条连同它自己的事件删掉，只留一块墓碑（id / 时间 / 原因 / 删除前内容的哈希 / 归属记录，不含正文）。只认当前 id；给旧 id、这条经历有和别的经历共用的旧 id、数据有坏行、核不上墓碑时，整次拒绝、一个字节都不改，需要人工处理。见 [擦除与审计](erase-audit-zh.md)。这是破坏性操作：先备份，只由宿主在“她本人或你明确要求”时调用。
 - **整库删除**是 `purge`（见上）。
 - `then` 故意不可改：能改就能洗记忆，“自传”也就不成立了。所以“被遗忘权”和 append-only 的冲突这样解：**改内容永远不许；整条撤回允许，但必须留墓碑**。备份 / 快照里的历史副本**不追溯**。
 - **没说出口的抽屉**同样是明文、同样跟着备份走；“丢掉”只是她自己不再看到，原文仍在文件里。抽屉里的东西没有 `exp_` id，撤不到；要真的抹掉，只能 `purge` 或手工处理文件。
@@ -93,11 +93,9 @@ node adapters/cli/memory-cli.mjs purge --data <数据根目录> --yes true  # �
   返回空（0 条 / `null` / 空书），**不会**把目录建出来，也不会顺手建库。
 - **目标错了就不碰**：`reviseExperience` / `setSealed` / `setUnfinishedState` / `linkExperiences`
   指向不存在的记录时，在写任何东西**之前**就返回 `{ok: false}`——不会留下空目录、也不会留下半条事件。
-- **两个“给不存在的目标也留了东西”的例外**（都是故意的）：
+- **一个“给不存在的目标也留了东西”的例外**（故意的）：
   `markRecalled(dir, id)` 不做存在性检查（孤儿想起事件在读的时候被忽略），会建目录并追加一条
-  `recall-events.jsonl`；`eraseExperience` 撤回一个根本不存在的 id 会返回
-  `{ok: true, alreadyGone: true}`，但**目录已经被建出来**（空目录，里面没有文件）。
-  要干净就别对空目录调 `erase`。
+  `recall-events.jsonl`。`eraseExperience` 对不存在的目录返回 `{ok: true, alreadyGone: true}`，不建目录。
 
 ## 作品稿本
 
@@ -111,8 +109,8 @@ node adapters/cli/memory-cli.mjs purge --data <数据根目录> --yes true  # �
 实际行为：
 
 - `addExperience` / `reviseExperience` / `setSealed` / `markRecalled` / `setUnfinishedState` / `linkExperiences`
-  的写**都走同一把目录写锁** `.write.lock`（mkdir 互斥），锁里完成“读-算-写”：
-  记录是“追加一行”，后记 / 封存 / 想起是各自的事件文件再套一把自己的锁。它不是事务，但同机同目录的写者会串行。
+  的写先拿目录外的兄弟锁 `<父目录>/.<目录名>.write.lock`，再拿目录内 `.write.lock`（都是 mkdir 互斥），锁里完成“读-算-写”：
+  记录是“追加一行”，后记 / 封存 / 想起是各自的事件文件再套一把自己的锁。它不是事务，但同机同目录的写者会串行。外锁在导入换目录时也不会跟着旧目录被搬走。
 - `later-events` / `recall-events` 等事件文件的追加**另有一把文件锁**（mkdir 互斥）；锁那一层的 mkdir 遇到 Windows 的 EPERM 会重试，**rename 不重试**。
 - `self-settings` 和 `prompt` 的写是“锁 + 临时文件 + rename”。
 - `eraseExperience` 拿目录写锁 `.write.lock` + 自己的 `erase.lock`，重写经历 / 事件文件走 `writeFileAtomic`
@@ -120,9 +118,11 @@ node adapters/cli/memory-cli.mjs purge --data <数据根目录> --yes true  # �
   （别的进程正持有某个事件文件的锁时，擦除照常完成）。
   写者也在同一把目录写锁上，所以“一边擦除一边写”要么串行、要么写者 fail closed。
   这仍然是“单写者”假设下的加固，不是对多写者的承诺（契约第六节）。
-- `export` / `import` **不加锁**：宿主还在写的时候导出，可能拿到一个文件新、一个文件旧的快照；导入时宿主还在写，也没有人拦。
+- `export` 不拿目录外写锁：宿主还在写的时候导出，仍可能拿到一个文件新、一个文件旧的快照。`import` 从读现有历史、合并、安装到回滚，全程拿目录外兄弟锁；业务写也拿这把锁，所以同机按库内入口写入的进程会和导入串行。
 
 导入会先在目标旁的 `.import-stage-*` 目录里准备完整副本，再替换目标。复制或校验失败时原目录保留；替换报错时尝试还原 `.pre-import-*` 备份。两步改名之间会写 `<memDir>.import-journal.json`（含 target/backup/stage/phase），下次 `import` / `export` 会先调 `recoverImport()`：崩在两次 rename 之间 → 自动把 `.pre-import-*` 改回记忆目录并清 stage/日志；新目录已装好但日志没删 → 保留新目录与备份、只清日志。**通常不需要人工干预**；只有自动恢复失败时才保留 journal、备份与暂存目录并报错，按 journal 的 `backup` 字段人工改名回去，确认内容后再清理。这套流程没有跨文件系统事务或断电持久性保证。
+
+恢复按原顺序、按前缀合并现有目录和备份的封存日志，不去重、不按时间排。**恢复不会撤销恢复之前做的封存和解封**；两边历史分叉时抛 `IMPORT_SEAL_LOG_DIVERGED`，要人工裁决。安装前两边还都核库与 JSONL 的封存一致性，分叉抛 `IMPORT_STORAGE_DIVERGED`。换目录前再核一次现有封存日志，拒绝吞掉并发动作。
 
 因此：**导出、导入、purge 之前先停掉宿主**，或者接受快照可能偏几秒。不要让两个宿主进程同时写同一个目录。
 

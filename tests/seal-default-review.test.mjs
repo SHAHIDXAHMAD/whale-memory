@@ -23,7 +23,7 @@ import { linksRows } from '../packages/core/lib/link-events.js'
 import { changedSince, renderChanged } from '../packages/core/lib/changed.js'
 import { buildCueTable, createCueGate } from '../packages/core/lib/cue-table.js'
 import { surface } from '../packages/core/lib/injection.js'
-import { identityRows, readIdentities } from '../packages/core/lib/record-identity.js'
+import { readIdentityTable } from '../packages/core/lib/record-identity.js'
 import { isGroupScope, isPrivateScope } from '../packages/core/lib/scope-key.js'
 import { pickPersonCard } from '../packages/core/lib/person-card.js'
 import { createServer } from '../packages/core/bin/whale-memory-mcp.mjs'
@@ -53,8 +53,14 @@ function dataOf(t) {
 }
 const writeJsonl = (dir, name, rows) => fs.writeFileSync(path.join(dir, name), rows.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8')
 const appendJsonl = (dir, name, row) => fs.appendFileSync(path.join(dir, name), JSON.stringify(row) + '\n', 'utf8')
+// ② 起隐藏经历不能再从业务入口写事实；读取既有事件的用例改用原始日志造数。
+const appendFact = (dir, expId, key, value, at) => appendJsonl(dir, 'fact-events.jsonl', { v: 1, type: 'fact_set', id: 'fact_fixture_' + key, key, value, expId, at, day: at.slice(0, 10) })
 const corruptSeal = (dir) => fs.appendFileSync(path.join(dir, 'seal-events.jsonl'), '{"id":"broken",\n', 'utf8')
 const codeOf = (fn) => { try { fn(); return 'ok' } catch (e) { return e.code || String(e.message) } }
+const lightIdentities = (dir) => {
+  const table = readIdentityTable(dir)
+  return table.rows.map((one) => ({ id: one.cur, formerId: one.raw && table.byCur.get(one.cur).S.has(one.raw) ? one.raw : '', sealed: one.inline }))
+}
 const rowAt = (id, at, text, extra = {}) => ({ id, at, day: at.slice(0, 10), author: 'self', source: 'own-time', kind: '其它', weight: 'normal', then: { text, scene: '', feeling: [], thought: '', unfinished: '', quote: null, state: { at } }, later: [], status: 'kept', ...extra })
 const mcp = (data, mem) => {
   const handle = createServer({ data, mem, owner: false, readonly: false, lang: 'zh' })
@@ -231,7 +237,7 @@ test('B5 事件和事实按完整身份认：旧 id 上的事件、旧 id 上的
   dir = dirOf(t)
   writeJsonl(dir, 'self-experience.jsonl', [rowAt('exp_inline', at, '行内旧式封存', { sealed: true, then: { text: '行内旧式封存', unfinished: '没弄完', state: { at } } })])
   writeJsonl(dir, 'unfinished-events.jsonl', [{ id: 'exp_inline', at, day: at.slice(0, 10), choice: 'shelved', note: '备注' }])
-  factKey.setFact(dir, { key: '行内.事实', value: '值', expId: 'exp_inline' })
+  appendFact(dir, 'exp_inline', '行内.事实', '值', at)
   assert.equal(exp.loadAll(dir).length, 0)
   assert.equal(unfinishedEvents.readAll(dir).rows.length, 0)
   assert.equal(factKey.factsForExp(dir, 'exp_inline').length, 0)
@@ -248,8 +254,8 @@ test('B5 身份认领与读经历同一套规则：record-identity 与 loadAll �
     rowAt('exp_with_former', '2026-05-12T10:00:00.000Z', '带旧 id 的新格式', { formerId: 'exp_legacy_202605120959' })
   ])
   const fromLoad = exp.loadAll(dir).map((r) => ({ id: r.id, formerId: r.formerId || '', sealed: false }))
-  assert.deepEqual(readIdentities(dir), fromLoad)
-  assert.deepEqual(identityRows([]), [])
+  assert.deepEqual(lightIdentities(dir), fromLoad)
+  assert.deepEqual(readIdentityTable(dirOf(t)).identities, [])
 })
 
 // ---------------------------------------------------------------- B6 时间切片外的封存目标
@@ -332,7 +338,8 @@ test('M3 醒来块：自动的保持空白但通过 onError 交出原因；stric
   for (const [name, args] of [['memory_waking', { peek: true }], ['memory_recall', { query: '一件', limit: 0 }], ['memory_read', { limit: 0 }]]) {
     const res = call(name, args)
     assert.equal(res.isError, true, name + ' 不该报成功：' + JSON.stringify(res))
-    assert.match(JSON.stringify(res), /封存日志/)
+    assert.equal(res.structuredContent.code, 'SEAL_EVENTS_CORRUPT')
+    assert.match(JSON.stringify(res), /SEAL_EVENTS_CORRUPT/)
   }
   for (const args of [['recall', '--query', '一件', '--limit', '0'], ['memory', '--limit', '0'], ['waking', '--peek', 'true'], ['read', '--limit', '0']]) {
     const r = cli(data, args)
@@ -456,7 +463,7 @@ test('B8 旧格式（正文在顶层 text）带行内 sealed：有无显式 id �
     writeJsonl(mem, 'self-experience.jsonl', [old, rowAt('exp_vis', at, '看得见的一条')])
     const id = withId ? 'exp_old' : exp.loadAll(mem, FULL).find((r) => r.then.text === '封存正文-Q8').id
     appendJsonl(mem, 'later-events.jsonl', { id, at, day: at.slice(0, 10), thought: '后记正文-Q8' })
-    factKey.setFact(mem, { key: '旧格式.事实', value: '事实正文-Q8', expId: id })
+    appendFact(mem, id, '旧格式.事实', '事实正文-Q8', at)
     const leak = (v) => JSON.stringify(v).includes('Q8')
     assert.equal(leak(exp.loadAll(mem)), false, String(withId))
     const it = []
@@ -470,7 +477,7 @@ test('B8 旧格式（正文在顶层 text）带行内 sealed：有无显式 id �
     assert.equal(cli(data, ['read']).stdout.includes('Q8'), false)
     assert.equal(leak(mcp(data, mem)('memory_read', {})), false)
     assert.ok(leak(exp.loadAll(mem, FULL)), '正对照：全量视图里还在')
-    assert.deepEqual(readIdentities(mem).find((r) => r.id === id), { id, formerId: withId ? '' : readIdentities(mem).find((r) => r.id === id).formerId, sealed: true })
+    assert.deepEqual(lightIdentities(mem).find((r) => r.id === id), { id, formerId: withId ? '' : lightIdentities(mem).find((r) => r.id === id).formerId, sealed: true })
   }
 })
 
@@ -481,8 +488,8 @@ test('B9 经历文件有坏行：事件、事实、后记的默认读取拒绝�
   const at = new Date(Date.now() - 3600000).toISOString()
   const a = rowAt('exp_cur_a', at, '有旧 id 的一件', { formerId: 'exp_legacy_202501021200' })
   writeJsonl(dir, 'self-experience.jsonl', [a, rowAt('exp_other', at, '另一件')])
-  appendJsonl(dir, 'seal-events.jsonl', { id: 'exp_legacy_202501021200', action: 'seal', at, day: at.slice(0, 10), note: '' })
   factKey.setFact(dir, { key: '坏行.事实', value: '事实正文-B9', expId: 'exp_cur_a' })
+  appendJsonl(dir, 'seal-events.jsonl', { id: 'exp_legacy_202501021200', action: 'seal', at, day: at.slice(0, 10), note: '' })
   appendJsonl(dir, 'later-events.jsonl', { id: 'exp_cur_a', at, day: at.slice(0, 10), thought: '后记正文-B9' })
   assert.equal(factKey.currentFacts(dir).length, 0, '正对照：行完整时挡得住')
   // 把 A 那一行截断（其他文件不动）
@@ -494,10 +501,10 @@ test('B9 经历文件有坏行：事件、事实、后记的默认读取拒绝�
   for (const read of [() => factKey.currentFacts(dir), () => laterEvents.list(dir), () => unfinishedEvents.readAll(dir), () => linkEvents.readAll(dir), () => recallEvents.list(dir)]) {
     assert.equal(codeOf(read), 'EXPERIENCE_CORRUPT', read.toString())
   }
-  // 写前查相近：身份不确定就整次不比
-  const out = exp.addExperienceChecked(dir, { text: '有旧 id 的一件' }, { now: new Date() })
-  assert.equal(out.written, true)
-  assert.equal(JSON.stringify(out).includes('exp_cur_a'), false)
+  // ②：写前查相近属于展示读取，身份不确定就报错且不写入。
+  const beforeCheckedWrite = fs.readFileSync(file)
+  assert.throws(() => exp.addExperienceChecked(dir, { text: '有旧 id 的一件' }, { now: new Date() }), (e) => e.code === 'EXPERIENCE_CORRUPT')
+  assert.ok(fs.readFileSync(file).equals(beforeCheckedWrite))
 })
 
 // ---------------------------------------------------------------- B10 新旧快照混用的图扩展
@@ -597,7 +604,8 @@ test('M12 显式读取在业务性提前返回之前先确认封存状态：已�
   assert.equal(codeOf(() => waking.buildWakingBlock(data, 'local:owner', { strict: true })), 'SEAL_EVENTS_CORRUPT')
   const res = mcp(data, mem)('memory_waking', { peek: true })
   assert.equal(res.isError, true, JSON.stringify(res))
-  assert.match(JSON.stringify(res), /封存日志/)
+  assert.equal(res.structuredContent.code, 'SEAL_EVENTS_CORRUPT')
+  assert.match(JSON.stringify(res), /SEAL_EVENTS_CORRUPT/)
   await assert.rejects(recallLocal(mem, '一件', { port: 1, limit: 0 }), (e) => e.code === 'SEAL_EVENTS_CORRUPT')
   await assert.rejects(recallDual(mem, '   ', { port: 1, embed: async (l) => l.map(() => [1]) }), (e) => e.code === 'SEAL_EVENTS_CORRUPT')
   const table = buildCueTable([])
@@ -605,7 +613,7 @@ test('M12 显式读取在业务性提前返回之前先确认封存状态：已�
   for (const args of [['recall', '--query', '一件', '--limit', '0'], ['memory', '--limit', '0'], ['waking', '--peek', 'true'], ['read', '--limit', '0']]) {
     const r = cli(data, args)
     assert.notEqual(r.status, 0, args.join(' '))
-    assert.match(r.stdout + r.stderr, /封存日志/, args.join(' ') + ' 要说出原因')
+    assert.match(r.stdout + r.stderr, /SEAL_EVENTS_CORRUPT/, args.join(' ') + ' 要给出错误码')
   }
 })
 

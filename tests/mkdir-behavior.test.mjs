@@ -4,7 +4,7 @@
 //   · 写：建（含父级）
 //   · 读：不建，也不建库
 //   · 目标错了：在写任何东西之前就返回失败，不留空目录
-//   · 两个故意的例外：markRecalled 不查存在性；erase 一个不存在的 id 会返回 alreadyGone 但目录已建
+//   · 一个故意的例外：markRecalled 不查存在性。erase 对不存在的目录回 alreadyGone，不再建目录（统一身份 ① 代码审3-应改2）
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -39,11 +39,11 @@ test('自动建目录：所有写入口从零开始都能把目录（含父级�
   assert.equal(loadAll(dir)[0].id, row.id, '建出来的目录里读得回来')
 
   reviseExperience(dir, { id: row.id, thought: '后记' })
-  setSealed(dir, { id: row.id, sealed: true, note: '理由' })
   setUnfinishedState(dir, { id: row.id, choice: 'shelved' })
   assert.equal(markRecalled(dir, row.id), true)
+  setSealed(dir, { id: row.id, sealed: true, note: '理由' })
   const ch = chapterEvents.open(dir, { name: '一段日子', from: '2026-11-01' })
-  assert.ok(ch.row && ch.row.id)
+  assert.ok(ch.id)
   audit.noteRead(dir, { actor: 'self', ids: [row.id] })
   assert.equal(unsaid.leaveUnsaid(dir, { chatKey: 'local:owner', kind: 'draft', text: '没说出口' }).ok, true)
 
@@ -76,19 +76,17 @@ test('自动建目录：目标记录不存在时，在写任何东西之前就�
   assert.equal(fs.existsSync(dir), false, '目标错了就不该留下目录')
 })
 
-test('自动建目录：两个故意的例外（markRecalled 不查存在性；erase 不存在的 id 会建出空目录）', (t) => {
-  // 例外一：想起次数不查存在性 —— 会建目录并追加一条孤儿事件（读的时候被忽略）
+test('自动建目录：markRecalled 不再写孤儿（②）；erase 对不存在的目录不建目录（①代码审3-应改2）', (t) => {
   const recalled = fresh(t, 'recall')
-  assert.equal(markRecalled(recalled, 'exp_不存在'), true)
-  assert.equal(fs.existsSync(path.join(recalled, 'recall-events.jsonl')), true)
-  assert.equal(loadAll(recalled).length, 0, '孤儿想起事件不产生记录')
+  assert.throws(() => markRecalled(recalled, 'exp_不存在'), (error) => error.code === 'EXPERIENCE_NOT_FOUND')
+  assert.equal(fs.existsSync(path.join(recalled, 'recall-events.jsonl')), false)
+  assert.equal(loadAll(recalled).length, 0)
 
-  // 例外二：撤回一个不存在的 id —— 返回 alreadyGone，但目录已经被建出来（空目录）
+  // 以前的例外二已取消：对不存在的目录撤回，返回 alreadyGone，不建目录（被拒、没找到的撤回都不留下新目录）
   const erased = fresh(t, 'erase')
   const result = eraseExperience(erased, { id: 'exp_从来没有这条', reason: '测试', actor: 'self' })
   assert.equal(result.ok, true)
   assert.equal(result.alreadyGone, true)
   assert.equal(result.tombstone, false, '没看见过记录，写不出墓碑')
-  assert.equal(fs.existsSync(erased), true, '目录会被建出来（这一条写进 docs/limits.md 了）')
-  assert.deepEqual(fs.readdirSync(erased), [], '建出来的是空目录，没有半条文件')
+  assert.equal(fs.existsSync(erased), false, '不建目录')
 })

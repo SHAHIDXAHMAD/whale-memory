@@ -15,12 +15,12 @@ export interface ImaginedItem {
 }
 
 type ImaginedFailCode = 'DRAWER_HAS_BAD_LINES' | 'DRAWER_OWNERSHIP_UNCLEAR'
-type Fail = { ok: false; error: string; code?: ImaginedFailCode; bad?: number }
+type Fail = { ok: false; error: string; code: ImaginedFailCode | 'INVALID_INPUT' | string; bad?: number }
 
-/** 只在认得出的一对一会话里可用；同一句还开着时重复写是 noop。抽屉读不出来时抛（code: EVENTS_UNREADABLE / DRAWER_NOT_REGULAR_FILE） */
-export function leaveImagined(dir: string, opts: { chatKey: string; text: string }): { ok: true; id: string; writtenDay: string; noop: false } | { ok: true; id: string; noop: true } | Fail
+/** 只在认得出的一对一会话里可用；同一句还开着时重复写是 noop（统一身份 ② 2.1：空操作不交回原来那条的 id）。抽屉读不出来时抛（code: EVENTS_UNREADABLE / DRAWER_NOT_REGULAR_FILE） */
+export function leaveImagined(dir: string, opts: { chatKey: string; text: string }): { ok: true; id: string; at: string; noop: false } | { ok: true; noop: true } | Fail
 /** 放下：默认不再显示，查看全部时还在；原文不删 */
-export function letGoImagined(dir: string, opts: { chatKey: string; id: string }): { ok: true; id: string; noop: boolean } | Fail
+export function letGoImagined(dir: string, opts: { chatKey: string; id: string }): { ok: true; id: string; at: string; noop: false } | { ok: true; id: string; noop: true } | Fail
 /**
  * 默认只给还想着的；all=true 连放下的一起给。一次最多 limit 条（默认 LIMITS.listDefault，最多 LIMITS.listMax），
  * 给最近写下的那几条、页内按写下的先后排。more 为 true 时把 next 当 before 传回来，拿更早的一页。

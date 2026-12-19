@@ -247,7 +247,7 @@ test('没有迁移回执时：相同的行内后记与事件都保留，不吞�
   assert.equal(loaded.later.length, 2, '来源不明时宁可留两条')
 })
 
-test('formerId 指向多条经历：写盘前拒绝，两份文件都不动', () => {
+test('formerId 指向多条经历：弱旧 id 不妨碍迁移各行自己的后记', () => {
   const rows = [
     { id: 'exp_a', formerId: 'dup_alias', day: '2026-11-01', then: { text: 'A', thought: '旧 A' }, later: [{ at: '2026-11-02T00:00:00.000Z', thought: '新 A' }] },
     { id: 'exp_b', formerId: 'dup_alias', day: '2026-11-01', then: { text: 'B', thought: '旧 B' }, later: [{ at: '2026-11-03T00:00:00.000Z', thought: '新 B' }] }
@@ -256,9 +256,11 @@ test('formerId 指向多条经历：写盘前拒绝，两份文件都不动', ()
   const expFile = path.join(dir, 'self-experience.jsonl')
   const before = fs.readFileSync(expFile)
   const out = migrate({ dataDir, apply: true })
-  assert.equal(out.ok, false)
-  assert.ok(Array.isArray(out.ambiguous), JSON.stringify(out))
-  assert.equal(fs.readFileSync(expFile).compare(before), 0)
+  assert.equal(out.ok, true, JSON.stringify(out))
+  assert.equal(out.eventsCreated, 2)
+  const loaded = loadAll(dir)
+  assert.deepEqual(loaded.find((r) => r.id === 'exp_a').later.map((l) => l.thought), ['新 A'])
+  assert.deepEqual(loaded.find((r) => r.id === 'exp_b').later.map((l) => l.thought), ['新 B'])
 })
 
 test('缺 at 的行内后记：整行保留，不迁移也不改历史视图', () => {

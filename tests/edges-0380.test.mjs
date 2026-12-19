@@ -136,7 +136,8 @@ sq('撤回：库里联想的正文是 B→A、索引误记成 C，撤回 A 和�
   const db2 = new sqlite.DatabaseSync(path.join(mem, 'memory.sqlite'))
   assert.equal(db2.prepare("SELECT count(*) AS n FROM events WHERE kind = 'link'").get().n, 1)
   db2.close()
-  assert.equal(tombstones.readAll(mem).rows.length, 0)
+  // 统一身份 ① 代码审3-应改2：能事先看出的库内归属冲突在写墓碑之前就拒绝，不写墓碑
+  assert.equal(tombstones.readAll(mem).rows.length, 0, '没写墓碑')
 })
 
 sq('撤回前查库：库被别的连接锁着时抛错，不当成「库里没有」', (t) => {

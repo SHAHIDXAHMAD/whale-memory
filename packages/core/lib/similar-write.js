@@ -12,6 +12,8 @@
 // 撤回了的经历已经物理删掉，本来就读不到；想象抽屉的行在经历文件里按坏行处理，也读不到。
 import { readLines } from './jsonl-stream.js'
 import { isImaginedRow } from './imagined-mark.js'
+import { classifyRow } from './identity.js'
+import { inputError } from './write-receipt.js'
 
 export const SIMILAR_DEFAULTS = Object.freeze({
   windowMs: 10 * 60 * 1000,   // 只看最近 10 分钟
@@ -61,9 +63,10 @@ export function similarOptions(opts) {
   if (opts === false) return null
   const o = { ...SIMILAR_DEFAULTS, ...(opts && typeof opts === 'object' ? opts : {}) }
   for (const k of ['windowMs', 'maxCompare', 'excerptChars']) {
-    if (!Number.isFinite(o[k]) || o[k] <= 0) throw new Error(k + ' must be a positive number（' + k + ' 必须是正数）')
+    // 审23b-应改：非法的相近检查参数是输入错误，库层带 code
+    if (!Number.isFinite(o[k]) || o[k] <= 0) throw inputError(k + ' must be a positive number（' + k + ' 必须是正数）')
   }
-  if (!Number.isFinite(o.threshold) || o.threshold <= 0 || o.threshold > 1) throw new Error('threshold must be in (0, 1]（threshold 必须在 0 到 1 之间，不含 0）')
+  if (!Number.isFinite(o.threshold) || o.threshold <= 0 || o.threshold > 1) throw inputError('threshold must be in (0, 1]（threshold 必须在 0 到 1 之间，不含 0）')
   return o
 }
 
@@ -113,9 +116,9 @@ export function recentFromFile(fd, { now = new Date(), windowMs = SIMILAR_DEFAUL
     if (!line.text.trim()) continue
     let row
     try { row = JSON.parse(line.text) } catch { continue }
-    if (!row || typeof row !== 'object' || isImaginedRow(row) || !row.id || !row.then) continue
+    if (!row || typeof row !== 'object' || isImaginedRow(row) || !classifyRow(row).ok || !row.id || !row.then || typeof row.then !== 'object') continue
     const t = Date.parse(row.at)
-    if (!Number.isFinite(t) || t < from) continue
+    if (!Number.isFinite(t) || t < from || t > now.getTime() + 1000) continue
     out.push({ id: String(row.id), at: String(row.at), day: String(row.day || ''), text: String(row.then.text || '') })
   }
   return out

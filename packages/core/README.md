@@ -18,7 +18,7 @@ npm 包版本见本包的 `package.json`。宿主可依赖的 API、字段、文
 | `ops` | `/ops/*`、`/storage/*`、`/serve`、`/tombstones`、`/audit`、`/file-lock` | 小版本里可能改，改了一定写进 CHANGELOG |
 | `experimental` | 其余全部（如 `/manners`、`/ledger`、`/trust`、`/graph-expand`、`/metrics`） | 随时可能改名、改参数或移走。要用的话请锁定版本，比如 `"whale-memory-core": "0.38.0"` |
 
-完整清单见包里的 `api-tiers.json`（装好后在 `node_modules/whale-memory-core/api-tiers.json`）。
+完整清单见包里的 `api-tiers.json`（装好后在 `node_modules/whale-memory-core/api-tiers.json`）。其中 `functions` 是函数级覆盖表：原始日志读写、`openBackend`、存储后端、doctor、admin 都是 `ops`。**`ops` 是原始存储与运维接口，不得拿去展示，也不得拼进提示词；需要展示时使用默认视图的展示读取。**
 
 ## 包含什么、不包含什么
 
@@ -78,7 +78,7 @@ npx -y -p whale-memory-core whale-memory-mcp --data /path/to/data
 统一入口 `whale-memory` 把记忆命令和运维工具收在一起，装了包不用克隆仓库：
 
 ```sh
-npx -y -p whale-memory-core whale-memory doctor /path/to/data/plugin-data/biomimetic-memory --json   # 七项体检，不改数据
+npx -y -p whale-memory-core whale-memory doctor /path/to/data/plugin-data/biomimetic-memory --json   # 八项体检，不改数据
 npx -y -p whale-memory-core whale-memory backup --data /path/to/data --out /path/to/backups
 npx -y -p whale-memory-core whale-memory restore-check --from /path/to/backups/<备份包>
 ```

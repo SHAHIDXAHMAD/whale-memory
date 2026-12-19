@@ -4,6 +4,7 @@ import path from 'node:path'
 import * as exp from './self-experience.js'
 import { assertSealReadable } from './visibility.js'
 import { isPrivateScope } from './scope-key.js'
+import { withConsistentRead } from './consistent-read.js'
 
 function readJsonl(file) {
   try {
@@ -53,40 +54,43 @@ export function buildWakingBlock(dataDir, chatKey, { now = new Date(), allowGrou
   const dedupeKey = key + '|' + today
   if (flags[dedupeKey]) return ''
 
-  // 用合并后的视图：明确想通/暂放的不再进入未完列表；旧库没有状态事件，行为不变
-  // 她封存了的经历不出现在醒来块里，昨天的、没弄完的都一样
-  let loaded = []
-  // 封存状态读不出来时宁可不展示：醒来块是自动放进去的，不能把该藏的经历带出来。
-  try { loaded = exp.loadAll(dir) } catch (error) {
+  // 整个醒来块只算无副作用的展示计划；自动醒来失败仍照契约保持空白。
+  try {
+    return withConsistentRead(dir, () => {
+      // 用合并后的视图：明确想通/暂放的不再进入未完列表；旧库没有状态事件，行为不变
+      // 她封存了的经历不出现在醒来块里，昨天的、没弄完的都一样
+      const loaded = exp.loadAll(dir)
+      const rows = loaded.filter((r) => !r.sealed).map((r) => ({
+        day: r.day,
+        text: r.then.text,
+        unfinished: r.then.unfinished,
+        weight: r.weight,
+        later: r.later || [],
+        state: r.unfinishedState || null
+      })).filter((r) => r.text)
+      const y = new Date(now.getTime() - 86400000).toLocaleDateString('sv-SE')
+      const yRows = rows.filter((r) => r.day === y)
+      const notes = readJsonl(path.join(dir, 'notes-to-tomorrow.jsonl'))
+      const lastNote = [...notes].reverse().find((n) => n.day === y)
+
+      const lines = [W.head(today)]
+      if (yRows.length) {
+        lines.push(W.yesterday)
+        for (const r of yRows.slice(-3)) lines.push('- ' + String(r.text).slice(0, 60))
+      } else {
+        lines.push(W.none)
+      }
+      if (lastNote && lastNote.text) lines.push(W.note + String(lastNote.text).slice(0, 120))
+      const unfinished = rows.filter((r) => r.unfinished && !(r.state && (r.state.choice === 'done' || r.state.choice === 'shelved'))).slice(-2)
+      for (const r of unfinished) lines.push(W.unfinished + String(r.unfinished).slice(0, 50))
+      lines.push(W.tail)
+      return lines.join('\n')
+    })
+  } catch (error) {
     if (strict) throw error
     if (typeof onError === 'function') onError(error)
     return ''
   }
-  const rows = loaded.filter((r) => !r.sealed).map((r) => ({
-    day: r.day,
-    text: r.then.text,
-    unfinished: r.then.unfinished,
-    weight: r.weight,
-    later: r.later || [],
-    state: r.unfinishedState || null
-  })).filter((r) => r.text)
-  const y = new Date(now.getTime() - 86400000).toLocaleDateString('sv-SE')
-  const yRows = rows.filter((r) => r.day === y)
-  const notes = readJsonl(path.join(dir, 'notes-to-tomorrow.jsonl'))
-  const lastNote = [...notes].reverse().find((n) => n.day === y)
-
-  const lines = [W.head(today)]
-  if (yRows.length) {
-    lines.push(W.yesterday)
-    for (const r of yRows.slice(-3)) lines.push('- ' + String(r.text).slice(0, 60))
-  } else {
-    lines.push(W.none)
-  }
-  if (lastNote && lastNote.text) lines.push(W.note + String(lastNote.text).slice(0, 120))
-  const unfinished = rows.filter((r) => r.unfinished && !(r.state && (r.state.choice === 'done' || r.state.choice === 'shelved'))).slice(-2)
-  for (const r of unfinished) lines.push(W.unfinished + String(r.unfinished).slice(0, 50))
-  lines.push(W.tail)
-  return lines.join('\n')
 }
 
 // 确认已展示：写入 flags，之后同一天同一会话不会再出

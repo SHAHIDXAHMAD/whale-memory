@@ -126,7 +126,7 @@ test('空目录：没有文件，文件分类通过', (t) => {
   assert.ok(c, '体检里应该有「文件分类」')
   assert.equal(c.ok, true)
   assert.equal(c.detail, '目录是空的')
-  assert.equal(report.checks.length, 7)
+  assert.equal(report.checks.length, 8)
   assert.equal(report.ok, true)
 })
 
@@ -254,9 +254,10 @@ test('用库里真的写入函数造一个目录：写出来的每个条目都�
   const c = exp.addExperience(mem, { text: '这条后来撤回了' })
   assert.ok(a.id && b.id && c.id, '写入应该返回 id')
   exp.reviseExperience(mem, { id: a.id, thought: '后来觉得风也没那么大' })
-  exp.setSealed(mem, { id: b.id, sealed: true, note: '先不提' })
   exp.markRecalled(mem, a.id, { query: '码头' })
-  exp.linkExperiences(mem, { from: a.id, to: b.id, reason: '同一天' })
+  // 统一身份 ② 2.1：联想的一头已封存时按「找不到」拒绝、不写 link-events；所以先联想再封存 b
+  assert.equal(exp.linkExperiences(mem, { from: a.id, to: b.id, reason: '同一天' }).ok, true)
+  exp.setSealed(mem, { id: b.id, sealed: true, note: '先不提' })
   core.chapterEvents.open(mem, { name: '海边的那些天', from: '2026-11-01' })
   core.unsaid.leaveUnsaid(mem, { chatKey: 'local:owner', kind: 'draft', text: '没说出口的那句' })
   core.factStore.saveFacts(mem, [{ kind: 'like', value: '无糖茶', subject: '室友', ts: 1000 }])

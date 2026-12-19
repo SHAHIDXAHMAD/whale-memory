@@ -23,7 +23,7 @@ import {
   setUnfinishedState, linkExperiences
 } from '../packages/core/lib/self-experience.js'
 import * as chapterEvents from '../packages/core/lib/chapter-events.js'
-import { KIND_NAMES, EVENT_KINDS, DB_FILE } from '../packages/core/lib/sqlite-store.js'
+import { KIND_NAMES, EVENT_KINDS, DB_FILE, writeSources, sourceVersions } from '../packages/core/lib/sqlite-store.js'
 
 // node:sqlite 要 Node >= 22.5；CI 还在 Node 20 上跑全量。没有它时 sqlite 用例跳过（file 用例照跑）
 const HAS_SQLITE = typeof process.getBuiltinModule === 'function' && Boolean(process.getBuiltinModule('node:sqlite'))
@@ -214,7 +214,7 @@ sq('currentView 也能选后端，结果相同', () => {
   }
 })
 
-sq('后端 API 直接写：同样的记录与事件写进两个后端，loadAll 读出来相同', async () => {
+sq('后端 API 原始写：文件照常展示，sqlite 因 sources 作废拒绝默认读取', async () => {
   const fileDir = tmp()
   const sqlDir = tmp()
   const recs = [
@@ -236,9 +236,8 @@ sq('后端 API 直接写：同样的记录与事件写进两个后端，loadAll 
     for (const [k] of ops) assert.equal((await b.events(k)).length, 1, kind + ' ' + k)
     await b.close()
   }
-  assert.deepEqual(loadAll(sqlDir, { backend: 'sqlite' }), loadAll(fileDir))
+  assert.throws(() => loadAll(sqlDir, { backend: 'sqlite' }), (e) => e.code === 'STORAGE_STALE')
   const full = { includeSealed: true, reason: 'test:backend-compare' }
-  assert.deepEqual(loadAll(sqlDir, { backend: 'sqlite', ...full }), loadAll(fileDir, full))
   assert.ok(loadAll(fileDir, full).find((r) => r.id === 'exp_b').sealed)
   assert.equal(loadAll(fileDir).some((r) => r.id === 'exp_b'), false)
 })
@@ -349,6 +348,8 @@ sq('sqlite 读：封存事件有坏行时和 file 一样 fail closed；allowSeal
   const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
   const db = new DatabaseSync(path.join(sqlDir, DB_FILE))
   db.prepare('INSERT INTO events (kind, exp_id, at, json) VALUES (?, ?, ?, ?)').run('seal', 'exp_s', '', '{"id":"exp_s","action":"???"}')
+  // 这个用例专测库内坏行，不叠加上一条用例的「原始写入使 sources 过期」。
+  writeSources(db, sourceVersions(sqlDir))
   db.close()
   assert.throws(() => loadAll(fileDir), (e) => e.code === 'SEAL_EVENTS_CORRUPT')
   assert.throws(() => loadAll(sqlDir, { backend: 'sqlite' }), (e) => e.code === 'SEAL_EVENTS_CORRUPT')

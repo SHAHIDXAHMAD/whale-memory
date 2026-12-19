@@ -125,7 +125,8 @@ function makeFixture(dir) {
   setUnfinishedState(dir, { id: rows[1].id, choice: 'done', note: '装好了' })
   linkExperiences(dir, { from: rows[0].id, to: rows[1].id, reason: '都是慢慢弄好的事' })
   const ch = chapterEvents.open(dir, { name: '西湖的那个秋天', from: '2026-11-01' })
-  return { records: rows.length, chapter: ch.row ? ch.row.id : '' }
+  // ② 2.1 起开章回执是 { ok, noop, id, at, ... }，不再带 row
+  return { records: rows.length, chapter: ch.id || '' }
 }
 
 // ---------------------------------------------------------------- 迁移 / 读 / 回滚

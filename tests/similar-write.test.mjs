@@ -127,7 +127,7 @@ test('输入本身有错照旧抛错，不会被「有相近的」盖住；想�
   assert.equal(count(dir), 1)
 })
 
-test('封存了的不拿来比，原文也不露；封存日志有坏行时整次不比、照常写', (t) => {
+test('封存了的不拿来比，原文也不露；封存日志有坏行时按展示读取拒绝且不写', (t) => {
   const dir = NEW(t)
   const a = addExperienceChecked(dir, { text: TAROT[0] })
   assert.equal(setSealed(dir, { id: a.row.id, sealed: true }).ok, true)
@@ -138,7 +138,8 @@ test('封存了的不拿来比，原文也不露；封存日志有坏行时整�
   const dir2 = NEW(t)
   addExperienceChecked(dir2, { text: TAROT[0] })
   fs.appendFileSync(sealEvents.eventsFile(dir2), '{坏行\n')
-  assert.equal(addExperienceChecked(dir2, { text: TAROT[1] }).written, true, '封存状态说不清时不比，宁可写下')
+  assert.throws(() => addExperienceChecked(dir2, { text: TAROT[1] }), (error) => error.code === 'SEAL_EVENTS_CORRUPT')
+  assert.equal(loadAll(dir2, { allowCorrupt: true, allowSealCorrupt: true, includeSealed: true, reason: 'test:similar-corrupt-count' }).length, 1, '展示门禁失败不能写成一次成功新增')
 })
 
 test('addExperience 本身不变：契约 §3.1-3 不幂等，每次调用都是一条新记录', (t) => {

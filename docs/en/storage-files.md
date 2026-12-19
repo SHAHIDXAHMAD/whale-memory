@@ -37,7 +37,7 @@ With the `sqlite` backend, experiences and the six event kinds (later notes, sea
 | `unfinished-events.jsonl` | What became of unfinished things | They are "unfinished" again |
 | `link-events.jsonl` | Two experiences linked afterwards, and why | The links are gone, and so is recall that follows them |
 | `chapter-events.jsonl` | Names given to stretches of time | Chapter names and their rename history are gone |
-| `tombstones.jsonl` | Whole-record withdrawals: id, time, reason, who asked, hash; no text | **Importing a backup made before a withdrawal brings the withdrawn experience back**; in data written before 0.10, later notes on a shared legacy id may be attributed to another experience; the health check reports seals that point to withdrawn experiences as mismatched |
+| `tombstones.jsonl` | Whole-record withdrawals: id, time, reason, who asked, hash, and in new tombstones the ownership at the moment of withdrawal (`basis`); no text | **Importing a backup made before a withdrawal brings the withdrawn experience back**; rows left behind by a withdrawal that failed halfway (retired) become visible again; legacy ids recorded in tombstones stop counting as weak, so events on them may show again; seal records pointing at withdrawn experiences are reported as mismatched by the check |
 | `autobiography.jsonl` | Diary, written by the host | The diary is gone |
 | `unsaid-events.jsonl` | The drawer of things left unsaid | What was in the drawer is gone |
 | `imagined-events.jsonl` | The imagined drawer (0.40+; writes take the whole-library write lock, no lock of its own) | What was in the imagined drawer is gone |
@@ -148,24 +148,31 @@ Move the token according to your actual setup; if you create a new token in the 
 
 ## Withdrawals and restoring backups
 
-When importing a backup (`import`, and the import `restore-check` does in a temporary directory), the library merges the target directory's existing tombstones in, then, using the same rules as withdrawal itself, removes every withdrawn experience from the data being installed, together with:
+When importing a backup (`import`, and the import `restore-check` does in a temporary directory), the library merges the target directory's existing tombstones in, then removes from the data being installed every experience it can **prove** was withdrawn, together with:
 
-- their later notes, recalls, unfinished and link events;
+- later notes, recalls, unfinished and link events on their current id and strong legacy ids;
 - fact keys written from them (rows in `fact-events.jsonl` whose `expId` points to them);
 - the same experiences and events in `memory.sqlite`. After removing them, it reads the database again to confirm they are gone before installing.
 
 Seal events are kept, as withdrawal itself keeps them (only id, action and reason). Files with nothing to remove are left byte for byte as they were.
 
-What counts as withdrawn (judged over the JSONL files and the database together): an experience whose current id is in a tombstone. Rows written before 0.10 have no id; they are matched by the id computed when reading, which is the one the tombstone records. A row that matches only by its minute-level legacy id is also checked against the line hash stored in the tombstone, so another experience that happens to share that legacy id is not removed by mistake.
+What counts as withdrawn (judged over the JSONL files and the database together; a row present in both counts once): an experience counts only when both hold:
 
-**The import is refused**, leaving the target directory untouched, when:
+- its current id is the one the tombstone records: `basis.cur` in new tombstones, `id` or an entry of `ids` in old ones;
+- the hash of its first line in the backup equals that tombstone's hash.
 
+Every tombstone that touches the experience (its current id or any legacy id appears among the tombstone's keys) must meet both conditions. The library no longer infers ownership from the shape of a legacy id, from `basis` or from `ids`.
+
+**The import is refused**, reporting only counts, leaving the target directory untouched and leaving behind no directory it created, when:
+
+- an experience in the backup touches a tombstone's keys (its current id or a legacy id is in a tombstone) but cannot be proven to be the withdrawn one (`IMPORT_TOMBSTONE_UNCERTAIN`). Early tombstones that record only a minute-level legacy id, an explicit id that equals a legacy id in a tombstone, and a legacy id shared by several experiences all fall under this;
+- after merging the tombstones, or after removing the withdrawn experiences, some experience or event would go from hidden to visible, or an event would change owner (for example a shared legacy id becomes another experience's own once one sharer is removed) (`IMPORT_WOULD_UNSEAL`);
+- rows must be removed while the fact file has bad lines whose owner cannot be confirmed (`IMPORT_FACTS_CORRUPT`);
 - the tombstones have bad lines (in the package or in the target directory): it is unclear what was withdrawn. Fix those lines first;
-- a tombstone written by an early version records only the minute-level legacy id, and the line hash does not match: it cannot be told whether this is the same experience;
-- an explicit id happens to look like a legacy id (`exp_legacy_` followed by digits) and is in a tombstone, with no hash to confirm it: the tombstone's id may be another experience's legacy id;
-- a legacy id recorded in a tombstone is shared by several experiences in this backup and has events attached: it cannot be told whose events they are;
-- the package contains `memory.sqlite` and withdrawn experiences must be checked in it, but `node:sqlite` is not available (below Node 22.5) or the database cannot be read; a record's primary key differs from the id in its content, or an event's index points to a different experience than its content; the JSONL files and the database disagree about the same id (withdrawn on one side, kept on the other);
+- the package contains `memory.sqlite` and withdrawn experiences must be checked in it, but `node:sqlite` is not available (below Node 22.5) or the database cannot be read; a record's primary key differs from the id in its content while touching a withdrawal; an event's index and content point to different experiences;
 - something is withdrawn in the target directory while the import is running. This only narrows the window, it does not close it: **stop all writers before importing**.
+
+When the import is refused, the library does not guess what to keep; a person needs to check.
 
 This protection has conditions:
 

@@ -6,6 +6,9 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { writeManifest, rollback as rollbackFromBackup } from './lib/migration-backup.mjs'
 import { eventsFile, countByExp } from '../packages/core/lib/recall-events.js'
+import { classifyRow, buildIdentityTable } from '../packages/core/lib/identity.js'
+import { loadAll } from '../packages/core/lib/self-experience.js'
+import * as tombstones from '../packages/core/lib/tombstones.js'
 
 const EXPERIENCES = 'self-experience.jsonl'
 
@@ -20,7 +23,11 @@ function readRows(dataDir) {
   const rows = []
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue
-    try { rows.push(JSON.parse(line)) } catch { throw new Error('经历文件里有坏行，先修好再迁移。') }
+    try {
+      const row = JSON.parse(line)
+      if (!classifyRow(row).ok) throw new Error('invalid experience')
+      rows.push(row)
+    } catch { throw new Error('经历文件里有坏行，先修好再迁移。') }
   }
   return { rows, raw, file }
 }
@@ -38,23 +45,44 @@ function atomicWrite(file, body) {
 export function plan({ dataDir }) {
   const { rows } = readRows(dataDir)
   const existing = countByExp(memDir(dataDir), { includeSealed: true, reason: 'migrate-recall-events' })
+  // 身份表和读取端同一口径：墓碑里的键对幸存者算弱（坏墓碑在 readAll 里不算，读取端会拒读，校验那一步会报出来）
+  const table = buildIdentityTable(rows, tombstones.readAll(memDir(dataDir)).rows)
   const events = []
-  for (const r of rows) {
-    const n = Number(r.recalls || 0)
+  const conflicts = new Set()
+  const inlineByCur = new Map()
+  for (const identity of table.identities) {
+    // 代码审1-应改9：按身份 S 和代表行规划。读取端只看代表行（这一身份在文件里的第一行）的行内次数；
+    // S 上已经有想起事件时，读取端根本不看行内次数，这时回填会把次数加重，只去掉行内字段、不回填。
+    const representative = identity.rows[0]?.row
+    const n = Number(representative?.recalls || 0)
     if (!Number.isFinite(n) || n <= 0) continue
-    const at = String(r.lastRecalledAt || r.at || new Date().toISOString())
-    for (let i = 0; i < n; i++) {
-      events.push({ id: String(r.id || ''), at, query: '', chatKey: '', backfilled: true })
+    const keys = [...identity.S]
+    const hasEvents = keys.some((key) => existing.has(key))
+    inlineByCur.set(identity.cur, { row: representative, count: n, keys, skipped: hasEvents })
+    if (hasEvents) {
+      for (const key of keys) if (existing.has(key)) conflicts.add(key)
+      continue
     }
+    const at = String(representative.lastRecalledAt || representative.at || new Date().toISOString())
+    for (let i = 0; i < n; i++) events.push({ id: identity.cur, at, query: '', chatKey: '', backfilled: true })
   }
-  const conflicts = [...existing.keys()].filter((id) => rows.some((r) => r.id === id && Number(r.recalls || 0) > 0))
-  return { rows, events, conflicts, existingCounts: existing }
+  return { rows, events, conflicts: [...conflicts], existingCounts: existing, inlineByCur, table }
+}
+
+// 读取端看到的每个身份的想起次数（全量视图、只看代表行）：迁移前后必须逐个相同
+function readerCounts(dir) {
+  const out = new Map()
+  for (const row of loadAll(dir, { includeSealed: true, reason: 'migrate-recall-events:verify', allowSealCorrupt: true })) {
+    if (row.duplicateOf || out.has(row.id)) continue
+    out.set(row.id, Number(row.recalls || 0))
+  }
+  return out
 }
 
 export function migrate({ dataDir, apply = false, force = false, backupDir = '' }) {
   if (!dataDir) throw new Error('需要 dataDir')
   const { rows, file } = readRows(dataDir)
-  const { events, conflicts, existingCounts: existed } = plan({ dataDir })
+  const { events, conflicts, inlineByCur } = plan({ dataDir })
 
   if (!apply) {
     return { ok: true, dryRun: true, experiences: rows.length, eventsToCreate: events.length, conflicts }
@@ -66,6 +94,7 @@ export function migrate({ dataDir, apply = false, force = false, backupDir = '' 
 
   const dir = memDir(dataDir)
   fs.mkdirSync(dir, { recursive: true })
+  const readerBefore = readerCounts(dir)
   const bakDir = backupDir || path.join(dataDir, 'backups')
   fs.mkdirSync(bakDir, { recursive: true })
   const backup = path.join(bakDir, 'self-experience-pre-recall-events-' + stamp() + '.jsonl')
@@ -89,15 +118,12 @@ export function migrate({ dataDir, apply = false, force = false, backupDir = '' 
   })
   atomicWrite(file, nextRows.map((r) => JSON.stringify(r)).join('\n') + '\n')
 
-  // 3) 等价校验：迁移后按事件算出来的次数 = 迁移前 + 迁移前已有的事件数
-  const after = countByExp(memDir(dataDir), { includeSealed: true, reason: 'migrate-recall-events' })
+  // 3) 等价校验：读取端按身份看到的次数，迁移前后逐个相同（不能用已经被迁移掉的原始 r.id 逐行猜）。
+  const readerAfter = readerCounts(dir)
   const problems = []
-  for (const r of rows) {
-    const before = Number(r.recalls || 0)
-    if (!before) continue
-    const preexisting = existed.get(String(r.id)) ? existed.get(String(r.id)).count : 0
-    const got = after.get(r.id) ? after.get(r.id).count : 0
-    if (got !== before + preexisting) problems.push({ id: r.id, before, preexisting, after: got })
+  for (const [cur, before] of readerBefore) {
+    const got = readerAfter.get(cur) || 0
+    if (got !== before) problems.push({ id: cur, before, after: got, inline: inlineByCur.get(cur)?.count || 0 })
   }
   if (problems.length) {
     fs.copyFileSync(backup, file)

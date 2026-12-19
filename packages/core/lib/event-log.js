@@ -3,7 +3,7 @@
 // - decide：同一把锁里「重读 → 判断 → 追加」，重复提交只记一次
 import fs from 'node:fs'
 import path from 'node:path'
-import { withFileLock } from './file-lock.js'
+import { withFileLock, withWriteLock } from './file-lock.js'
 
 export function createLog(fileName, { valid = (r) => Boolean(r) } = {}) {
   const eventsFile = (memDir) => path.join(memDir, fileName)
@@ -52,13 +52,14 @@ export function createLog(fileName, { valid = (r) => Boolean(r) } = {}) {
   }
 
   // judge(rows) 返回要追加的那一行，或 null 表示不用写（noop）
+  // 审23-阻断4：业务写先拿目录写锁（外锁 → 建目录 → 内锁），再拿这个文件自己的锁。
+  // 以前只拿文件锁：和导入换目录、SQLite 刷新 sources 都不互斥，目录不存在时还会抢先建出来。
   function decide(memDir, judge, opts = {}) {
-    fs.mkdirSync(memDir, { recursive: true })
-    return withFileLock(eventsFile(memDir) + '.lock', () => {
+    return withWriteLock(memDir, () => withFileLock(eventsFile(memDir) + '.lock', () => {
       const row = judge(readAll(memDir).rows)
       if (!row) return { row: null, noop: true }
       return { row: appendUnlocked(memDir, row), noop: false }
-    }, opts)
+    }, opts), { ...opts, create: true })
   }
 
   return { FILE: fileName, eventsFile, readAll, decide }

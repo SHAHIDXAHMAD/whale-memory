@@ -5,7 +5,7 @@
 //
 // 纯读取，不改任何文件。
 import { loadAll } from './self-experience.js'
-import { wantsFullView, sealedSwitch } from './visibility.js'
+import { wantsFullView, sealedSwitch, dropMarked } from './visibility.js'
 
 const DAY = 24 * 3600 * 1000
 
@@ -37,11 +37,9 @@ export function changedSince(dir, { days = 30, limit = 5, now = Date.now(), incl
   const horizon = now - Number(days) * DAY
   const out = []
   const full = wantsFullView({ includeSealed, reason })
-  for (const entry of loadAll(dir, full ? { includeSealed: true, reason } : {})) {
+  const loaded = loadAll(dir, full ? { includeSealed: true, reason } : {})
+  for (const entry of (full ? loaded : dropMarked(loaded))) {
     if (!entry) continue
-    // 封存标记可能是布尔值，也可能是正式接口写的 { at, day, note } 对象；
-    // 这里按"有值即封存"判断，跟 book / recap / detail 的过滤保持一致。
-    if (!full && entry.sealed) continue
     const later = Array.isArray(entry.later) ? entry.later : []
     if (!later.length) continue
     const latest = later[later.length - 1]
@@ -71,7 +69,7 @@ export function changedSince(dir, { days = 30, limit = 5, now = Date.now(), incl
 // 带 sealed 标记的项（全量视图读出来的）默认不渲染；includeSealed: true 才放进去
 export function renderChanged(items, { lang = 'zh', includeSealed } = {}) {
   const keep = sealedSwitch(includeSealed)
-  const list = (Array.isArray(items) ? items : []).filter((x) => x && (keep || !x.sealed))
+  const list = (keep ? (Array.isArray(items) ? items : []) : dropMarked(items)).filter(Boolean)
   if (!list.length) return ''
   if (lang === 'en') {
     const lines = list.map((x) => `- ${x.daysAgo === 0 ? 'today' : x.daysAgo + ' days ago'}: you thought ${JSON.stringify(x.then)}, later ${JSON.stringify(x.now)}`)

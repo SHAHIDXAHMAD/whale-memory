@@ -19,8 +19,6 @@ import { dropMarked, sealedSwitch } from './visibility.js'
 // 三种邻接来源。强弱顺序就是排 via.kind 的顺序：写出处 > 后来连的 > 同一段日子
 export const KINDS = ['refs', 'link', 'chapter']
 const KIND_PRIORITY = { refs: 0, link: 1, chapter: 2 }
-// via.seeds 只带回最多这几条种子（种子本身已经有排名，多了只是噪声）
-const MAX_VIA_SEEDS = 5
 
 // 从已经读好的 rows 建邻接表。rows 的形状就是 loadAll 的返回值：
 // - refsInfo：这条引用过谁（由 then.refs 派生）；反过来，被引用的一方通过别人的 refsInfo 连回来
@@ -101,7 +99,8 @@ export function neighboursOf(graph, id) {
 export function expandHits({ rows = [], hits = [], limit = 0, includeSealed } = {}) {
   includeSealed = sealedSwitch(includeSealed)
   // 种子也要过一道：带 sealed 标记的命中不当种子（不然 via.seeds 会带出封存 id），名额按过滤后的算
-  const base = Array.isArray(hits) ? hits.filter((h) => h && h.id && (includeSealed || !h.sealed)) : []
+  const cleanHits = includeSealed ? (Array.isArray(hits) ? hits : []) : dropMarked(hits, { also: rows })
+  const base = cleanHits.filter((h) => h && h.id && (includeSealed || !h.sealed))
   const size = Number(limit)
   if (!base.length) return []
   if (!Number.isFinite(size) || size <= base.length) return []
@@ -140,8 +139,8 @@ export function expandHits({ rows = [], hits = [], limit = 0, includeSealed } = 
       || String(b.row.at || '').localeCompare(String(a.row.at || ''))
       || String(a.id).localeCompare(String(b.id)))
     .slice(0, size - base.length)
-    .map((c) => ({ ...c.row, via: { seeds: c.seeds.slice(0, MAX_VIA_SEEDS), seedCount: c.seedCount, kind: c.kind } }))
+    .map((c) => ({ ...c.row, via: { seeds: c.seeds.slice(), seedCount: c.seeds.length, kind: c.kind, ...(includeSealed ? { view: 'full' } : {}) } }))
 }
 
 // 给类型与文档引用的别名（运行时没有额外含义）
-export const internals = { KIND_PRIORITY, MAX_VIA_SEEDS }
+export const internals = { KIND_PRIORITY }

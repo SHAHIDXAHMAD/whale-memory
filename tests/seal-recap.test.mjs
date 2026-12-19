@@ -84,9 +84,10 @@ test('封存：别的回想引用它时整条出处去掉；翻回封存之前�
   const text = exp.renderTwoPart(echo)
   assert.doesNotMatch(text, /是从这几件事想到的|一件你封存了的事/)
   assert.doesNotMatch(text, /批评/)
-  // 全量视图照旧：出处只给 id 和日子，渲染时只说有这么一件
+  // 全量视图：出处只给 id 和 sealed 标记，渲染时只说有这么一件
+  // （统一身份 ② 2.5：指向 H_all \ E 的指路只留 { id, sealed: true }，日子也不给——比原来更收紧）
   const echoAll = exp.currentView(dir, 'exp_r', { includeSealed: true, reason: 'test:full-view' })
-  assert.deepEqual(echoAll.refsInfo, [{ id: 'exp_hurt', day: '2026-11-10', sealed: true }])
+  assert.deepEqual(echoAll.refsInfo, [{ id: 'exp_hurt', sealed: true }])
   assert.match(exp.renderTwoPart(echoAll, { includeSealed: true }), /是从这几件事想到的：（一件你封存了的事）/)
   assert.doesNotMatch(exp.renderTwoPart(echoAll), /一件你封存了的事/, '不带 includeSealed 渲染时也不列指向封存的出处')
 

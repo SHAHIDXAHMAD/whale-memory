@@ -18,7 +18,10 @@
 // 公开读取接口只把 includeSealed / reason 交进来；同一次读里预先拿到的封存表、身份列表这类内部优化
 // 走 internal 参数，公开调用的选项对象透传不进来（不然传一个空 Map 就能绕过封存）。
 import { lastActionsByExp } from './seal-events.js'
-import { readIdentities } from './record-identity.js'
+import { readIdentityTable } from './record-identity.js'
+import { sealState } from './identity.js'
+import { withConsistentRead } from './consistent-read.js'
+import { assertSealStorage } from './seal-storage.js'
 
 export const SEALED_REASON_REQUIRED = 'SEALED_REASON_REQUIRED'
 export const SEALED_FLAG_INVALID = 'SEALED_FLAG_INVALID'
@@ -57,63 +60,17 @@ export function publicViewOptions(opts) {
 }
 
 // ---------------------------------------------------------------- 隐藏身份集合
-// actions：每个键上最后一次封存 / 解封动作（带日志序号，见 seal-events.lastActions）。
-// identities：[{ id, formerId, sealed }]，每条现存经历一项（formerId 只填能安全认领的，sealed 是行内旧式标记）。
-// 一条经历封不封存：在它的当前 id 与旧 id 上找**最晚**的一次动作；一次都没有就看行内旧式标记。
-// 返回 { all, existing }：all = 现存经历被挡住时的 id 与旧 id ∪ 不属于任何现存经历、最后一次是 seal 的键
-// （事件、事实按它判断）；existing = 只含现存经历的那部分（剥引用按它判断：指向已经撤回、找不到了的记录的引用照旧留着）。
-export function sealStateOf(actions, identity) {
-  let last = null
-  for (const key of [identity.id, identity.formerId]) {
-    if (!key) continue
-    const a = actions.get(String(key))
-    if (a && (!last || a.seq > last.seq)) last = a
-  }
-  return last ? (last.action === 'seal' ? last : null) : (identity.sealed ? { action: 'seal', inline: true } : null)
-}
-
-export function hiddenIdentities(actions, identities) {
-  const existing = new Set()
-  const claimed = new Set()
-  for (const r of identities || []) {
-    if (!r || !r.id) continue
-    const id = String(r.id)
-    const former = r.formerId ? String(r.formerId) : ''
-    claimed.add(id)
-    if (former) claimed.add(former)
-    if (sealStateOf(actions, { id, formerId: former, sealed: r.sealed })) {
-      existing.add(id)
-      if (former) existing.add(former)
-    }
-  }
-  const all = new Set(existing)
-  for (const [key, a] of actions) if (a.action === 'seal' && !claimed.has(String(key))) all.add(String(key))
-  return { all, existing }
-}
+// 身份分类、retired、旧 id 只能挡不能放，以及 H_all / E 都由 identity.sealState 计算。
 
 /**
  * 显式读取在任何业务性的提前返回（已经醒来过、limit 0、空查询、线索旁路……）之前调它：
  * 确认封存状态和身份读得出来（坏行抛 SEAL_EVENTS_CORRUPT / EXPERIENCE_CORRUPT），不交出成功的空结果。
  */
 export function assertSealReadable(dir) {
-  openView(dir)
-}
-
-/**
- * 面向模型 / 命令行的写入口用：给出的 id（含旧 id）里，哪些指向默认视图看不见的经历。
- * 写入时库内部仍按全量校验和落盘（引用要存在、旧 id 要解析成当前 id）；但回执会把旧 id 解析成当前 id 交回去，
- * 所以这些入口先拦下指向看不见经历的 id，报和「找不到」一样的话，不借回执把封存经历的当前 id 带出去。
- */
-// 只拦「别名」：调用方给的是旧 id（或已经找不到的 id），而它对应的经历看不见——这时库会把它解析成当前 id 写进回执，
-// 等于把封存经历的当前 id 交出去。调用方本来就给的是当前 id 的，回执里也只是它自己给的那个，不拦（写入、联想照常）。
-// 经历文件有坏行时身份按读得出的行算（写路径本来就容忍坏行；坏行里的那条本来也解析不到）。
-export function hiddenAmong(dir, ids) {
-  const list = (Array.isArray(ids) ? ids : String(ids || '').split(/[,，\s]+/)).map((s) => String(s || '').trim()).filter(Boolean)
-  if (!list.length) return []
-  const identities = readIdentities(dir, { skipBad: true })
-  const current = new Set(identities.map((r) => String(r.id)))
-  const view = openView(dir, { identities })
-  return list.filter((id) => view.hidesId(id) && !current.has(id))
+  return withConsistentRead(dir, () => {
+    assertSealStorage(dir)
+    return openView(dir)
+  })
 }
 
 /** 「找不到这条经历」：和真的不存在时同一句话，不透露它其实是封存了 */
@@ -124,16 +81,16 @@ export function notFoundMessage(id) {
 // ---------------------------------------------------------------- 规则
 const sealRule = {
   name: 'sealed',
-  open(dir, { actions = null, identities = null, allowSealCorrupt = false } = {}) {
-    // 封存按「现在」算：不带 until。调用方在同一次读里已经拿到了当前各键的最后动作（比如 SQLite 快照），就直接用
+  open(dir, { actions = null, table = null, allowSealCorrupt = false } = {}) {
     let map = typeof actions === 'function' ? actions() : actions
     if (!(map instanceof Map)) map = lastActionsByExp(dir, { strict: !allowSealCorrupt })
-    const ids = Array.isArray(identities) ? identities : readIdentities(dir)
-    const hidden = hiddenIdentities(map, ids)
+    const identities = table || readIdentityTable(dir, { strictTombstones: true })
+    const hidden = sealState(identities, map)
     return {
-      hidesId: (id) => hidden.all.has(id),
-      hidesRef: (id) => hidden.existing.has(id),
-      marks: (row) => Boolean(row && row.sealed)
+      state: hidden,
+      hidesId: (id) => hidden.H_all.has(id),
+      hidesRef: (id) => hidden.H_all.has(id) && !hidden.E.has(id),
+      marks: (row) => Boolean(row && hidden.byCur.get(row.id)?.isHidden)
     }
   }
 }
@@ -191,10 +148,17 @@ function stripExperience(row, v) {
     if (kept.length) next[key] = kept
     else delete next[key]
   }
-  if (row && row.via && Array.isArray(row.via.seeds) && row.via.seeds.some((id) => v.hiddenRef(id))) {
-    touch()
-    const seeds = row.via.seeds.filter((id) => !v.hiddenRef(id))
-    next.via = { ...row.via, seeds, seedCount: seeds.length }
+  if (row && row.via && typeof row.via === 'object') {
+    const via = row.via
+    // 全量视图算出的 via 不允许流入默认纯函数；旧版截断过的 seedCount 也无法安全重算，整段丢弃。
+    if (via.view === 'full' || (Array.isArray(via.seeds) && via.seedCount !== via.seeds.length)) {
+      touch()
+      delete next.via
+    } else if (Array.isArray(via.seeds) && via.seeds.some((id) => v.hiddenRef(id))) {
+      touch()
+      const seeds = via.seeds.filter((id) => !v.hiddenRef(id))
+      next.via = { ...via, seeds, seedCount: seeds.length }
+    }
   }
   return next
 }
@@ -255,9 +219,19 @@ const SHAPES = {
   // 事实（fact-key 的 readFacts 形状）：带 expId 且那条经历看不见的，不出现
   facts: (read, v) => {
     const visible = (r) => !(r && r.expId && v.hidesId(r.expId))
+    const byId = new Map(read.all.map((row) => [row.id, row]))
+    const clean = (row) => {
+      const successor = row?.supersededBy ? byId.get(row.supersededBy) : null
+      if (!successor || visible(successor)) return row
+      // 后继属于隐藏经历时，旧事实仍不复活，但也不能借 supersededBy / supersededAt 指向它。
+      const next = { ...row }
+      delete next.supersededBy
+      delete next.supersededAt
+      return next
+    }
     const byKey = new Map()
-    for (const [key, row] of read.byKey) if (visible(row)) byKey.set(key, row)
-    return { ...read, all: read.all.filter(visible), current: read.current.filter(visible), byKey }
+    for (const [key, row] of read.byKey) if (visible(row)) byKey.set(key, clean(row))
+    return { ...read, all: read.all.filter(visible).map(clean), current: read.current.filter(visible).map(clean), byKey }
   },
   factList: (rows, v) => (Array.isArray(rows) ? rows : []).filter((r) => !(r && r.expId && v.hidesId(r.expId))),
   factLog: (read, v) => ({ ...read, rows: SHAPES.factList(read.rows, v) })
@@ -269,8 +243,10 @@ const SHAPES = {
  * internal.identities：现存经历的身份列表；不给就现读经历文件。公开接口不许把调用方的选项透传进来。
  */
 export function openView(dir, internal = {}) {
-  const v = combine(RULES.map((rule) => rule.open(dir, internal)))
+  const opened = RULES.map((rule) => rule.open(dir, internal))
+  const v = combine(opened)
   return {
+    identityState: opened.find((r) => r.state)?.state || null,
     hidesId: v.hidesId,
     hidesRow: v.hidesRow,
     hiddenRef: v.hiddenRef,
@@ -294,9 +270,12 @@ export function openView(dir, internal = {}) {
  */
 export function readView(dir, read, opts = {}, internal = {}) {
   if (wantsFullView(publicViewOptions(opts))) return read()
-  // 先确认封存状态读得出来，再交出任何结果（空结果也一样）
-  const view = openView(dir, internal)
-  return view.apply((opts && opts.kind) || 'experiences', read())
+  return withConsistentRead(dir, () => {
+    // 有库时先核封存历史，再读任何默认展示内容。
+    assertSealStorage(dir)
+    const view = openView(dir, internal)
+    return view.apply((opts && opts.kind) || 'experiences', read())
+  })
 }
 
 /**
@@ -308,22 +287,23 @@ export function readView(dir, read, opts = {}, internal = {}) {
 // 它们的指路里带 sealed: true 的，指的那条也当隐藏身份。新旧快照混用时（rows 是封存前的旧快照），靠这个挡住。
 export function dropMarked(rows, { also = [] } = {}) {
   const list = Array.isArray(rows) ? rows : []
+  const other = Array.isArray(also) ? also : []
   const hiddenIds = new Set()
-  const collect = (r) => {
-    if (!r) return
+  // 第一遍收齐 rows 和 also 两边的全部隐藏键。不能只收 also 的行，也不能等过滤时逐行判断。
+  for (const r of [...list, ...other]) {
+    if (!r) continue
+    if (r.sealed) {
+      if (r.id) hiddenIds.add(String(r.id))
+      if (r.formerId) hiddenIds.add(String(r.formerId))
+    }
     for (const key of ['refsInfo', 'citedBy', 'links']) {
       for (const p of Array.isArray(r[key]) ? r[key] : []) if (p && p.sealed === true && p.id) hiddenIds.add(String(p.id))
     }
   }
-  for (const r of list) collect(r)
-  for (const r of Array.isArray(also) ? also : []) {
-    collect(r)
-    if (r && r.sealed) {
-      if (r.id) hiddenIds.add(String(r.id))
-      if (r.formerId) hiddenIds.add(String(r.formerId))
-    }
-  }
-  if (!hiddenIds.size && !list.some((r) => r && r.sealed)) return list
+  const viaNeedsDrop = (r) => r?.via && typeof r.via === 'object' && (
+    r.via.view === 'full' || (Array.isArray(r.via.seeds) && r.via.seedCount !== r.via.seeds.length)
+  )
+  if (!hiddenIds.size && !list.some((r) => r?.sealed || viaNeedsDrop(r))) return list
   const v = combine([{ hidesId: (id) => hiddenIds.has(id), hidesRef: (id) => hiddenIds.has(id), marks: (row) => Boolean(row && row.sealed) }])
   return experiences(list, v)
 }

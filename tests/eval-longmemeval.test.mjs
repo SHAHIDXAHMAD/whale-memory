@@ -692,7 +692,8 @@ test('LongMemEval 写入：随机后缀相同也靠递增时钟避免碰撞，�
     globalThis.Date = StuckDate
     const stuckDir = tmpDir('whale-longmemeval-id-duplicate-')
     t.after(() => safeRemove(stuckDir))
-    assert.throws(() => writeQuestionStore(question, docs, stuckDir), /经历 ID 重复/)
+    // 统一身份 ①（12-19）：库在写入前做新 id 占用检查，卡住的时钟会先被库拒绝；工具自己的重复检查是第二道
+    assert.throws(() => writeQuestionStore(question, docs, stuckDir), /经历 ID 重复|新经历 id 一直撞上已有身份/)
     assert.equal(globalThis.Date, StuckDate, '重复 ID 抛错后恢复外层 StuckDate，而不是泄漏 FixedDate')
   } finally {
     globalThis.Date = NativeDate

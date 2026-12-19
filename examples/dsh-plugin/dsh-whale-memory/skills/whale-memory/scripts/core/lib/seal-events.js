@@ -3,8 +3,10 @@
 // 要真的抹掉一条，用 eraseExperience（阶段 4：整条撤回 + 墓碑）；封存事件本身不删
 import fs from 'node:fs'
 import path from 'node:path'
-import { withFileLock } from './file-lock.js'
+import { withFileLock, withWriteLock } from './file-lock.js'
 import { before } from './as-of.js'
+import { buildIdentityTable, sealState } from './identity.js'
+import { inputError } from './write-receipt.js'
 
 const FILE = 'seal-events.jsonl'
 export const ACTIONS = new Set(['seal', 'unseal'])
@@ -15,14 +17,14 @@ export function eventsFile(memDir) {
 
 // 造一行封存事件，但**不落盘**（写路径切 sqlite 时两边存同一行，见 later-events.buildRow）
 export function buildRow({ id, action, note = '' } = {}) {
-  if (!validId(id)) throw new Error('id must be a non-empty string without surrounding spaces（id 要是前后没有空白的非空字符串）')
-  if (!ACTIONS.has(action)) throw new Error('action must be seal / unseal（action 只能是 seal / unseal）')
+  if (!validId(id)) throw inputError('id must be a non-empty string without surrounding spaces（id 要是前后没有空白的非空字符串）')
+  if (!ACTIONS.has(action)) throw inputError('action must be seal / unseal（action 只能是 seal / unseal）')
   return makeRow({ id, action, note })
 }
 
 // 追加一行**已经造好**的事件（双写用）
 export function appendRow(memDir, row, opts = {}) {
-  if (!isValid(row)) throw new Error('seal 事件不合格（缺 id / action），拒绝写入')
+  if (!isValid(row)) throw inputError('seal 事件不合格（缺 id / action），拒绝写入', 'SEAL_EVENT_INVALID')
   fs.mkdirSync(memDir, { recursive: true })
   return withFileLock(eventsFile(memDir) + '.lock', () => appendUnlocked(memDir, row), opts)
 }
@@ -53,25 +55,32 @@ function appendUnlocked(memDir, row) {
 // keys：这条经历的完整身份（当前 id 与能安全认领的旧 id）；initial：记录行里自带的旧式封存标记（没有任何事件时的状态）。
 // 现在封不封存按这些键上**最后一次**动作重放，和读取端（visibility 的隐藏身份集合）同一口径；
 // 解封只需要在当前 id 上追加一条 unseal，它是最后一次动作，旧 id 上的封存和行内标记都被它盖过。
-export function decide(memDir, { id, action, note = '', dryRun = false, keys = null, initial = false } = {}, opts = {}) {
-  if (typeof dryRun !== 'boolean') throw new Error('dryRun must be boolean')
-  if (!validId(id)) throw new Error('id must be a non-empty string without surrounding spaces（id 要是前后没有空白的非空字符串）')
-  if (!ACTIONS.has(action)) throw new Error('action must be seal / unseal（action 只能是 seal / unseal）')
-  const own = new Set([String(id), ...(Array.isArray(keys) ? keys.filter(Boolean).map(String) : [])])
+// 内部入口：调用方在目录写锁里给出完整身份表；这里在自己的文件锁里重读日志后判定。
+function decideWithTable(memDir, { id, action, note = '', dryRun = false, table, identity = null } = {}, opts = {}) {
+  if (typeof dryRun !== 'boolean') throw inputError('dryRun must be boolean')
+  if (!validId(id)) throw inputError('id must be a non-empty string without surrounding spaces（id 要是前后没有空白的非空字符串）')
+  if (!ACTIONS.has(action)) throw inputError('action must be seal / unseal（action 只能是 seal / unseal）')
   const decideNow = () => {
     const all = readAll(memDir)
-    const rows = all.rows.filter((r) => own.has(r.id))
-    const last = rows[rows.length - 1] || null
-    const sealedNow = last ? last.action === 'seal' : Boolean(initial)
-    // 有坏行时状态不确定：不做"重复操作"的合并，直接按她的请求追加，
-    // 让最后一次显式动作成为真正生效的那条。
-    if (!all.bad && ((action === 'seal' && sealedNow) || (action === 'unseal' && !sealedNow))) return { row: last, noop: true }
+    const state = sealState(table, lastActions(all))
+    const target = identity || table.byCur.get(id)
+    const decision = action === 'seal' ? state.sealDecision(target) : state.unsealDecision(target)
+    if (!all.bad && decision.noop) return { row: decision.row, noop: true }
     if (dryRun) return { row: null, noop: false }
     return { row: appendUnlocked(memDir, makeRow({ id, action, note })), noop: false }
   }
   if (dryRun) return decideNow()
-  fs.mkdirSync(memDir, { recursive: true })
-  return withFileLock(eventsFile(memDir) + '.lock', decideNow, opts)
+  // 审23-阻断4：先拿目录写锁（外锁 → 建目录 → 内锁；在业务写里调用时是重入），再拿封存日志自己的锁
+  return withWriteLock(memDir, () => withFileLock(eventsFile(memDir) + '.lock', decideNow, opts), { ...opts, create: true })
+}
+
+export function decide(memDir, { id, action, note = '', dryRun = false, keys = null, initial = false } = {}, opts = {}) {
+  const former = (Array.isArray(keys) ? keys : []).find((key) => key && key !== id) || ''
+  const table = buildIdentityTable([{ id, then: { text: 'identity decision' }, ...(former ? { formerId: former } : {}), ...(initial ? { sealed: true } : {}) }])
+  const res = decideWithTable(memDir, { id, action, note, dryRun, table }, opts)
+  if (res.noop) return { ok: true, noop: true, action }
+  if (dryRun) return { ok: true, noop: false, action, dryRun: true }
+  return { ok: true, noop: false, id: res.row.id, at: res.row.at, action, note }
 }
 
 export function readAll(memDir) {
@@ -158,4 +167,4 @@ export function sealedFrom({ rows, bad }, { until = null, strict = false } = {})
   return map
 }
 
-export const internals = { FILE }
+export const internals = { FILE, decide: decideWithTable }

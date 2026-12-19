@@ -53,7 +53,9 @@ const bytesBefore = fs.readFileSync(FILE)
 const FULL = { includeSealed: true, reason: 'eval:then-immutability' }
 const thenBefore = new Map(exp.loadAll(M, FULL).map((r) => [r.id, JSON.stringify(r.then)]))
 
-for (const o of corpus.operations) {
+// 统一身份 ② 2.1：封存了的经历，联想等业务写按「找不到」拒绝；封存挪到最后做，最终状态和语料一致
+const seededOps = [...corpus.operations.filter((o) => o.op !== 'seal'), ...corpus.operations.filter((o) => o.op === 'seal')]
+for (const o of seededOps) {
   let r = { ok: true }
   if (o.op === 'revise') r = exp.reviseExperience(M, { id: o.id, thought: o.thought, feeling: (o.feeling || []).join(',') })
   else if (o.op === 'unfinished') r = exp.setUnfinishedState(M, { id: o.id, choice: o.state, note: o.note || '' })

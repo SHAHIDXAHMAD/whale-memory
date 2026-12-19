@@ -43,6 +43,9 @@ const modern = (id, text, extra = {}) => JSON.stringify({ id, at: AT, day: '2025
 const legacy = (text) => JSON.stringify({ text, at: AT })
 const tomb = (id, hash, ids) => JSON.stringify({ v: 1, id, at: AT, reason: '测试', actor: 'self', hash, ...(ids ? { ids } : {}) })
 const ids = (rows) => rows.map((r) => r.id)
+// 统一身份 ②（2.1 v2.1）：业务写 setFact 带 expId 时在锁里解析身份，弱旧 id / 只在库里的 id 一律 EXPERIENCE_NOT_FOUND。
+// 这里要的是「旧版本早就挂在弱旧 id 上的事实」这种旧数据，所以按 setFact 的行格式直接追加原始事件造数。
+const rawFact = (dir, key, value, expId) => fs.appendFileSync(path.join(dir, 'fact-events.jsonl'), JSON.stringify({ v: 1, type: 'fact_set', id: 'fact_fixture_' + Math.random().toString(36).slice(2, 10), key, value, expId, at: AT, day: AT.slice(0, 10) }) + String.fromCharCode(10), 'utf8')
 
 test('墓碑里的分钟级旧 id 碰上另一份快照里显式用这个 id 的经历：分不清，拒绝导入，不删它', (t) => {
   const { mem, out } = layout(t)
@@ -71,7 +74,7 @@ sq('库里记录的主键和内容里的 id 对不上、又牵涉到撤回过的
   const { mem, out } = layout(t)
   exp.addExperience(mem, { text: '迁移前的一条' })
   migrate(mem)
-  const a = exp.addExperience(mem, { text: '要撤回的' }, { backend: 'sqlite', dualWrite: false })
+  const a = exp.addExperience(mem, { text: '要撤回的' }, { backend: 'sqlite' })
   const target = path.join(tmp(t), 'plugin-data', 'biomimetic-memory')
   fs.cpSync(mem, target, { recursive: true })
   eraseExperience(target, { id: a.id, reason: '测试：撤回', actor: 'self' })
@@ -83,7 +86,7 @@ sq('库里记录的主键和内容里的 id 对不上、又牵涉到撤回过的
   assert.throws(() => archive.importArchive(pkg.dir, target, { force: true }), /主键/)
 })
 
-sq('旧 id 只有库里认得：库里剔掉那条经历时，JSONL 里挂在它旧 id 上的事实也一起剔掉', async (t) => {
+sq('旧 id 只有库里认得：身份核不清时保守拒绝撤回，原始库记录仍在', async (t) => {
   const { mem, out } = layout(t)
   exp.addExperience(mem, { text: '迁移前的一条' })
   migrate(mem)
@@ -92,14 +95,18 @@ sq('旧 id 只有库里认得：库里剔掉那条经历时，JSONL 里挂在它
   const be = await openBackend({ kind: 'sqlite', dir: mem })
   await be.append(JSON.parse(modern(current, '只在库里的旧格式经历', { formerId: MINUTE_ID })))
   await be.close()
-  factKey.setFact(mem, { key: '旧事.地点', value: '码头', expId: MINUTE_ID })
+  rawFact(mem, '旧事.地点', '码头', MINUTE_ID)
   const pkg = archive.exportArchive(mem, out, { name: 'pkg' })
   const target = path.join(tmp(t), 'plugin-data', 'biomimetic-memory')
   fs.cpSync(mem, target, { recursive: true })
-  eraseExperience(target, { id: current, reason: '测试：撤回', actor: 'self' })
-  archive.importArchive(pkg.dir, target, { force: true })
-  assert.ok(!ids(exp.loadAll(target, { backend: 'sqlite' })).includes(current))
-  assert.deepEqual(factKey.currentFacts(target).map((f) => f.key), [], '挂在旧 id 上的事实不能借备份回来')
+  // 统一身份 ① fix2 保守规则（brief-fix2-conservative）：只在库里、又带旧 id 的记录，身份核不清，撤回拒绝、零改动（只写库归 ③）
+  void pkg
+  const tombsBefore = fs.existsSync(path.join(target, 'tombstones.jsonl'))
+  assert.throws(() => eraseExperience(target, { id: current, reason: '测试：撤回', actor: 'self' }), (e) => e.code === 'ERASE_STORE_RECORD_UNCERTAIN')
+  assert.equal(fs.existsSync(path.join(target, 'tombstones.jsonl')), tombsBefore, '没写墓碑')
+  const raw = await openBackend({ kind: 'sqlite', dir: target })
+  assert.ok(ids(await raw.all()).includes(current), '原始库里那条还在')
+  await raw.close()
 })
 
 test('恢复演练：剔过行的文件里还有真的差异（备份之后改过的事实），照样报出来', (t) => {
@@ -131,7 +138,7 @@ sq('恢复演练：库里只写进库的后记坏了，判不可恢复（经历�
   const { mem, out } = layout(t)
   const a = exp.addExperience(mem, { text: '迁移前的一条' })
   migrate(mem)
-  exp.reviseExperience(mem, { id: a.id, thought: '只在库里的后记' }, { backend: 'sqlite', dualWrite: false })
+  exp.reviseExperience(mem, { id: a.id, thought: '库里被改坏的后记' }, { backend: 'sqlite' })
   const db = new sqlite.DatabaseSync(path.join(mem, 'memory.sqlite'))
   db.prepare("UPDATE events SET json = '{写到一半' WHERE kind = 'later'").run()
   db.close()
@@ -159,10 +166,10 @@ sq('恢复演练：原目录的库新鲜度登记变了（现在读会报过期�
   migrate(mem)
   const pkg = archive.exportArchive(mem, out, { name: 'pkg' })
   const db = new sqlite.DatabaseSync(path.join(mem, 'memory.sqlite'))
-  db.prepare("UPDATE sources SET size = -1 WHERE file = 'self-experience.jsonl'").run()
+  db.prepare("UPDATE sources SET version = 'stale' WHERE file = 'self-experience.jsonl'").run()
   db.close()
   const r = restoreCheck({ from: pkg.dir, data })
-  assert.equal(r.verdict, '可恢复，但与原数据有差异', JSON.stringify(r))
+  assert.match(r.verdict, /^可恢复，但与原数据有差异；要注意：库能读/, JSON.stringify(r))
   assert.ok(r.diffs.some((d) => /新鲜度登记/.test(d.field)))
 })
 

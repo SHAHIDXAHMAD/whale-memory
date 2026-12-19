@@ -22,7 +22,9 @@ export interface UnfinishedLatest {
 export function eventsFile(memDir: string): string
 export function append(memDir: string, opts: { id: string; choice: UnfinishedChoice; note?: string }, lockOpts?: Record<string, unknown>): UnfinishedEvent
 /** 记一次选择（重复同一个选择是 noop；没关过的事 reopen 也是 noop） */
-export function decide(memDir: string, opts: { id: string; choice: UnfinishedChoice; note?: string }, lockOpts?: Record<string, unknown>): { row: UnfinishedEvent | null; noop: boolean }
+export function decide(memDir: string, opts: { id: string; choice: UnfinishedChoice; note?: string }, lockOpts?: Record<string, unknown>):
+  | { ok: true; noop: false; id: string; at: string; choice: UnfinishedChoice; note: string }
+  | { ok: true; noop: true; choice: UnfinishedChoice }
 /** 默认视图（0.43 起）：属于现在封存着的经历的事件不出现；封存日志坏行抛 SEAL_EVENTS_CORRUPT。全量：includeSealed + reason */
 export function readAll(memDir: string, opts?: { includeSealed?: boolean; reason?: string }): { rows: UnfinishedEvent[]; bad: number }
 /** until：按这一刻（毫秒时间戳）之前（含）的选择重放 */

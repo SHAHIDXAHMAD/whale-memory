@@ -57,11 +57,13 @@ function makeLibrary(dir) {
   const a = exp.addExperience(dir, { text: '灯塔下的约定 薄荷糖', thought: '她怕黑', unfinished: '要不要去问' })
   const b = exp.addExperience(dir, { text: '在码头折了一只纸船' })
   exp.reviseExperience(dir, { id: a.id, thought: '后来还是没问' })
-  exp.setSealed(dir, { id: a.id, sealed: true, note: '先不想被提起' })
   exp.markRecalled(dir, a.id)
   exp.setUnfinishedState(dir, { id: a.id, choice: 'shelved', note: '先放着' })
   exp.linkExperiences(dir, { from: a.id, to: b.id, reason: '都在等' })
   const c = exp.addExperience(dir, { text: '从那件事想到的', refs: [a.id] })
+  // 统一身份 ②（2.1）：封存后的经历，业务写（想起、未完、联想、refs）一律按「找不到」拒绝；
+  // 所以先把各类事件写齐，最后再封存。A 仍然有后记 / 封存 / 想起 / 结案 / 联想 / 被引用。
+  exp.setSealed(dir, { id: a.id, sealed: true, note: '先不想被提起' })
   return { a, b, c }
 }
 
@@ -124,7 +126,7 @@ test('擦除：loadAll / 三种召回路子 / 分页 / 导出 / doctor 都查不
   assert.equal(tomb.bad, 0)
   assert.equal(tomb.rows.length, 1)
   const mark = tomb.rows[0]
-  assert.deepEqual(Object.keys(mark).sort(), ['actor', 'at', 'hash', 'id', 'ids', 'reason', 'v'])
+  assert.deepEqual(Object.keys(mark).sort(), ['actor', 'at', 'basis', 'hash', 'id', 'ids', 'reason', 'v'])
   assert.equal(mark.v, 1)
   assert.equal(mark.id, a.id)
   assert.equal(mark.ids.includes(a.id), true, 'ids 记下这一条用过的 id')
@@ -172,14 +174,19 @@ test('擦除：旧格式记录——按当前 id 撤回时，挂在旧 id 上的
   assert.deepEqual([...tombstones.ids(dir)].sort(), [row.id, row.formerId].sort(), '墓碑记下这一条用过的两个 id')
 })
 
-test('擦除：按旧 id 撤回一条封存过的经历，体检仍然全绿（墓碑 ids 把两边的账对上）', (t) => {
+// 统一身份 ① fix2 保守规则（brief-fix2-conservative）：撤回只认当前 id；按旧 id 撤回拒绝、零改动，再按当前 id 撤回
+test('擦除：按旧 id 撤回被拒绝；按当前 id 撤回一条封存过的经历，体检仍然全绿（墓碑 ids 把两边的账对上）', (t) => {
   const dir = NEW(t)
   const at = '2020-01-01T10:00:00.000Z'
   fs.writeFileSync(path.join(dir, 'self-experience.jsonl'), JSON.stringify({ at, text: '封存过的旧记录DELTA' }) + '\n', 'utf8')
   const row = exp.loadAll(dir)[0]
   assert.equal(exp.setSealed(dir, { id: row.id, sealed: true, note: '先不想被提起' }).ok, true)
 
-  const res = eraseExperience(dir, { id: row.formerId, reason: '按旧 id 撤回', actor: 'self' })
+  const before = readText(dir, 'self-experience.jsonl')
+  assert.throws(() => eraseExperience(dir, { id: row.formerId, reason: '按旧 id 撤回', actor: 'self' }), (e) => e.code === 'ERASE_NEEDS_CURRENT_ID')
+  assert.equal(readText(dir, 'self-experience.jsonl'), before)
+  assert.equal(tombstones.readAll(dir).rows.length, 0)
+  const res = eraseExperience(dir, { id: row.id, reason: '按当前 id 撤回', actor: 'self' })
   assert.equal(res.ok, true)
   assert.equal(res.alreadyGone, false)
   assert.deepEqual([...tombstones.ids(dir)].sort(), [row.id, row.formerId].sort())
@@ -215,7 +222,7 @@ test('擦除：写到一半失败时把改过的文件按原样放回，不留�
   assert.equal(readText(dir, 'self-experience.jsonl'), beforeRecords, '经历文件回滚')
   assert.equal(readText(dir, 'later-events.jsonl'), beforeLater, '已经删过的事件文件也回滚')
   assert.equal(readText(dir, 'recall-events.jsonl'), beforeRecall)
-  assert.equal(tombstones.readAll(dir).rows.length, 0, '没撤成就不许留墓碑')
+  assert.equal(tombstones.readAll(dir).rows.length, 1, '删除失败也保留先写下的墓碑')
   assert.equal(exp.loadAll(dir, { includeSealed: true, reason: 'test:erase-rollback' }).length, 3)
 })
 
@@ -251,6 +258,7 @@ test('擦除：参数不全直接拒绝（撤回要说清为什么、谁要求�
   assert.equal(tombstones.readAll(dir).rows.length, 0)
 })
 
+// 统一身份 ① fix2 保守规则：经历文件有坏行就整次拒绝（回到第 3 轮快照的做法，撤回上一轮应改 8 的放宽）
 test('擦除：经历文件有坏行时整体拒绝，一条都不删', (t) => {
   const dir = NEW(t)
   const { a } = makeLibrary(dir)

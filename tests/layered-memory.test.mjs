@@ -3,6 +3,7 @@ import test from 'node:test'
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
+import { createHash } from 'node:crypto'
 import { activeMemory, dualRecall, eraseExperience, memoryLayers, selfExperience as exp } from '../packages/core/index.js'
 import { buildTools } from '../packages/core/bin/whale-memory-mcp.mjs'
 import { recallLocal } from '../packages/core/lib/local-recall.js'
@@ -73,12 +74,18 @@ test('a withdrawn source stays closed after an old file returns or a legacy alia
   const [a, b] = exp.loadAll(dir)
   const ids = () => memoryLayers.readLayers(dir).map(r => r.id)
   assert.deepEqual(ids(), [a.id, b.id])
-  eraseExperience(dir, { id: a.id, reason: '撤回虚构的船期', actor: 'host' })
+  // 统一身份 ① fix2 保守规则：甲和乙共用旧 id，库的撤回现在拒绝、零改动（ERASE_SHARED_ALIAS）。
+  // 这条测的是分层读取在「撤回过之后」的行为，所以改成直接摆出旧版本撤回留下的状态：删掉甲那一行、写一条带 ambiguousIds 的旧墓碑。
+  assert.throws(() => eraseExperience(dir, { id: a.id, reason: '撤回虚构的船期', actor: 'host' }), (e) => e.code === 'ERASE_SHARED_ALIAS')
+  assert.equal(fs.readFileSync(file, 'utf8'), original, '拒绝时一个字节都不改')
+  fs.writeFileSync(file, records.slice(1).map(r => JSON.stringify(r)).join('\n') + '\n')
+  const hash = createHash('sha256').update(JSON.stringify(records[0]), 'utf8').digest('hex')
+  fs.writeFileSync(path.join(dir, 'tombstones.jsonl'), JSON.stringify({ v: 1, id: a.id, ids: [a.id], ambiguousIds: [formerId], at, reason: '旧版本撤回', actor: 'host', hash }) + '\n')
   assert.deepEqual(ids(), [b.id])
   fs.writeFileSync(file, original)
   assert.deepEqual(ids(), [b.id])
   fs.appendFileSync(path.join(dir, 'tombstones.jsonl'), 'broken\n')
-  assert.throws(ids, /tombstone/)
+  assert.throws(ids, (e) => e.code === 'TOMBSTONES_CORRUPT')
 })
 
 test('semantic-only candidate survives fusion, reaches genuine HTTP interfaces and returns a source field', async t => {

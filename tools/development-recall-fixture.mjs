@@ -16,7 +16,10 @@ export function seedDevelopmentCorpus(M, fixture = corpus) {
   })
   fs.writeFileSync(FILE, fixture.experiences.map((e) => JSON.stringify(rowOf(e))).join('\n') + '\n')
 
-  for (const o of fixture.operations) {
+  // 统一身份 ② 2.1：封存了的经历，联想 / 后记 / 未完等业务写按「找不到」拒绝。
+  // 语料里「先封存、后联想」的顺序现在走不通，所以封存挪到最后做：最终状态（联想在、封存在）和语料写的一样。
+  const ops = [...fixture.operations.filter((o) => o.op !== 'seal'), ...fixture.operations.filter((o) => o.op === 'seal')]
+  for (const o of ops) {
     let r = { ok: true }
     if (o.op === 'revise') r = exp.reviseExperience(M, { id: o.id, thought: o.thought, feeling: (o.feeling || []).join(',') })
     else if (o.op === 'unfinished') r = exp.setUnfinishedState(M, { id: o.id, choice: o.state, note: o.note || '' })

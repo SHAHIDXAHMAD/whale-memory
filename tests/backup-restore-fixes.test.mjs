@@ -12,6 +12,8 @@ import * as archive from '../packages/core/lib/archive.js'
 import * as factKey from '../packages/core/lib/fact-key.js'
 import { eraseExperience } from '../packages/core/lib/erase.js'
 import { restoreCheck } from '../packages/core/lib/ops/restore-check.js'
+import { legacyOnlyRecord, insertLegacyRecord } from './_legacy-store.mjs'
+import { resignStorage } from '../tools/lib/resign-storage.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const HAS_SQLITE = typeof process.getBuiltinModule === 'function' && Boolean(process.getBuiltinModule('node:sqlite'))
@@ -39,11 +41,11 @@ const migrate = (mem) => {
 
 const ids = (rows) => rows.map((r) => r.id)
 
-sq('sqlite 只写库的经历：撤回之后再导入撤回之前的备份，库里也不会回来', (t) => {
+sq('sqlite 只写库的经历：撤回之后再导入撤回之前的备份，库里也不会回来', async (t) => {
   const { mem, out } = layout(t)
   const keep = exp.addExperience(mem, { text: '码头的风很大' })
   migrate(mem)
-  const only = exp.addExperience(mem, { text: '只写进库的那一条' }, { backend: 'sqlite', dualWrite: false })
+  const only = insertLegacyRecord(mem, legacyOnlyRecord(mem, '只写进库的那一条'))
   assert.ok(ids(exp.loadAll(mem, { backend: 'sqlite' })).includes(only.id))
   const pkg = archive.exportArchive(mem, out, { name: 'before-erase' })
 
@@ -52,13 +54,14 @@ sq('sqlite 只写库的经历：撤回之后再导入撤回之前的备份，库
 
   const res = archive.importArchive(pkg.dir, mem, { force: true })
   assert.equal(res.ok, true)
+  await resignStorage(mem, { write: true })
   const back = ids(exp.loadAll(mem, { backend: 'sqlite' }))
   assert.ok(!back.includes(only.id), '导入撤回之前的备份，撤回过的经历不能借库回来')
   assert.ok(back.includes(keep.id), '没撤回的照样在')
   assert.ok(!ids(exp.loadAll(mem)).includes(only.id))
 })
 
-sq('双写的库：导入旧备份后库和 JSONL 都剔干净，库照常能读（不报过期）', (t) => {
+sq('双写的库：导入旧备份后逐行重签，库和 JSONL 都剔干净且能读', async (t) => {
   const { mem, out } = layout(t)
   const first = exp.addExperience(mem, { text: '迁移前的一条' })
   migrate(mem)
@@ -68,6 +71,7 @@ sq('双写的库：导入旧备份后库和 JSONL 都剔干净，库照常能读
   const pkg = archive.exportArchive(mem, out, { name: 'dual' })
   eraseExperience(mem, { id: b.id, reason: '测试：撤回', actor: 'self' })
   archive.importArchive(pkg.dir, mem, { force: true })
+  await resignStorage(mem, { write: true })
   const viaDb = ids(exp.loadAll(mem, { backend: 'sqlite' }))
   assert.deepEqual(viaDb, [first.id, a.id])
   assert.deepEqual(ids(exp.loadAll(mem)), [first.id, a.id])
@@ -121,21 +125,21 @@ test('备份不漏用户自己的文件：名字带 .tmp- 或以 .lock 结尾的
   assert.ok(!names.some((n) => n.includes('.tmp-12-3f2a9c1e')), '库自己的临时文件不打包')
 })
 
-sq('有库的备份：库打成一个单文件（没有 -wal / -shm），恢复演练按 sqlite 读得出来，和原数据按内容一致', (t) => {
+sq('有库的备份：库打成单文件；恢复后因文件身份变化提醒重签，内容仍按库逐条比', (t) => {
   const { data, mem, out } = layout(t)
   exp.addExperience(mem, { text: '迁移前的一条' })
   migrate(mem)
   exp.addExperience(mem, { text: '双写的一条' }, { backend: 'sqlite' })
-  exp.addExperience(mem, { text: '只在库里的一条' }, { backend: 'sqlite', dualWrite: false })
+  insertLegacyRecord(mem, legacyOnlyRecord(mem, '只在库里的一条'))
   const pkg = archive.exportArchive(mem, out, { name: 'with-db' })
   const names = JSON.parse(fs.readFileSync(path.join(pkg.dir, 'manifest.json'), 'utf8')).files.map((f) => f.name)
   assert.ok(names.includes('memory.sqlite'))
   assert.ok(!names.some((n) => /memory[.]sqlite-(wal|shm|journal)$/.test(n)))
   const r = restoreCheck({ from: pkg.dir, data })
   const db = r.checks.find((c) => c.name === '库能读')
-  assert.ok(db && db.ok, JSON.stringify(r.checks))
-  assert.match(db.detail, /经历 3 条/)
-  assert.equal(r.verdict, '可恢复，且与原数据一致', JSON.stringify(r))
+  assert.ok(db && !db.ok, JSON.stringify(r.checks))
+  assert.match(db.detail, /STORAGE_STALE/)
+  assert.match(r.verdict, /^可恢复，且与原数据一致；要注意：库能读/)
 })
 
 sq('恢复演练：备份里的库坏了就判不可恢复，不能因为 JSONL 读得出来就放行', (t) => {
@@ -158,8 +162,8 @@ sq('恢复演练：库里的内容和原数据对不上时报出来', (t) => {
   migrate(mem)
   exp.addExperience(mem, { text: '备份前的一条' }, { backend: 'sqlite' })
   const pkg = archive.exportArchive(mem, out, { name: 'then' })
-  exp.addExperience(mem, { text: '备份之后才写进库的' }, { backend: 'sqlite', dualWrite: false })
+  insertLegacyRecord(mem, legacyOnlyRecord(mem, '备份之后才写进库的'))
   const r = restoreCheck({ from: pkg.dir, data })
-  assert.equal(r.verdict, '可恢复，但与原数据有差异')
+  assert.match(r.verdict, /^可恢复，但与原数据有差异/)
   assert.ok(r.diffs.some((d) => d.field === '库里整条缺失'), JSON.stringify(r.diffs))
 })

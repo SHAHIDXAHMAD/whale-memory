@@ -27,8 +27,14 @@ import { withFileLock, withWriteLock, writeFileAtomic } from './file-lock.js'
 import { readLines } from './jsonl-stream.js'
 import * as tombstones from './tombstones.js'
 import * as audit from './audit.js'
-import { internals as expInternals } from './self-experience.js'
-import { eraseReadiness, eraseFromStore, storeRecordJson } from './sqlite-store.js'
+import { eraseReadiness, eraseFromStore, eraseStoreConflicts, storeRecordJson, refreshStoreSources } from './sqlite-store.js'
+import { isValid as laterValid } from './later-events.js'
+import { isValid as recallValid } from './recall-events.js'
+import { isValid as unfinishedValid } from './unfinished-events.js'
+import { isValid as linkValid } from './link-events.js'
+import { isValid as factValid } from './fact-key.js'
+import { buildIdentityTable, tombstoneBasis, classifyRow, isExperienceKey } from './identity.js'
+import { inputError } from './write-receipt.js'
 
 const RECORDS = 'self-experience.jsonl'
 // 挂在这条经历上的事件文件：撤回了就一起删。
@@ -39,12 +45,13 @@ const RECORDS = 'self-experience.jsonl'
 //
 // **每个文件只认自己的归属字段**（复审抓到的）：早先这里对五个文件用同一张键表（含 expId），
 // 于是一条后记只要多带一个 `expId: A.id`，撤回 A 时就会把这条后记一起删掉。
+// valid：这个模块自己的合法判据（代码审3-阻断2）。解析得了、但模块判不合格的行也是坏行。
 const EVENT_FILES = [
-  { name: 'later-events.jsonl', keys: ['id'] },
-  { name: 'recall-events.jsonl', keys: ['id'] },
-  { name: 'unfinished-events.jsonl', keys: ['id'] },
-  { name: 'link-events.jsonl', keys: ['from', 'to'] },
-  { name: 'fact-events.jsonl', keys: ['expId'] }
+  { name: 'later-events.jsonl', keys: ['id'], valid: laterValid },
+  { name: 'recall-events.jsonl', keys: ['id'], valid: recallValid },
+  { name: 'unfinished-events.jsonl', keys: ['id'], valid: unfinishedValid },
+  { name: 'link-events.jsonl', keys: ['from', 'to'], valid: linkValid },
+  { name: 'fact-events.jsonl', keys: ['expId'], valid: factValid }
 ]
 const LIMIT_REASON = 500
 
@@ -74,13 +81,6 @@ function readLinesOf(dir, name) {
   }
 }
 
-// 一行算不算"她的一条经历"（口径与 self-experience.normalize 一致；这里用它的实现，不另抄一份）
-function recordOf(row) {
-  if (!row || typeof row !== 'object') return null
-  const normalized = expInternals.normalize(row)
-  return normalized && normalized.then && normalized.then.text ? normalized : null
-}
-
 // 这一行事件指向了哪些经历 id：只按**这个文件自己的**键表取（联想是 from/to，事实是 expId，其余是 id）
 function eventIdsOf(row, keys) {
   if (!row || typeof row !== 'object') return []
@@ -91,38 +91,24 @@ function eventIdsOf(row, keys) {
 
 const hashOfLine = (text) => crypto.createHash('sha256').update(String(text).replace(/\r$/, ''), 'utf8').digest('hex')
 
-// 把经历文件解析成一行一条，并按 identifyRaw 同一套规则认领旧 id。
-// 返回 { infos, target, ambiguous }：target 是要删掉的**当前 id** 集合（含通过旧 id 认领到的）
-function analyse(records, id) {
-  const key = String(id)
-  const infos = records.lines.map((line) => {
-    const row = recordOf(line.row)
-    return { line, row, rawFormerId: row && row.formerId ? String(row.formerId) : '' }
-  })
-  const owners = new Map()
-  const explicit = new Set()
-  for (const info of infos) {
-    if (!info.row) continue
-    if (!info.row.formerId) explicit.add(info.row.id)
-    else {
-      const list = owners.get(info.row.formerId)
-      if (list) list.push(info.row.id)
-      else owners.set(info.row.formerId, [info.row.id])
-    }
-  }
-  // 同一个旧 id 被几条经历共用：不猜，报错让她用当前 id
-  if ((owners.get(key) || []).length > 1 && !explicit.has(key)) {
-    throw coded('这个旧 id 有好几条经历共用（' + key + '）：先用 read 看一下当前 id 再撤回。（legacy id is ambiguous）', 'ERASE_AMBIGUOUS_ID')
-  }
-  for (const info of infos) {
-    if (info.row && info.row.formerId && (owners.get(info.row.formerId).length !== 1 || explicit.has(info.row.formerId))) info.row.formerId = ''
-  }
-  const target = new Set([key])
-  for (const info of infos) {
-    if (!info.row) continue
-    if (info.row.formerId === key) target.add(String(info.row.id))
-  }
-  return { infos, target }
+// 统一身份 ① 收尾（brief-fix2-conservative）：撤回改成保守规则，拿不准就拒绝、零改动。
+//   · 只认当前 id：给旧 id（强的也算）回 ERASE_NEEDS_CURRENT_ID；
+//   · 这条经历有弱旧 id（共用、墓碑里出现过）就不撤，回 ERASE_SHARED_ALIAS，要人工处理；
+//   · 经历、墓碑、事件文件任何一个有坏行，整次拒绝；
+//   · 只删这条身份现在的 S 上的事件和它的全部物理行，不清孤儿事件，不借旧墓碑扩大范围；
+//   · 重撤（当前 id 已在墓碑里）只在每条提到它的墓碑都是它自己的、哈希等于它现在第一行时才做。
+const refuse = (message, code, extra = {}) => coded(message, code, extra)
+
+// 经历文件一行一条：合法行带上分类结果，坏行在调用方那里已经整次拒绝了
+function analyse(records, tombRows) {
+  const infos = records.lines.map((line) => ({ line, classified: classifyRow(line.row) }))
+  const table = buildIdentityTable(infos.map((info) => info.classified), tombRows)
+  return { infos, table }
+}
+
+// 墓碑里「这条经历被撤回过」的那几条：新墓碑看 basis.cur / basis.own，旧墓碑看 id / ids（宁可多算）
+function marksNaming(tombRows, key) {
+  return tombRows.filter((t) => (t.basis ? [t.basis.cur, ...t.basis.own] : [t.id, ...(t.ids || [])]).includes(key))
 }
 
 // 改写一个文件（真正的删除动作）。写之前把原文记进 journal：任何一步失败都能原样放回去。
@@ -143,8 +129,7 @@ function rewriteTracked(dir, name, lines, keep, journal) {
   return removed
 }
 
-// 把 journal 里已经改过的文件按原样放回去（倒序）。只在墓碑写成功之前用：
-// 墓碑一旦写下就代表"撤回了"，再把记录放回去会变成"墓碑说有、文件里又有"。
+// 把 journal 里已经改过的文件按原样放回去（倒序）。墓碑不撤：写下的墓碑让这条保持 retired。
 function rollbackFiles(dir, journal) {
   const failures = []
   for (const item of [...journal].reverse()) {
@@ -167,152 +152,139 @@ function rollbackFiles(dir, journal) {
  *
  * @param {string} dir 记忆目录
  * @param {{ id: string, reason: string, actor: string, now?: Date|string }} opts
- *   id：要撤回的经历 id（也收 0.10 之前那个唯一对应的旧 id）
+ *   id：要撤回的经历的**当前 id**（旧 id 一律拒绝，回 ERASE_NEEDS_CURRENT_ID）
  *   reason：为什么撤回（人写的短句，写进墓碑；不写正文）
  *   actor：谁要求的（self / leo / host……，写进墓碑与审计）
  * @returns {{ ok: true, id: string, alreadyGone: boolean, at: string, hash?: string, removed: object }}
  */
 export function eraseExperience(dir, { id, reason = '', actor = '', now = new Date() } = {}) {
-  const key = String(id || '').trim()
-  if (!key) throw new Error('需要 id：说清要撤回哪一条经历。（missing id）')
-  if (!String(reason || '').trim()) throw new Error('需要 reason：撤回是破坏性操作，必须说清为什么（会写进墓碑）。（missing reason）')
-  if (String(reason).length > LIMIT_REASON) throw new Error('reason 太长（' + String(reason).length + '/' + LIMIT_REASON + ' 字）。（reason is too long）')
-  if (!String(actor || '').trim()) throw new Error('需要 actor：说清是谁要求的（self / leo / host……）。（missing actor）')
+  if (!isExperienceKey(id)) throw coded('id 不是合法经历键。（invalid experience key）', 'INVALID_EXPERIENCE_KEY')
+  const key = id
+  if (!String(reason || '').trim()) throw inputError('需要 reason：撤回是破坏性操作，必须说清为什么（会写进墓碑）。（missing reason）')
+  if (String(reason).length > LIMIT_REASON) throw inputError('reason 太长（' + String(reason).length + '/' + LIMIT_REASON + ' 字）。（reason is too long）')
+  if (!String(actor || '').trim()) throw inputError('需要 actor：说清是谁要求的（self / leo / host……）。（missing actor）')
   const actorText = String(actor).trim()
   const at = (now instanceof Date ? now : new Date(now)).toISOString()
 
-  fs.mkdirSync(dir, { recursive: true })
-  // 同一目录的撤回串行化；它跟事件文件各自的锁不是同一把，但擦除本身是单写者操作。
-  // N3：擦除还要和"追加上一行"的写者串行——它是"读全量 → 过滤 → 整文件重写"，
-  // 并发追加的那一行如果不在读到的快照里，会在重写时被覆盖掉。目录写锁在外层拿；
-  // 写者拿不到锁就等，等不到就 fail closed（抛错），不许写半截。
-  return withFileLock(path.join(dir, 'erase.lock'), () => withWriteLock(dir, () => {
-    // 1) 账本先看一遍：墓碑文件坏了就不知道撤回没撤回，宁可不猜
+  // 代码审3-应改2：目录不存在就是什么都没有，回「没有这条」，不替调用方建目录（被拒的撤回不能留下新目录）
+  const gone = () => ({ ok: true, id: key, alreadyGone: true, at: '', reason: '', actor: '', hash: undefined, tombstone: false, cleaned: 0, auditFailed: false, removed: emptyRemoved() })
+  // 审23b-阻断1：先拿目录外的锁，再判断目录在不在，再拿目录内的写锁和 erase.lock。
+  // 以前先在锁外判断目录：导入两次改名之间目录恰好不在，撤回就回 alreadyGone、不写墓碑，导入装完这条又看得见了。
+  // 现在目录不在的时候外锁一定拿在手里（导入换不了目录），或者连上级目录都没有（这时确定没有这条）。
+  // 擦除还要和"追加上一行"的写者串行（N3）；同一目录的撤回由 erase.lock 串行化。
+  return withWriteLock(dir, () => withFileLock(path.join(dir, 'erase.lock'), () => {
+    // 1) 坏数据整次拒绝：墓碑、经历、事件文件任何一个有坏行，都说不清归属（第 3 轮快照的做法）
     const marks = tombstones.readAll(dir)
-    if (marks.bad > 0) throw coded('墓碑文件有 ' + marks.bad + ' 行无法解析：先修好再撤回，不然没法确认这条是不是已经撤回过。（tombstones are corrupt）', 'ERASE_TOMBSTONES_CORRUPT', { bad: marks.bad })
-    // 这条以前撤回过没有：有墓碑不代表"现在一定不在"——恢复旧备份会把记录带回来（复审抓到的：
-    // 恢复之后再撤，返回已撤回却没删，正文还读得到）。所以先记下墓碑，真正判断放到读完记录之后。
-    const oldMark = marks.rows.find((r) => r.id === key || (Array.isArray(r.ids) && r.ids.includes(key)))
-
-    // 2) 读全量 + 预检：坏行 / 读不出来都整次拒绝，一个字节都不改
+    if (marks.bad) throw refuse('墓碑文件有 ' + marks.bad + ' 行无法解析或不合格：先修好再撤回，不然没法确认这条是不是已经撤回过。（tombstones are corrupt）', 'ERASE_TOMBSTONES_CORRUPT', { bad: marks.bad })
     const records = readLinesOf(dir, RECORDS)
-    if (records.bad > 0) throw coded('经历文件有 ' + records.bad + ' 行无法解析：撤回没法保证删干净，先修好或先备份。（records are corrupt）', 'ERASE_RECORDS_CORRUPT', { bad: records.bad })
+    const badRecords = records.lines.filter((line) => !classifyRow(line.row).ok).length
+    if (badRecords) throw refuse('经历文件有 ' + badRecords + ' 行无法解析或不合格：撤回没法保证删干净，先修好或先备份。（records are corrupt）', 'ERASE_RECORDS_CORRUPT', { bad: badRecords })
     const events = EVENT_FILES.map((spec) => ({ ...spec, ...readLinesOf(dir, spec.name) }))
+    // 坏行 = 解析不了，或者解析得了但这个模块自己判不合格（比如 choice 不认识的未完事件、缺字段的事实）
+    for (const e of events) e.bad = e.lines.filter((line) => line.row === undefined || !e.valid(line.row)).length
     const badEvent = events.find((e) => e.bad > 0)
-    if (badEvent) throw coded('事件文件 ' + badEvent.name + ' 有 ' + badEvent.bad + ' 行无法解析：撤回没法保证删干净，先修好再撤回。（events are corrupt）', 'ERASE_EVENTS_CORRUPT', { file: badEvent.name, bad: badEvent.bad })
+    if (badEvent) throw refuse('事件文件 ' + badEvent.name + ' 有 ' + badEvent.bad + ' 行无法解析：撤回没法保证删干净，先修好再撤回。（events are corrupt）', 'ERASE_EVENTS_CORRUPT', { file: badEvent.name, bad: badEvent.bad })
 
-    // 3) 目录里有 SQLite 副本：先确认它打不开/不全（那就整次拒绝，不许只删一半），
-    //    顺便记下它跟 JSONL 对不对得上——决定删完要不要刷新 sources
+    // 2) 目录里有 SQLite 副本：打不开/不全就整次拒绝，顺便记下它跟 JSONL 对不对得上
     const store = eraseReadiness(dir)
-
-    // 4) 认领要删的 id（含旧 id），并取出删除前那一行的哈希
-    const analysed = analyse(records, key)
-    const doomed = analysed.infos.filter((info) => info.row && analysed.target.has(String(info.row.id)))
+    const { infos, table } = analyse(records, marks.rows)
     const removed = emptyRemoved()
+    let identity = table.byCur.get(key) || null
+    let storeJson = ''
     let hash = ''
-    if (doomed.length) {
-      hash = hashOfLine(doomed[0].line.text)
-      if (doomed.length > 1) removed.duplicates = doomed.length - 1
+    let basis = null
+
+    if (identity) {
+      // 3) 有共用旧 id（弱旧 id）的不撤：说不准那些键上的事件是谁的，要人工处理
+      if (identity.W.size) throw refuse('这条经历有和别的记录共用、或在墓碑里出现过的旧 id，库不替她判断归属，这次不撤，需要人工处理：' + key + '。（experience has shared legacy ids）', 'ERASE_SHARED_ALIAS')
+      const rows = infos.filter((info) => info.classified.ok && info.classified.cur === key)
+      hash = hashOfLine(rows[0].line.text)
+      basis = tombstoneBasis(table, identity)
+    } else {
+      // 4) 不是任何身份的当前 id：是某条记录的旧 id（强的也算）就拒绝；否则看墓碑和库
+      if (table.identities.some((one) => one.raws.has(key))) throw refuse('撤回只认当前 id，这个不是：' + key + '。（erase needs the current id）', 'ERASE_NEEDS_CURRENT_ID')
+      const done = marks.rows.find((t) => (t.basis ? t.basis.cur === key : t.id === key))
+      if (done) {
+        return { ok: true, id: key, alreadyGone: true, at: done.at, reason: done.reason, actor: done.actor, hash: done.hash, tombstone: true, cleaned: 0, auditFailed: false, removed }
+      }
+      // 独写（dualWrite:false）的记录只在库里：只认主键就是这个 id、内容 id 也是它、没有任何旧 id、不在墓碑里的那一行
+      storeJson = storeRecordJson(dir, [key])
+      if (!storeJson) return { ok: true, id: key, alreadyGone: true, at: '', reason: '', actor: '', hash: undefined, tombstone: false, cleaned: 0, auditFailed: false, removed }
+      let parsed = null
+      try { parsed = JSON.parse(storeJson) } catch { parsed = null }
+      const one = classifyRow(parsed)
+      if (!one.ok || one.cur !== key || one.raw || table.TK.has(key)) {
+        throw refuse('库里这条记录的身份核不清（内容 id 对不上、带旧 id 或在墓碑里出现过），这次不撤，需要人工处理：' + key + '。（store record identity is uncertain）', 'ERASE_STORE_RECORD_UNCERTAIN')
+      }
+      identity = { cur: key, S: new Set([key]), W: new Set(), raws: new Set(), retired: false }
+      hash = crypto.createHash('sha256').update(storeJson, 'utf8').digest('hex')
+      basis = { cur: key, curHeldBy: table.identities.filter((other) => other.raws.has(key)).map((other) => other.cur).sort(), own: [], shared: [] }
     }
-    // 旧 id 上挂着的事件也要删：0.10 之前的后记/想起是挂在 12 位旧 id 上的，
-    // 用当前 id 撤回时如果不带上它，后记正文会留在盘上（独立复审抓到的）。
-    const formerIds = [...new Set(doomed.map((i) => (i.row && i.row.formerId ? String(i.row.formerId) : '')).filter(Boolean))]
-    // 墓碑记下这一条用过的所有 id（当前 id / 旧 id）：按旧 id 撤回时，封存事件挂在当前 id 上，
-    // 体检要靠 ids 把两边对上（复审抓到的：只记 key 会让 doctor 永远红灯）。
-    // 共用旧 id：同一个旧 id 被两条以上经历用过，擦掉其中一条之后，剩下那条会"独占"这个旧 id，
-  // 旧后记就可能被算到它头上。旧数据里没有区分手段，所以这里把这种情况记进墓碑，让 doctor 提示。
-  const legacyCount = new Map()
-  for (const info of analysed.infos) {
-    if (!info.row || !info.rawFormerId) continue
-    legacyCount.set(info.rawFormerId, (legacyCount.get(info.rawFormerId) || 0) + 1)
-  }
-  const ambiguousIds = [...new Set(doomed.map((i) => i.rawFormerId).filter(Boolean))]
-    .filter((oldId) => (legacyCount.get(oldId) || 0) > 1)
 
-  const tombIds = [...new Set([key, ...analysed.target, ...formerIds])]
-    const eventIds = new Set(tombIds)
+    // 5) 重撤：当前 id 已在墓碑里（retired）。每条提到它的墓碑都必须是它自己的（新墓碑 basis.cur 是它），
+    //    并且哈希等于它现在的第一行；删除范围仍然只是现在的 S，不借旧墓碑的 basis 扩大。
+    const retired = identity.retired
+    if (retired) {
+      const named = marksNaming(marks.rows, key)
+      const verified = named.length > 0 && named.every((t) => String(t.hash || '') === hash && (!t.basis || t.basis.cur === key))
+      if (!verified) throw refuse('这条经历以前撤回过，但现在的记录和墓碑核不上，这次不撤，需要人工处理：' + key + '。（retired experience does not match its tombstone）', 'ERASE_RETIRED_UNVERIFIED')
+    }
+    const deleteKeys = [...identity.S]
+    const eventIds = new Set(deleteKeys)
+    const doomed = infos.filter((info) => info.classified.ok && info.classified.cur === key)
+    if (doomed.length > 1) removed.duplicates = doomed.length - 1
 
-    // 独写（dualWrite:false）的记录只在库里、JSONL 里没有：先问一次库。
-    // 不然库里把它删了、这里却按"已经没了"返回、墓碑不写——撤回必留墓碑的保证就破了（S4 复审抓到的）。
-    const storeJson = doomed.length ? '' : storeRecordJson(dir, tombIds)
-    if (!hash && storeJson) hash = crypto.createHash('sha256').update(storeJson, 'utf8').digest('hex')
+    // 代码审3-应改2：库里能事先看出来的归属冲突（索引和内容对不上、主键和内容 id 对不上、旧 id 被别的记录当主键），
+    // 在写墓碑之前就拒绝，一个字节都不动；真正删的时候再失败，墓碑照旧保留。
+    eraseStoreConflicts(dir, deleteKeys, { recordIds: [key], aliasIds: deleteKeys.filter((k) => k !== key) })
 
     const journal = []
-    let tombstoned = false
+    // 6) 墓碑先于任何删除落盘；有弱旧 id 的撤不了，所以 shared 总是空的。重撤不写第二条墓碑。
+    if (!retired) {
+      try {
+        tombstones.append(dir, { v: 1, id: key, ids: [...new Set([key, ...basis.own])], at, reason: String(reason).trim(), actor: actorText, hash, basis: { ...basis, shared: [] } })
+      } catch (error) {
+        throw coded('墓碑写失败：' + String(error && error.message ? error.message : error) + '。（tombstone write failed）', 'ERASE_TOMBSTONE_FAILED', { cause: error })
+      }
+    }
+    let completed = null
     try {
-      // 5) 先删事件、再删经历：万一进程在中间被杀，记录还在，重跑还能把墓碑补出来。
-      //    每一步写之前都把原文记进 journal；任何一步失败就整体放回去（墓碑写下之前）。
+      if (typeof internals.beforeDelete === 'function') internals.beforeDelete(dir, { id: key, identity, basis })
+      // 7) 先删事件、再删经历；每一步写之前都把原文记进 journal，失败就整体放回去（墓碑保留）。
       for (const file of events) {
         removed[shortName(file.name)] = rewriteTracked(dir, file.name, file.lines, (line) => !eventIdsOf(line.row, file.keys).some((x) => eventIds.has(x)), journal)
       }
       removed.records = rewriteTracked(dir, RECORDS, records.lines, (line) => {
-        const row = recordOf(line.row)
-        return !(row && analysed.target.has(String(row.id)))
+        const one = classifyRow(line.row)
+        return !(one.ok && one.cur === key)
       }, journal)
-
-      // 6) SQLite 副本：记录 + 事件一起删（seal 留），删完按擦除前是否对得上决定刷不刷 sources。
-      //    记录只按这条经历自己的当前 id 删（JSONL 里认出来的那几条；JSONL 里没有、只在库里的，就是调用方给的 id）；
-      //    它的旧 id 只用来删挂在上面的事件——库里要是有别的经历恰好拿这个旧 id 当主键，分不清，整次拒绝（第五轮复核实测）。
-      const recordIds = doomed.length ? [...new Set(doomed.map((info) => String(info.row.id)))] : [key]
-      const aliasIds = tombIds.filter((id) => !recordIds.includes(id))
-      const sq = eraseFromStore(dir, tombIds, { refreshSources: store.fresh, recordIds, aliasIds })
+      // 8) SQLite 副本：记录只按当前 id 删，S 里的旧 id 只用来删挂在上面的事件（seal 留）
+      const sq = eraseFromStore(dir, deleteKeys, { refreshSources: store.fresh, recordIds: [key], aliasIds: deleteKeys.filter((k) => k !== key) })
       if (sq.present) { removed.sqliteRecords = sq.records; removed.sqliteEvents = sq.events }
       removed.sqlite = Boolean(sq.present)
-
-      // 7) 记录一条都没找到（JSONL 与库都没有）：这次是"已经没了"（崩溃后重跑也走这里：顺手把残留事件清掉）
-      if (!doomed.length && !storeJson) {
-      // 记录行已经没了、但这次确实清掉了残留事件（崩溃后重跑会走这里）：
-      // 既然真的删了东西，就要在审计里留一条，否则事后查不到任何痕迹（验收抓到的）。
-      const cleaned = Number(removed.records || 0) + Number(removed.sqliteRecords || 0) + Number(removed.sqliteEvents || 0) +
-        EVENT_FILES.reduce((n, spec) => n + Number(removed[shortName(spec.name)] || 0), 0)
-      let auditFailed = false
-      if (cleaned > 0) {
-        try { audit.record(dir, { actor: actorText, action: 'erase', ids: [key], note: 'already-gone-cleanup' }) } catch { auditFailed = true }
-      }
-      // 以前撤回过（有墓碑）：这次确实什么都没删，如实说"已撤回"
-      return {
-        ok: true, id: key, alreadyGone: true,
-        at: oldMark ? oldMark.at : '', reason: oldMark ? oldMark.reason : '', actor: oldMark ? oldMark.actor : '',
-        hash: oldMark ? oldMark.hash : undefined,
-        tombstone: Boolean(oldMark), cleaned, auditFailed, removed
-      }
-    }
-
-      // 8) 墓碑：删除成功之后才写（墓碑不会早于删除出现，谎报"已撤回"）
-      //    ids 记下"这一条经历在库里用过的所有 id"（当前 id + 旧 id），体检核对封存事件时用
-      //    已经撤回过、这次是恢复备份带回来的记录：不再写第二条墓碑（同一条只留一份），
-      //    删完照旧算"已撤回"，审计里记一笔 erase-resurrected。
-      if (!oldMark) {
-        try {
-          tombstones.append(dir, { v: 1, id: key, ids: tombIds, at, reason: String(reason).trim(), actor: actorText, hash, ...(ambiguousIds.length ? { ambiguousIds } : {}) })
-        } catch (error) {
-          throw coded('墓碑写失败：' + String(error && error.message ? error.message : error) + '。（tombstone write failed）', 'ERASE_TOMBSTONE_FAILED', { cause: error })
-        }
-      }
-      tombstoned = true
-
-      // 9) 审计：只记 id 与动作，不记正文（reason 里有人的话，不往审计里抄）
-      try {
-        audit.record(dir, { actor: actorText, action: 'erase', ids: [key], note: oldMark ? 'erase-resurrected' : 'tombstone' })
-      } catch (error) {
-        throw coded('记录与墓碑都在，但审计追加失败：' + String(error && error.message ? error.message : error) + '。（audit write failed after erase）', 'ERASE_AUDIT_FAILED', { cause: error, erased: true })
-      }
-
-      return { ok: true, id: key, alreadyGone: false, at, hash, tombstone: true, resurrected: Boolean(oldMark), actor: actorText, reason: String(reason).trim(), removed }
+      completed = { ok: true, id: key, alreadyGone: false, at, hash, tombstone: true, resurrected: retired, actor: actorText, reason: String(reason).trim(), removed }
     } catch (error) {
-      // 墓碑还没写下 = 这次撤回不算数：把改过的文件按原样放回去（SQLite 的事务自己回滚；
-      // 万一删除已经在库里提交过，回滚后库会判为过期、读路径 fail closed，重新迁移即可）
-      if (!tombstoned) {
-        const failures = rollbackFiles(dir, journal)
-        if (failures.length) {
-          throw coded(String(error && error.message ? error.message : error) + '；回滚失败：' + failures.join('；') + '（文件可能只删了一半，先别对外说撤回了）。（rollback failed）', 'ERASE_ROLLBACK_FAILED', { cause: error, rollback: failures })
-        }
-        // 回滚干净了：宿主看到的应该是"这次没撤成"，而不是一个光秃秃的 EPERM
-        throw coded('擦除没有完成（改过的文件已按原样放回）：' + String(error && error.message ? error.message : error) + '。（erase aborted, files rolled back）', (error && error.code) || 'ERASE_FAILED', { cause: error })
+      // 删除失败时把已改文件放回去；墓碑一律保留，所以记录即使恢复也仍是 retired。
+      const failures = rollbackFiles(dir, journal)
+      if (failures.length) {
+        throw coded(String(error && error.message ? error.message : error) + '；回滚失败：' + failures.join('；'), 'ERASE_ROLLBACK_FAILED', { cause: error, rollback: failures })
       }
-      throw error
+      // 库事务已回滚、文件内容已恢复；只重签原子改名带来的新 dev/ino，避免假过期。
+      if (store.fresh) {
+        try { refreshStoreSources(dir) } catch { /* 原错误优先；若刷新失败，后续读取会按旧版本键保守拒读 */ }
+      }
+      throw coded('擦除没有完成（改过的文件已按原样放回，墓碑保留）：' + String(error && error.message ? error.message : error), (error && error.code) || 'ERASE_FAILED', { cause: error })
     }
-  }))
+    void storeJson
+
+    // 审计在删除回滚区之外：SQLite 已提交后审计失败，不能把 JSONL 放回去造成两端分裂。
+    try {
+      internals.auditRecord(dir, { actor: actorText, action: 'erase', ids: [key], note: retired ? 'erase-resurrected' : 'tombstone' })
+    } catch (error) {
+      throw coded('记录与墓碑都在，但审计追加失败：' + String(error && error.message ? error.message : error) + '。（audit write failed after erase）', 'ERASE_AUDIT_FAILED', { cause: error, erased: true })
+    }
+    return completed
+  }), { missing: gone })
 }
 
 function emptyRemoved() {
@@ -321,4 +293,4 @@ function emptyRemoved() {
 
 const shortName = (file) => file.replace(/-events\.jsonl$/, '')
 
-export const internals = { RECORDS, EVENT_FILES, EVENT_FILE_NAMES: EVENT_FILES.map((f) => f.name) }
+export const internals = { RECORDS, EVENT_FILES, EVENT_FILE_NAMES: EVENT_FILES.map((f) => f.name), beforeDelete: null, auditRecord: audit.record }

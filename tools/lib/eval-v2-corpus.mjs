@@ -47,7 +47,10 @@ export function buildCorpus(dir, corpus) {
   const file = path.join(memoryDir, 'self-experience.jsonl')
   fs.writeFileSync(file, corpus.experiences.map((e) => JSON.stringify(rowOf(e))).join('\n') + '\n', 'utf8')
   const applied = []
-  for (const o of corpus.operations) {
+  // ② 2.1 之后，封存了的经历不再接受写入。为了让库里最终内容和以前一致（只是写入顺序变了），
+  // 封存操作挪到最后，其余操作按原顺序先做；默认视图本来就看不到指向封存经历的联想，评测输入不变。
+  const ops = [...corpus.operations.filter((o) => o.op !== 'seal'), ...corpus.operations.filter((o) => o.op === 'seal')]
+  for (const o of ops) {
     let r = { ok: true }
     if (o.op === 'revise') r = exp.reviseExperience(memoryDir, { id: o.id, thought: o.thought, feeling: (o.feeling || []).join(',') })
     else if (o.op === 'unfinished') r = exp.setUnfinishedState(memoryDir, { id: o.id, choice: o.state, note: o.note || '' })

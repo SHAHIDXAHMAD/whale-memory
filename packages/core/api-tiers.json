@@ -81,6 +81,57 @@
     "./storage/sqlite-backend": "ops",
     "./serve": "ops"
   },
+  "functions": {
+    "$comment": "函数级覆盖；没列出的函数继承 exports 的模块层。原始日志读写、存储后端、doctor、admin 都是 ops，不能用于展示或拼提示词。",
+    "./self-experience": {
+      "badLines": "ops"
+    },
+    "./recall-events": {
+      "append": "ops", "appendRow": "ops", "buildRow": "ops", "countByExp": "ops", "countRows": "ops", "eventsFile": "ops", "isValid": "ops", "list": "ops", "readAll": "ops"
+    },
+    "./later-events": {
+      "append": "ops", "appendRow": "ops", "buildRow": "ops", "eventsFile": "ops", "groupByExp": "ops", "groupRows": "ops", "isValid": "ops", "list": "ops", "readAll": "ops"
+    },
+    "./unfinished-events": {
+      "append": "ops", "countByExp": "ops", "decide": "ops", "eventsFile": "ops", "isValid": "ops", "latestByExp": "ops", "latestRows": "ops", "readAll": "ops"
+    },
+    "./seal-events": {
+      "appendRow": "ops", "buildRow": "ops", "decide": "ops", "eventsFile": "ops", "isValid": "ops", "lastActions": "ops", "lastActionsByExp": "ops", "readAll": "ops", "sealedByExp": "ops", "sealedFrom": "ops", "validId": "ops"
+    },
+    "./link-events": {
+      "eventsFile": "ops", "isValid": "ops", "link": "ops", "linksByExp": "ops", "linksRows": "ops", "readAll": "ops"
+    },
+    "./chapter-events": {
+      "chapterRows": "ops", "chapters": "ops", "chaptersOn": "ops", "close": "ops", "eventsFile": "ops", "isValid": "ops", "open": "ops", "readAll": "ops", "rename": "ops"
+    },
+    "./unsaid": {
+      "badLines": "ops", "eventsFile": "ops"
+    },
+    "./imagined": {
+      "badLines": "ops", "drawerBytes": "ops", "eventsFile": "ops", "indexFile": "ops"
+    },
+    "./archive": {
+      "collectFiles": "ops", "importJournalPath": "ops", "recoverImport": "ops", "safeJoin": "ops", "verifyArchive": "ops"
+    },
+    "./ops/doctor": {
+      "classifyEntry": "ops", "classifyName": "ops", "inventory": "ops", "main": "ops", "renderReport": "ops", "runDoctor": "ops"
+    },
+    "./ops/backup": {
+      "backup": "ops", "main": "ops"
+    },
+    "./ops/restore-check": {
+      "main": "ops", "restoreCheck": "ops"
+    },
+    "./storage/backend": {
+      "dumpRecords": "ops", "openBackend": "ops"
+    },
+    "./storage/file-backend": {
+      "FileBackend": "ops"
+    },
+    "./storage/sqlite-backend": {
+      "SqliteBackend": "ops"
+    }
+  },
   "index": {
     "actionSource": "experimental",
     "activeMemory": "experimental",

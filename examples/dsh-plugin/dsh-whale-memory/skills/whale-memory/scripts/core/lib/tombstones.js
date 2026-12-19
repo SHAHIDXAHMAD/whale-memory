@@ -19,24 +19,15 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createLog } from './event-log.js'
+import { classifyTombstone } from './identity.js'
 
 const FILE = 'tombstones.jsonl'
-const HASH = /^[0-9a-f]{64}$/
 
 export const eventsFile = (memDir) => path.join(memDir, FILE)
 
 // 一行算不算合格的墓碑。文件和将来的其它容器用同一条判据
 export function isValid(r) {
-  return Boolean(
-    r &&
-    r.v === 1 &&
-    typeof r.id === 'string' && r.id.trim() &&
-    typeof r.at === 'string' && Number.isFinite(Date.parse(r.at)) &&
-    typeof r.reason === 'string' &&
-    typeof r.actor === 'string' && r.actor.trim() &&
-    typeof r.hash === 'string' && HASH.test(r.hash) &&
-    (r.ids === undefined || (Array.isArray(r.ids) && r.ids.every((id) => typeof id === 'string' && id.trim())))
-  )
+  return classifyTombstone(r).ok
 }
 
 const log = createLog(FILE, { valid: isValid })

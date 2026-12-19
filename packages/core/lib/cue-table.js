@@ -10,6 +10,7 @@
 //
 // 默认关：不传线索表时 `surface()` 的老路径一个字节没改；这个模块纯函数、不读盘不联网。
 import { contentUnits } from './query-match.js'
+import { dropMarked } from './visibility.js'
 
 export const CUE_VERSION = 1
 export const CUE_PER_RECORD = 8
@@ -40,7 +41,7 @@ function unitsOf(text) {
  * - 坏记录（没有 id / 没有正文）直接跳过，不猜。
  */
 export function buildCueTable(rows, { perRecord = CUE_PER_RECORD, maxDf = CUE_MAX_DF, minLen = CUE_MIN_LEN } = {}) {
-  const visible = (Array.isArray(rows) ? rows : []).filter((r) => r && r.id && !r.sealed && r.then && String(r.then.text || '').trim())
+  const visible = dropMarked(rows).filter((r) => r && r.id && r.then && String(r.then.text || '').trim())
   const df = new Map()
   const perRow = visible.map((row) => {
     const text = [row.then.text, row.then.thought, row.then.quote && row.then.quote.text].filter(Boolean).join(' ')

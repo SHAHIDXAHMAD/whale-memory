@@ -106,7 +106,8 @@ test('恢复"擦除之前"的备份：撤回记录与审计不能被抹掉', (t)
   assert.equal(check.ok, true, '没有复活记录，体检应当全绿：' + JSON.stringify(check))
 })
 
-test('记录行已不在、但清掉了残留事件：审计要留一条', (t) => {
+// 统一身份 ① fix2 保守规则（brief-fix2-conservative）：不再顺手清孤儿事件：记录行和墓碑都没有时回「没有这条」，零改动、不记审计
+test('记录行已不在、也没有墓碑：回「没有这条」，残留事件原样留着，不清孤儿', (t) => {
   const dir = NEW(t)
   const a = exp.addExperience(dir, { text: '崩溃后重跑的那一条' })
   laterEvents.append(dir, { id: a.id, thought: '残留后记' })
@@ -118,14 +119,15 @@ test('记录行已不在、但清掉了残留事件：审计要留一条', (t) =
   const res = eraseExperience(dir, { id: a.id, reason: '补删残留', actor: 'self' })
   assert.equal(res.alreadyGone, true)
   assert.equal(res.tombstone, false)
-  assert.ok(Number(res.removed.later) >= 1, '残留后记被清掉了')
-  assert.equal(linesOf(dir, 'later-events.jsonl').length, 0)
+  assert.equal(Number(res.removed.later), 0, '残留后记不清')
+  assert.equal(linesOf(dir, 'later-events.jsonl').length, 1)
 
   const notes = audit.read(dir, { action: 'erase' })
-  assert.ok(notes.some((row) => String(row.note || '') === 'already-gone-cleanup'), '清掉残留也要留审计')
+  assert.equal(notes.length, 0, '什么都没删，不记审计')
 })
 
-test('共用旧 id：擦掉其中一条时，墓碑记下这个旧 id', (t) => {
+// 统一身份 ① fix2 保守规则（brief-fix2-conservative）：有共用旧 id 的经历不撤，拒绝、零改动，要人工处理
+test('共用旧 id：擦掉其中一条时拒绝（ERASE_SHARED_ALIAS），不写墓碑、不删行', (t) => {
   const dir = NEW(t)
   const at = '2020-01-01T10:00:00.000Z'
   // 两条 0.10 之前的记录，同一分钟 → 认领出同一个旧 id
@@ -138,15 +140,15 @@ test('共用旧 id：擦掉其中一条时，墓碑记下这个旧 id', (t) => {
   // loadAll 遇到共用旧 id 会把 formerId 清掉（对不上就不归任何人），所以这里按规则自己算一遍
   const former = 'exp_legacy_' + at.replace(/\D/g, '').slice(0, 12)
 
-  const res = eraseExperience(dir, { id: rows[0].id, reason: '只撤甲', actor: 'self' })
-  const mark = tombstones.readAll(dir).rows.find((r) => r.id === rows[0].id)
-  assert.ok(mark, '墓碑写下了')
-  assert.ok(Array.isArray(mark.ambiguousIds) && mark.ambiguousIds.includes(former), '墓碑要记下共用的旧 id：' + JSON.stringify(mark.ambiguousIds))
-  assert.equal(res.removed.records, 1)
-  assert.equal(exp.loadAll(dir).length, 1, '乙还在')
+  void former
+  const before = fs.readFileSync(path.join(dir, 'self-experience.jsonl'), 'utf8')
+  assert.throws(() => eraseExperience(dir, { id: rows[0].id, reason: '只撤甲', actor: 'self' }), (e) => e.code === 'ERASE_SHARED_ALIAS')
+  assert.equal(tombstones.readAll(dir).rows.length, 0, '没写墓碑')
+  assert.equal(fs.readFileSync(path.join(dir, 'self-experience.jsonl'), 'utf8'), before, '一行都没删')
 })
 
-test('共用旧 id：擦掉甲之后，写给甲的旧后记不会挂到乙名下（读路径）', (t) => {
+// 统一身份 ① fix2 保守规则（brief-fix2-conservative）：甲撤不了（有共用旧 id）；读路径上旧后记仍不挂到任何一条名下
+test('共用旧 id：撤回甲被拒绝，写给甲的旧后记不挂到乙名下（读路径）', (t) => {
   const dir = NEW(t)
   const at = '2020-01-01T10:00:00.000Z'
   fs.writeFileSync(path.join(dir, 'self-experience.jsonl'),
@@ -160,17 +162,17 @@ test('共用旧 id：擦掉甲之后，写给甲的旧后记不会挂到乙名�
   // 擦除前：两条共用旧 id，谁都认领不了 → 后记两边都不显示（对不上）
   assert.deepEqual(rows.map((r) => r.later.length), [0, 0])
 
-  eraseExperience(dir, { id: rows[0].id, reason: '只撤甲', actor: 'self' })
+  assert.throws(() => eraseExperience(dir, { id: rows[0].id, reason: '只撤甲', actor: 'self' }), (e) => e.code === 'ERASE_SHARED_ALIAS')
 
   const left = exp.loadAll(dir)
-  assert.equal(left.length, 1, '乙还在')
-  assert.deepEqual(left[0].later, [], '写给甲的旧后记不该挂到乙名下')
+  assert.equal(left.length, 2, '甲乙都还在')
+  assert.deepEqual(left.map((r) => r.later), [[], []], '写给甲的旧后记不挂到任何一条名下')
   assert.equal(JSON.stringify(left).includes('GAMMA'), false)
   // 事件本身还在盘上（旧 id 上的东西不归乙，也不该被乙的撤回带走）
   assert.equal(fs.readFileSync(path.join(dir, 'later-events.jsonl'), 'utf8').includes('GAMMA'), true)
 })
 
-test('已经撤回过、又被带回来的记录，还能再撤掉（不能返回"已撤回"却不删）', (t) => {
+test('已经撤回过、又被带回来的记录，还能再撤掉（不能返回"已撤回"却不删）', async (t) => {
   const dir = NEW(t)
   const a = exp.addExperience(dir, { text: '会被带回来的一条BETA' })
   const raw = fs.readFileSync(path.join(dir, 'self-experience.jsonl'), 'utf8')
@@ -180,12 +182,19 @@ test('已经撤回过、又被带回来的记录，还能再撤掉（不能返�
 
   // 模拟一份"擦除之前"的备份被手工恢复（不走 import，那条路现在会剔掉撤回记录）
   fs.writeFileSync(path.join(dir, 'self-experience.jsonl'), raw, 'utf8')
-  assert.equal(exp.loadAll(dir).length, 1, '记录确实被带回来了')
+  assert.equal(exp.loadAll(dir, { includeSealed: true, reason: 'test:resurrected' }).length, 1, '记录确实被带回来了，全量可见但默认仍 retired')
+  // 代码审1 建议：默认视图看不见，全量视图带 retired: true；先预热分页缓存，再重撤
+  assert.equal(exp.loadAll(dir).length, 0, '默认视图看不见复活的 retired 行')
+  assert.equal(exp.loadAll(dir, { includeSealed: true, reason: 'test:resurrected' })[0].retired, true, '全量视图带 retired: true')
+  const warm = await exp.page(dir, { limit: 5 })
+  assert.deepEqual(warm.rows, [], '预热分页：默认也看不见')
+  assert.equal((await exp.page(dir, { limit: 5, includeSealed: true, reason: 'test:resurrected' })).rows[0].retired, true)
 
   const again = eraseExperience(dir, { id: a.id, reason: '再撤一次', actor: 'self' })
   assert.equal(again.resurrected, true, '这次是复活后重撤')
   assert.equal(again.alreadyGone, false, '不能谎报已撤回')
   assert.equal(exp.loadAll(dir).length, 0, '记录必须真的没了')
+  assert.deepEqual((await exp.page(dir, { limit: 5, includeSealed: true, reason: 'test:resurrected' })).rows, [], '预热过的分页在重撤后全量也没有这条')
   assert.equal(fs.readFileSync(path.join(dir, 'self-experience.jsonl'), 'utf8').includes('BETA'), false)
   assert.equal(tombstones.readAll(dir).rows.length, 1, '墓碑仍只有一份')
   const notes = audit.read(dir, { action: 'erase' }).map((r) => String(r.note || ''))

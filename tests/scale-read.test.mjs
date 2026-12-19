@@ -273,13 +273,16 @@ test('多字节字符横跨 64KB 块边界也读得对（按字节切行，不�
 
 // ---------------------------------------------------------------- 并发改动
 
-test('遍历期间文件被追加：抛 EXPERIENCE_CHANGED，不静默少返一条', async (t) => {
+test('遍历期间文件被追加：同一 ino 变长不算变化，只交建立快照时已有的行', async (t) => {
   const dir = richDir(t)
+  const before = exp.loadAll(dir)
   const it = exp.iterate(dir)[Symbol.asyncIterator]()
   const first = await it.next()
   assert.ok(first.done === false, '第一遍索引建完之后应当能给出第一条')
   append(dir, FILE, rec('exp_late', '她刚写下的一条', '2026-11-25T09:00:00.000Z'))
-  await assert.rejects(async () => { for (;;) { const r = await it.next(); if (r.done) break } }, (e) => e.code === 'EXPERIENCE_CHANGED')
+  const rest = []
+  for (;;) { const r = await it.next(); if (r.done) break; rest.push(r.value) }
+  assert.deepEqual([first.value, ...rest], before, '追加不触发重算，也不混进这次快照')
 })
 
 // ---------------------------------------------------------------- sqlite 后端

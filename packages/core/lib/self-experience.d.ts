@@ -65,9 +65,9 @@ export interface Experience {
   }
   /**
    * 事后联想（0.14 起）：她亲手连起来的另一件事，两头都能看到。
-   * 全量视图里另一头封存着时只给 { id, day, sealed: true, linkDay }，没有 reason / text（默认视图里这种项整条去掉）
+   * 全量视图里另一头封存着时只给 { id, sealed: true }，没有 day / linkDay / reason / text（默认视图里这种项整条去掉）
    */
-  links?: Array<(ExperienceBrief & { reason: string; linkDay: string; sealed?: undefined }) | { id: string; day: string; sealed: true; linkDay: string }>
+  links?: Array<(ExperienceBrief & { reason: string; linkDay: string; sealed?: undefined }) | { id: string; sealed: true }>
   /** 这一天落在她起过名字的哪段日子里（0.14 起） */
   chapters?: Array<{ id: string; name: string }>
   recalls?: number
@@ -141,10 +141,8 @@ export function badLines(dir: string): number
 
 /** 写路径的后端选项（S4 起；不传 = 原来那条 file 路径，零行为变化） */
 export interface WriteOptions {
-  /** 写哪个容器：file（默认）或 sqlite（要求已迁移，否则抛 STORAGE_NOT_MIGRATED） */
+  /** 写哪个容器：file（默认）或 sqlite（要求已迁移，否则抛 STORAGE_NOT_MIGRATED）。两个容器都会写，JSONL 为准。 */
   backend?: StorageBackendName
-  /** sqlite 下要不要同时写 JSONL（默认 true）。false = 只写库，JSONL 一个字节不动 */
-  dualWrite?: boolean
 }
 
 export function addExperience(dir: string, opts: {
@@ -161,7 +159,7 @@ export function addExperience(dir: string, opts: {
   source?: string
   /** 出处：数组，或逗号分隔的字符串；引用不存在的经历会抛错，整条不写 */
   refs?: string[] | string
-}, writeOpts?: WriteOptions): Experience
+}, writeOpts?: WriteOptions): Experience & { /** JSONL 已写成、库没写上（③ 3.1） */ storeStale?: true }
 
 /** 最近记过的相近一条（只给没封存的；正文只给开头一段） */
 export interface SimilarRecent {
@@ -191,15 +189,16 @@ export interface SimilarCheckOptions {
  */
 export function addExperienceChecked(dir: string, opts: Parameters<typeof addExperience>[1],
   checkOpts?: WriteOptions & { confirm?: boolean; similar?: SimilarCheckOptions | false; now?: Date }
-): { written: true; row: Experience } | { written: false; similar: SimilarRecent }
+): { written: true; row: Experience; storeStale?: true } | { written: false; similar: SimilarRecent }
 
-export function reviseExperience(dir: string, opts: { id: string; thought: string; reason?: string; feeling?: string[] | string }, writeOpts?: WriteOptions): {
-  ok: boolean
-  id?: string
-  at?: string
-  feeling?: string[]
-  error?: string
-}
+/** 业务写失败的统一形状（统一身份 ② 2.2）：一律带 code；error 只回显调用方给的值 */
+export interface WriteFail { ok: false; code: string; error: string }
+
+/** storeStale：JSONL 已经写成、库没写上（③ 3.1），这一笔照样算生效 */
+export function reviseExperience(dir: string, opts: { id: string; thought: string; reason?: string; feeling?: string[] | string }, writeOpts?: WriteOptions):
+  | { ok: true; id: string; at: string; feeling?: string[]; storeStale?: undefined }
+  | { ok: true; storeStale: true }
+  | WriteFail
 
 /** opts.query：把这次想起用的查询一起记下来（默认空串） */
 export function markRecalled(dir: string, id: string, opts?: WriteOptions & { query?: string }): boolean
@@ -221,10 +220,8 @@ export function recall(dir: string, query: string, opts?: {
   reason?: string
   /** strict 用哪套门槛：cover（默认，0.17 起）或 legacy（0.16 及以前，结果逐条一致） */
   gate?: 'cover' | 'legacy'
-  /** 读哪个容器（默认 file）。S4 起 mark=true 在 sqlite 下也能用（写路径已接上） */
+  /** 读哪个容器（默认 file）。mark=true 时同一笔先写 JSONL，再写库。 */
   backend?: StorageBackendName
-  /** sqlite 下记「想起」时要不要同时写 JSONL（默认 true） */
-  dualWrite?: boolean
   /** 匹配/排序方式：literal（默认，0.23.0 及以前的行为不变；null/undefined 也按 literal）或 hybrid（BM25 + 字符 n-gram + 小同义词表，实验性）。
    * verified 为实验模式，仅查未封存的原文，不能与 graphExpand 或 includeSealed 同用。
    * hybrid 和 verified 下 mode / minOverlap / minRatio / gate 都不参与，空查询返回空。 */
@@ -237,25 +234,22 @@ export function recall(dir: string, query: string, opts?: {
 }): Experience[]
 
 /** 事后联想：两条都必须存在、必须写理由；同一对（不分方向）只连一次 */
-export function linkExperiences(dir: string, opts: { from: string; to: string; reason: string }): {
-  ok: boolean
-  from?: string
-  to?: string
-  noop?: boolean
-  at?: string
-  error?: string
-}
+export function linkExperiences(dir: string, opts: { from: string; to: string; reason: string }):
+  | { ok: true; noop: false; from: string; to: string; at: string }
+  | { ok: true; noop: true }
+  | WriteFail
 
 /** 封存 / 解封：不删除任何东西；重复同一个动作是 noop */
 export function setSealed(dir: string, opts: { id: string; sealed?: boolean; note?: string; dryRun?: boolean }, writeOpts?: WriteOptions): {
-  ok: boolean
+  ok: true
   dryRun?: true
+  /** 管理操作例外（① 1.9）：可以带解析出的当前 id */
   id?: string
   sealed?: boolean
   at?: string
   noop?: boolean
-  error?: string
-}
+  storeStale?: true
+} | WriteFail
 
 /** lang：'zh'（默认）或 'en'，只换标签，她写下的内容原样 */
 /** 传进来的条目带 sealed 标记时默认返回空串；includeSealed: true 才渲染（读的那一步已经写过 reason） */
@@ -276,7 +270,10 @@ export function pendingLegacyEvents(dir: string, opts?: { includeSealed?: boolea
 export function setUnfinishedState(
   dir: string,
   opts: { id: string; choice: 'done' | 'shelved' | 'reopen'; note?: string }
-): { ok: boolean; id?: string; at?: string; choice?: string; noop?: boolean; error?: string }
+):
+  | { ok: true; noop: false; id: string; at: string; choice: string }
+  | { ok: true; noop: true; choice: string }
+  | WriteFail
 
 export interface RecallContextItem {
   id: string

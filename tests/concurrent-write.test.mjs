@@ -63,9 +63,11 @@ for (let i = 0; i < Number(rounds); i += 1) {
     ids.push(row.id)
     const rev = reviseExperience(dir, { id: row.id, thought: tag + ' 后记 ' + i })
     if (!rev.ok) failures.push('later: ' + rev.error)
+    // 统一身份 ②（2.1 v2.1）：markRecalled 在锁里解析身份，封存后的经历按「找不到」拒绝。
+    // 所以想起放在封存之前；四类写照样交错、照样各走一把目录写锁。
+    if (!markRecalled(dir, row.id, { query: tag + ' 想起 ' + i })) failures.push('recall failed')
     const seal = setSealed(dir, { id: row.id, sealed: true })
     if (!seal.ok) failures.push('seal: ' + seal.error)
-    if (!markRecalled(dir, row.id, { query: tag + ' 想起 ' + i })) failures.push('recall failed')
   } catch (error) {
     failures.push('throw: ' + String(error && error.message ? error.message : error))
   }

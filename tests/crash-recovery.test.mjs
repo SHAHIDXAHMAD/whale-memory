@@ -101,10 +101,11 @@ function writeMemory(dir) {
   const a = addExperience(dir, { text: '在海边捡到一只小海螺，壳是粉色的', feeling: ['平静'], unfinished: '还没查它叫什么' })
   const b = addExperience(dir, { text: '把小海螺放在了窗台上，太阳一照亮亮的', refs: [a.id] })
   assert.equal(reviseExperience(dir, { id: a.id, thought: '后来查到了，是一种小海螺', feeling: ['高兴'] }).ok, true)
-  assert.equal(setSealed(dir, { id: b.id, sealed: true, note: '这件事先不想被提起' }).ok, true)
   assert.equal(markRecalled(dir, a.id), true)
   assert.equal(setUnfinishedState(dir, { id: a.id, choice: 'done', note: '查到了' }).ok, true)
   assert.equal(linkExperiences(dir, { from: a.id, to: b.id, reason: '同一件事' }).ok, true)
+  // 统一身份 ② 2.1：封存了的经历，联想等业务写按「找不到」拒绝，所以 b 的封存放在联想之后；六类事件照样齐
+  assert.equal(setSealed(dir, { id: b.id, sealed: true, note: '这件事先不想被提起' }).ok, true)
   chapterEvents.open(dir, { name: '海边的那些天', from: '2026-11-01' })
   // 自己验一下夹具：两条记录都要能读出来（不然下面的"逐条相等"说明不了什么）
   assert.deepEqual(loadAll(dir, { includeSealed: true, reason: 'test:fixture-check' }).map((r) => r.id), [a.id, b.id])
@@ -299,10 +300,9 @@ sq('sqlite：transaction 中途被 SIGKILL——已提交的整组在、没提�
   assert.deepEqual((await backend.events('recall')).map((r) => r.id), ['drill_a1'])
   assert.deepEqual((await backend.events('seal')), [], '第二组的封存事件不许落盘')
 
-  // 读路径：loadAll 不许抛，读出来的和库里一致
-  const afterCrash = loadAll(memDir, { backend: 'sqlite' })
-  assert.deepEqual(afterCrash.map((r) => r.id), ids, 'loadAll 在崩溃后应当照常读出库里那两条')
-  assert.equal(afterCrash[0].later.length, 1, '第一组的后记要能读到')
+  // openBackend 是原始运维写入：它会在同事务里作废 sources，默认 sqlite 展示读取必须拒绝。
+  assert.throws(() => loadAll(memDir, { backend: 'sqlite' }), (e) => e.code === 'STORAGE_STALE')
+  assert.deepEqual(ids, ['drill_a1', 'drill_a2'])
 
   // 还能接着写，而且写进去的关库再开还在
   await backend.append({ id: 'drill_after', at: at('2026-11-22T01:00:00Z'), day: '2026-11-22', then: { text: '崩溃之后接着写' } })
@@ -311,7 +311,7 @@ sq('sqlite：transaction 中途被 SIGKILL——已提交的整组在、没提�
   const reopened = await openBackend({ kind: 'sqlite', dir: memDir })
   assert.deepEqual((await reopened.all()).map((r) => r.id), ['drill_a1', 'drill_a2', 'drill_after'])
   await reopened.close()
-  assert.deepEqual(loadAll(memDir, { backend: 'sqlite' }).map((r) => r.id), ['drill_a1', 'drill_a2', 'drill_after'])
+  assert.throws(() => loadAll(memDir, { backend: 'sqlite' }), (e) => e.code === 'STORAGE_STALE')
 })
 
 sq('对照：同一个子进程不被打断时 5 条全写进去（上面那条的"空"是被杀造成的，不是脚本没写）', async (t) => {
@@ -330,7 +330,7 @@ sq('对照：同一个子进程不被打断时 5 条全写进去（上面那条�
     '不被打断时两组都该提交，5 条一条不少')
   assert.deepEqual((await backend.events('seal')).map((r) => r.id), ['drill_b1'])
   await backend.close()
-  assert.equal(loadAll(memDir, { backend: 'sqlite', includeSealed: true, reason: 'test:crash-integrity' }).length, 5)
+  assert.throws(() => loadAll(memDir, { backend: 'sqlite', includeSealed: true, reason: 'test:crash-integrity' }), (e) => e.code === 'STORAGE_STALE')
 })
 
 // ---------------------------------------------------------------- 演练 2：迁移中途被杀

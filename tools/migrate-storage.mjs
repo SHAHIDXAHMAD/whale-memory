@@ -21,7 +21,7 @@ import path from 'node:path'
 import { FileBackend } from '../packages/core/lib/storage/file-backend.js'
 import {
   DB_FILE, RECORDS_FILE, EVENT_KINDS, KIND_NAMES,
-  sqliteAvailable, openDatabaseFile, insertRecord, insertEvent, writeSources, sourceSizes, readSnapshot
+  sqliteAvailable, openDatabaseFile, insertRecord, insertEvent, writeSources, sourceVersions, readSnapshot
 } from '../packages/core/lib/sqlite-store.js'
 import * as laterEvents from '../packages/core/lib/later-events.js'
 import * as sealEvents from '../packages/core/lib/seal-events.js'
@@ -94,7 +94,7 @@ try {
   try {
     for (const row of source.records) insertRecord(db, row)
     for (const kind of KIND_NAMES) for (const row of source.events[kind]) insertEvent(db, kind, row)
-    writeSources(db, source.sizes)
+    writeSources(db, source.versions)
     if (process.env.WM_MIGRATE_FAIL_AFTER_INSERT === '1') throw new Error('（测试注入）写完、提交前失败')
     db.exec('COMMIT')
   } catch (error) {
@@ -137,7 +137,7 @@ try {
 // ------------------------------------------------------------------
 
 async function readSource(memDir) {
-  const before = sourceSizes(memDir)
+  const before = sourceVersions(memDir)
   const records = await new FileBackend(memDir).all() // 坏行直接抛
   const missingId = records.filter((r) => !r || typeof r.id !== 'string' || !r.id).length
   if (missingId) throw new Error('有 ' + missingId + ' 条旧格式记录没有 id（0.10 之前写的）。SQLite 容器按 id 存，这一版不搬没有 id 的记录；先留在 file 后端。')
@@ -152,10 +152,10 @@ async function readSource(memDir) {
     if (bad) throw new Error(EVENT_KINDS[kind].file + ' 有 ' + bad + ' 行坏行或不合格行。迁过去会把"状态不确定"变成"确定"，先备份再修复。')
     events[kind] = rows
   }
-  const after = sourceSizes(memDir)
+  const after = sourceVersions(memDir)
   const moved = Object.keys(before).filter((name) => before[name] !== after[name])
   if (moved.length) throw new Error('读的过程中这些文件变了：' + moved.join('、') + '。迁移要求没有别的进程在写，停掉宿主再来。')
-  return { records, events, sizes: before }
+  return { records, events, versions: before }
 }
 
 // 用 loadAll 同一条读路径（readSnapshot）读回来，逐条对拍
