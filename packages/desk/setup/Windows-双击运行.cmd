@@ -1,12 +1,13 @@
 @echo off
 chcp 65001 >nul
-setlocal
+setlocal DisableDelayedExpansion
 where node >nul 2>nul
 if errorlevel 1 goto nonode
 node "%~dp0setup.mjs" %*
+set "RC=%ERRORLEVEL%"
 echo.
 pause
-exit /b
+exit /b %RC%
 
 :nonode
 echo.
