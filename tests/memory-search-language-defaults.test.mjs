@@ -6,14 +6,15 @@ import { searchMemory } from '../packages/core/lib/memory-search.js'
 import { searchRows } from '../packages/core/lib/search-core.js'
 import { COMMON, iso, rec, tmp, writeStore } from './_memory-search-helpers.mjs'
 
+const N1 = 'These records were found by wording and are listed by time. They are the only evidence: if the question asks for a fact, name, number, or event that the records neither state nor let you work out from what they state, say the records do not contain it rather than assuming zero or guessing. You may summarize, compare, count, calculate, and combine what the records state.'
 const ALL = () => true
 const store = (t, rows) => writeStore(tmp(t), { exp: rows })
 const direct = (rows, query, maxChars, packing = 'top1whole') => searchRows(rows, query, {
-  packing, maxChars, limit: 10, lang: 'en', noteVariant: 'A'
+  packing, maxChars, limit: 10, lang: 'en', noteVariant: 'N1'
 })
 const shown = (result, episode) => result.items.find(item => item.episode === episode)?.records.map(record => record.id) ?? []
 
-test('英文默认：完整结果等于 top1whole + 32000 + limit 10 + noteVariant A', (t) => {
+test('英文默认：完整结果等于 top1whole + 32000 + limit 10 + noteVariant N1', (t) => {
   const rows = Array.from({ length: 12 }, (_, i) => rec('en' + i, 'lighthouse note ' + i, {
     min: i, then: { state: { at: iso(i), episode: 'english-' + i } }
   }))
@@ -22,6 +23,13 @@ test('英文默认：完整结果等于 top1whole + 32000 + limit 10 + noteVaria
   assert.deepStrictEqual(got, direct(rows, 'lighthouse', 32000))
   assert.equal(got.items.length, 10)
   assert.match(got.text, /^The following are original records/)
+  assert.ok(got.text.endsWith('\n\n' + N1))
+})
+
+test('N1 仅限英文，显式中文和默认中文均拒绝', () => {
+  for (const options of [{ lang: 'zh', noteVariant: 'N1' }, { noteVariant: 'N1' }]) {
+    assert.throws(() => searchRows([], COMMON, options), { code: 'SEARCH_ARG_INVALID' })
+  }
 })
 
 test('英文默认：夹具能区分 top1whole 和 v2，searchMemory 实际走 top1whole', (t) => {
@@ -64,7 +72,8 @@ test('覆盖默认：显式 maxChars 照旧生效，null 不限', (t) => {
   const unlimited = searchMemory(dir, 'lighthouse', { allows: ALL, lang: 'en', maxChars: null })
   const capped = searchMemory(dir, 'lighthouse', { allows: ALL, lang: 'en', maxChars: 64000 })
   assert.deepStrictEqual(limited, direct(rows, 'lighthouse', 2000))
-  assert.equal([...limited.text].length, 2000)
+  assert.ok(limited.text.endsWith('\n\n' + N1))
+  assert.equal([...limited.text].length, 2000, '预算包含完整的 N1 说明')
   assert.deepStrictEqual(unlimited, direct(rows, 'lighthouse', null))
   assert.equal(unlimited.status, 'ok')
   assert.ok(unlimited.text.includes('UNLIMITED-TAIL'))
@@ -138,6 +147,7 @@ test('中文默认：完整返回与改前生成的固定期望逐字节相同',
   }
   const got = searchMemory(dir, COMMON, { allows: ALL })
   assert.deepStrictEqual(got, expected)
+  assert.equal(JSON.stringify(searchMemory(dir, COMMON, { allows: ALL, lang: 'zh' })), JSON.stringify(expected))
   assert.equal(JSON.stringify(got), JSON.stringify(expected), '序列化结果逐字节相同')
 })
 

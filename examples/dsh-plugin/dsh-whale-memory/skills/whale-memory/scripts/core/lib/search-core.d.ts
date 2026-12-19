@@ -88,7 +88,8 @@ export function rankAll(rows: any[], query: string): RankAllResult
 export function searchRows(rows: any[], query: string, options?: {
   limit?: number
   maxChars?: number | null
-  lang?: 'zh' | 'en'
-  noteVariant?: 'A' | 'B'
   packing?: 'v2' | 'top1whole'
-}): SearchRowsResult
+} & (
+  | { lang?: 'zh' | 'en', noteVariant?: 'A' | 'B' }
+  | { lang: 'en', noteVariant: 'N1' }
+)): SearchRowsResult

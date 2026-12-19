@@ -23,7 +23,8 @@ const NOTES = {
   },
   en: {
     A: 'These records were found by wording and are listed by time.',
-    B: "These records were found by wording and are listed by time. They may not contain the answer. Use only what they say; if none of them says it, say you don't know."
+    B: "These records were found by wording and are listed by time. They may not contain the answer. Use only what they say; if none of them says it, say you don't know.",
+    N1: 'These records were found by wording and are listed by time. They are the only evidence: if the question asks for a fact, name, number, or event that the records neither state nor let you work out from what they state, say the records do not contain it rather than assuming zero or guessing. You may summarize, compare, count, calculate, and combine what the records state.'
   }
 }
 // 原文复制自 packages/core/bin/whale-memory-mcp.mjs 的 EMPTY_RECALL_NOTE；MCP 文件不改。
@@ -571,7 +572,7 @@ function validateSearchArguments(rows, query, options) {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 20) throw invalidArgument()
   if (maxChars !== null && (!Number.isSafeInteger(maxChars) || maxChars < 2000)) throw invalidArgument()
   if (lang !== 'zh' && lang !== 'en') throw invalidArgument()
-  if (noteVariant !== 'A' && noteVariant !== 'B') throw invalidArgument()
+  if (noteVariant !== 'A' && noteVariant !== 'B' && !(lang === 'en' && noteVariant === 'N1')) throw invalidArgument()
   if (packing !== 'v2' && packing !== 'top1whole') throw invalidArgument()
   return { limit, maxChars, lang, noteVariant, packing }
 }

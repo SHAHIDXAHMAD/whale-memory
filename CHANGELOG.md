@@ -17,6 +17,10 @@
 - 依据：英文 LongMemEval 开发集上，新默认比原默认（16000 字）多答对 18 题（共 252 题）；按题重抽样，95% 区间 [9, 26.5]。这是开发集上的数，还没在留出的题上确认。
 - 代价：英文默认交出的材料约翻倍，约 8000 token。中文不变，等中文端到端评测。
 
+### Changed
+
+- The closing note in English `memory_search` results now makes clear that the records are the only evidence. If a fact cannot be found or inferred from the records, the reader should say the records do not contain it. Chinese results are unchanged.
+
 ## [0.43.1] - 2026-12-19
 
 ### Changed — `memory_search` 装填改成增量计算，MCP 的 `maxChars` 上限放回 64000

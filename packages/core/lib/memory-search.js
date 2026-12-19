@@ -144,7 +144,11 @@ export function searchMemory(dir, query, options = {}) {
     throw searchError('SEARCH_STORE_UNREADABLE')
   }
   try {
-    return searchRows(rows.map(projectRow), query, { limit: args.limit, maxChars: args.maxChars, lang: args.lang, noteVariant: 'A', ...(args.lang === 'en' ? { packing: 'top1whole' } : {}) })
+    const { limit, maxChars, lang } = args
+    return searchRows(rows.map(projectRow), query, {
+      limit, maxChars, lang,
+      ...(lang === 'en' ? { noteVariant: 'N1', packing: 'top1whole' } : { noteVariant: 'A' })
+    })
   } catch {
     throw searchError('SEARCH_INTERNAL')
   }
