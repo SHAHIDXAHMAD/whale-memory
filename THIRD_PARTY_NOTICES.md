@@ -105,6 +105,15 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## 只参考公开算法说明，没有取代码
+
+### Snowball English（Porter2）
+
+- 来源：Snowball 项目公开的 English stemmer 算法说明，许可证为 BSD-3-Clause。
+- 用在哪：`packages/core/lib/english-stem.js`。按公开算法步骤独立编写，没有复制 Snowball 参考实现代码。
+- 开发时用公开词表 `voc.txt` / `output.txt` 做全量对照；词表不随仓库分发，仓库内只保留代表性输入和输出作为测试。
+- 不规则动词表和英文功能词表是本项目整理的，不是 Snowball 附带的数据。
+
 ## 只参考了做法，没有取代码
 
 这一类只看过项目的 README，源码没有打开过，也没有复制任何一行；实现是照 README 里描述的做法自己写的。

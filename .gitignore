@@ -22,3 +22,6 @@ plugin-data/
 
 # 虚构样本要进仓库（其余本地数据仍然忽略）
 !examples/samples/*.jsonl
+
+# 中文召回不变测试的虚构语料库要进仓库（tests/zh-recall-invariance.test.mjs 读它）
+!tests/fixtures/zh-invariance/**/*.jsonl

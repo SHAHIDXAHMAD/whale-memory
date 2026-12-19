@@ -1,0 +1,550 @@
+{
+ "about": "中文召回不变的基线：不含拉丁字母的查询和上下文，在各召回入口上的完整返回结果（每个「层 + 入口」一个哈希）。须与 main @ cd0b406 相同；只有有意改变中文召回的提交才可以重写，并在提交说明里写清原因",
+ "baseline": "cd0b406",
+ "groups": {
+  "t1 bm25": {
+   "n": 90,
+   "sha256": "8ef6cb4626116328"
+  },
+  "t1 cand": {
+   "n": 90,
+   "sha256": "afb8912135ed3448"
+  },
+  "t1 cand.hyb": {
+   "n": 90,
+   "sha256": "119372d6c20ed10b"
+  },
+  "t1 ctxbudget": {
+   "n": 90,
+   "sha256": "ee4e751ac02bb6d0"
+  },
+  "t1 cue": {
+   "n": 90,
+   "sha256": "10ed7d529fb64dfe"
+  },
+  "t1 cue.table": {
+   "n": 1,
+   "sha256": "0fa47856ec3cacf7"
+  },
+  "t1 detail": {
+   "n": 90,
+   "sha256": "56e12bf9bd29ac83"
+  },
+  "t1 dual": {
+   "n": 18,
+   "sha256": "f49e0d2ec18bf1ea"
+  },
+  "t1 emb": {
+   "n": 90,
+   "sha256": "8ff540f3a7a0bb94"
+  },
+  "t1 emb.inj": {
+   "n": 90,
+   "sha256": "bb149bd71123568b"
+  },
+  "t1 evw": {
+   "n": 142,
+   "sha256": "f605407006b11410"
+  },
+  "t1 evw.iterables": {
+   "n": 142,
+   "sha256": "32334e57ef22d925"
+  },
+  "t1 explain": {
+   "n": 90,
+   "sha256": "094e734727248e3a"
+  },
+  "t1 explain.hyb": {
+   "n": 90,
+   "sha256": "110131e2b93369d6"
+  },
+  "t1 forctx": {
+   "n": 90,
+   "sha256": "8e7f5efffd0f3d59"
+  },
+  "t1 hyb": {
+   "n": 90,
+   "sha256": "5ada0a371eef0ae1"
+  },
+  "t1 hyb.embed": {
+   "n": 90,
+   "sha256": "5ada0a371eef0ae1"
+  },
+  "t1 hyb.graph": {
+   "n": 90,
+   "sha256": "62cd7cc4f7dd865a"
+  },
+  "t1 hybrank": {
+   "n": 90,
+   "sha256": "eabca0402bb49f47"
+  },
+  "t1 lit": {
+   "n": 90,
+   "sha256": "2ea4ed0e4e572f19"
+  },
+  "t1 lit.asof": {
+   "n": 90,
+   "sha256": "a7147f21d9021def"
+  },
+  "t1 lit.ctx": {
+   "n": 20,
+   "sha256": "3f0676d427d12841"
+  },
+  "t1 lit.graph": {
+   "n": 90,
+   "sha256": "49d43cd95d54f7e0"
+  },
+  "t1 lit.legacy": {
+   "n": 90,
+   "sha256": "2b72b272faaa8cb0"
+  },
+  "t1 lit.loose": {
+   "n": 90,
+   "sha256": "8c734e4833b0a3a1"
+  },
+  "t1 lit.measure": {
+   "n": 90,
+   "sha256": "51107163c0ad1ee2"
+  },
+  "t1 lit.min0": {
+   "n": 90,
+   "sha256": "b2e2dca6580ae586"
+  },
+  "t1 lit.sealed": {
+   "n": 90,
+   "sha256": "448ce4fb72db2eb7"
+  },
+  "t1 local.event": {
+   "n": 18,
+   "sha256": "0197bb54dd408185"
+  },
+  "t1 local.grounded": {
+   "n": 18,
+   "sha256": "9cc79e89e015f7af"
+  },
+  "t1 local.premise": {
+   "n": 18,
+   "sha256": "9cc79e89e015f7af"
+  },
+  "t1 mark": {
+   "n": 15,
+   "sha256": "b290cec4230997a6"
+  },
+  "t1 mark.store": {
+   "n": 1,
+   "sha256": "550e62f7e000aea4"
+  },
+  "t1 mcp.attention": {
+   "n": 18,
+   "sha256": "cdcc204a218659b8"
+  },
+  "t1 mcp.detail": {
+   "n": 90,
+   "sha256": "56e12bf9bd29ac83"
+  },
+  "t1 mcp.recall": {
+   "n": 90,
+   "sha256": "9b05c5ead545df0e"
+  },
+  "t1 mcp.recall.hyb": {
+   "n": 90,
+   "sha256": "bd4c8c401ae278e1"
+  },
+  "t1 smem": {
+   "n": 90,
+   "sha256": "df1f1bcfa92fc498"
+  },
+  "t1 smem.loose": {
+   "n": 90,
+   "sha256": "199d79f4eafcee16"
+  },
+  "t1 surface": {
+   "n": 90,
+   "sha256": "f1b94a77d5f248d9"
+  },
+  "t1 surface.cue": {
+   "n": 90,
+   "sha256": "0c7588fe2f3ad3ce"
+  },
+  "t1 tokens": {
+   "n": 90,
+   "sha256": "cb536393076667a0"
+  },
+  "t1 twopart": {
+   "n": 142,
+   "sha256": "bd6b005695c4dc35"
+  },
+  "t1 ver": {
+   "n": 90,
+   "sha256": "d24abd0774465480"
+  },
+  "t2 bm25": {
+   "n": 100,
+   "sha256": "9197fd1481a82cb1"
+  },
+  "t2 cand": {
+   "n": 100,
+   "sha256": "636e066d8b24055d"
+  },
+  "t2 cand.hyb": {
+   "n": 100,
+   "sha256": "cb3ea06e623921bf"
+  },
+  "t2 ctxbudget": {
+   "n": 100,
+   "sha256": "a9c4ce0b660446d1"
+  },
+  "t2 cue": {
+   "n": 100,
+   "sha256": "3d957b2bf1183b09"
+  },
+  "t2 cue.table": {
+   "n": 1,
+   "sha256": "db2903de629edf22"
+  },
+  "t2 detail": {
+   "n": 100,
+   "sha256": "db50a811321476f0"
+  },
+  "t2 dual": {
+   "n": 20,
+   "sha256": "9af4debf3000746d"
+  },
+  "t2 emb": {
+   "n": 100,
+   "sha256": "6b102b1ab77f5530"
+  },
+  "t2 emb.inj": {
+   "n": 100,
+   "sha256": "89d7eca843203c97"
+  },
+  "t2 evw": {
+   "n": 152,
+   "sha256": "cad69e2bf10f2621"
+  },
+  "t2 evw.en": {
+   "n": 100,
+   "sha256": "af92ba40cf87fd02"
+  },
+  "t2 evw.frag": {
+   "n": 100,
+   "sha256": "9e5139cc1ac2d9a9"
+  },
+  "t2 evw.iterables": {
+   "n": 152,
+   "sha256": "6edffa67dd6c49f9"
+  },
+  "t2 explain": {
+   "n": 100,
+   "sha256": "094a04dc12da9396"
+  },
+  "t2 explain.hyb": {
+   "n": 100,
+   "sha256": "4d3dc104dc401380"
+  },
+  "t2 forctx": {
+   "n": 100,
+   "sha256": "372360715ed551f9"
+  },
+  "t2 hyb": {
+   "n": 100,
+   "sha256": "6c34b9a29a5d1962"
+  },
+  "t2 hyb.embed": {
+   "n": 100,
+   "sha256": "6c34b9a29a5d1962"
+  },
+  "t2 hyb.graph": {
+   "n": 100,
+   "sha256": "c57aef50e4fd236b"
+  },
+  "t2 hybrank": {
+   "n": 100,
+   "sha256": "1fb6e7aa31fb764f"
+  },
+  "t2 lit": {
+   "n": 100,
+   "sha256": "2c912a6b07caaf50"
+  },
+  "t2 lit.asof": {
+   "n": 100,
+   "sha256": "90c17bb94fb9783e"
+  },
+  "t2 lit.ctx": {
+   "n": 23,
+   "sha256": "7f571c323bb82ede"
+  },
+  "t2 lit.graph": {
+   "n": 100,
+   "sha256": "d30390ba2084507c"
+  },
+  "t2 lit.legacy": {
+   "n": 100,
+   "sha256": "310f4177dba2853d"
+  },
+  "t2 lit.loose": {
+   "n": 100,
+   "sha256": "83e42e40ed58ffdb"
+  },
+  "t2 lit.measure": {
+   "n": 100,
+   "sha256": "b499a62bb8212de9"
+  },
+  "t2 lit.min0": {
+   "n": 100,
+   "sha256": "1d95f09f8e9f9212"
+  },
+  "t2 lit.sealed": {
+   "n": 100,
+   "sha256": "c2b778be2910e56e"
+  },
+  "t2 local.event": {
+   "n": 20,
+   "sha256": "b0b86f7ed212eaa6"
+  },
+  "t2 local.grounded": {
+   "n": 20,
+   "sha256": "b098844fc678ab58"
+  },
+  "t2 local.premise": {
+   "n": 20,
+   "sha256": "b098844fc678ab58"
+  },
+  "t2 mark": {
+   "n": 15,
+   "sha256": "0caa009c4d40a12d"
+  },
+  "t2 mark.store": {
+   "n": 1,
+   "sha256": "d0d0de853d73229c"
+  },
+  "t2 mcp.attention": {
+   "n": 20,
+   "sha256": "01827f63dabb3f79"
+  },
+  "t2 mcp.detail": {
+   "n": 100,
+   "sha256": "db50a811321476f0"
+  },
+  "t2 mcp.recall": {
+   "n": 100,
+   "sha256": "c8cf34eeb771b0e1"
+  },
+  "t2 mcp.recall.hyb": {
+   "n": 100,
+   "sha256": "c82f08c52768a9b2"
+  },
+  "t2 smem": {
+   "n": 100,
+   "sha256": "8812f1c8399f5444"
+  },
+  "t2 smem.loose": {
+   "n": 100,
+   "sha256": "ba0aa58e3fd7b85e"
+  },
+  "t2 surface": {
+   "n": 100,
+   "sha256": "e43d9765cbfee778"
+  },
+  "t2 surface.cue": {
+   "n": 100,
+   "sha256": "aba53625791edbf0"
+  },
+  "t2 tokens": {
+   "n": 100,
+   "sha256": "81ec92de22f78d40"
+  },
+  "t2 twopart": {
+   "n": 152,
+   "sha256": "71658520965903f1"
+  },
+  "t2 ver": {
+   "n": 100,
+   "sha256": "86ca96df3af793bd"
+  },
+  "t3 bm25": {
+   "n": 55,
+   "sha256": "e84642ffdae68a16"
+  },
+  "t3 cand": {
+   "n": 55,
+   "sha256": "8bcb6115cb6e055f"
+  },
+  "t3 cand.hyb": {
+   "n": 55,
+   "sha256": "8f624bbf3518d0fe"
+  },
+  "t3 ctxbudget": {
+   "n": 55,
+   "sha256": "66820a941a559557"
+  },
+  "t3 cue": {
+   "n": 55,
+   "sha256": "9540c2d378feedf7"
+  },
+  "t3 cue.table": {
+   "n": 1,
+   "sha256": "adbeed15d6771463"
+  },
+  "t3 detail": {
+   "n": 55,
+   "sha256": "84f75090e52a1b06"
+  },
+  "t3 dual": {
+   "n": 11,
+   "sha256": "7d39cf447039cf3c"
+  },
+  "t3 emb": {
+   "n": 55,
+   "sha256": "a3c3cbab3fd0e100"
+  },
+  "t3 emb.inj": {
+   "n": 55,
+   "sha256": "4a623fa6737c8e34"
+  },
+  "t3 evw": {
+   "n": 99,
+   "sha256": "0abe2bd1118a6cfa"
+  },
+  "t3 evw.en": {
+   "n": 55,
+   "sha256": "9946b4844de8d8d0"
+  },
+  "t3 evw.frag": {
+   "n": 55,
+   "sha256": "21c544570f2a6268"
+  },
+  "t3 evw.iterables": {
+   "n": 99,
+   "sha256": "8af4a4615c58df5c"
+  },
+  "t3 explain": {
+   "n": 55,
+   "sha256": "41837dc553017239"
+  },
+  "t3 explain.hyb": {
+   "n": 55,
+   "sha256": "3e0ae6e5cc93916f"
+  },
+  "t3 forctx": {
+   "n": 55,
+   "sha256": "e17cff5bb137d098"
+  },
+  "t3 hyb": {
+   "n": 55,
+   "sha256": "75d075fdc057060e"
+  },
+  "t3 hyb.embed": {
+   "n": 55,
+   "sha256": "75d075fdc057060e"
+  },
+  "t3 hyb.graph": {
+   "n": 55,
+   "sha256": "34b5bef1b05a815e"
+  },
+  "t3 hybrank": {
+   "n": 55,
+   "sha256": "47efe9c7c1ee403b"
+  },
+  "t3 lit": {
+   "n": 55,
+   "sha256": "7f3f5b8c3e991984"
+  },
+  "t3 lit.asof": {
+   "n": 55,
+   "sha256": "eb0184ebc021d5df"
+  },
+  "t3 lit.ctx": {
+   "n": 4,
+   "sha256": "d5055ce314387ba0"
+  },
+  "t3 lit.graph": {
+   "n": 55,
+   "sha256": "1e32714b3bdaac3d"
+  },
+  "t3 lit.legacy": {
+   "n": 55,
+   "sha256": "547305303d2b9fd8"
+  },
+  "t3 lit.loose": {
+   "n": 55,
+   "sha256": "5cc41dc0269fc659"
+  },
+  "t3 lit.measure": {
+   "n": 55,
+   "sha256": "e69d513cb0d16a97"
+  },
+  "t3 lit.min0": {
+   "n": 55,
+   "sha256": "c53117a108c5d551"
+  },
+  "t3 lit.sealed": {
+   "n": 55,
+   "sha256": "b1d2b7d200652118"
+  },
+  "t3 local.event": {
+   "n": 11,
+   "sha256": "f60ba727fe8517e0"
+  },
+  "t3 local.grounded": {
+   "n": 11,
+   "sha256": "92fcf209a7c74c24"
+  },
+  "t3 local.premise": {
+   "n": 11,
+   "sha256": "92fcf209a7c74c24"
+  },
+  "t3 mark": {
+   "n": 15,
+   "sha256": "4009595fb5b98197"
+  },
+  "t3 mark.store": {
+   "n": 1,
+   "sha256": "41cb610d32a168c7"
+  },
+  "t3 mcp.attention": {
+   "n": 11,
+   "sha256": "230ad1253c7ad941"
+  },
+  "t3 mcp.detail": {
+   "n": 55,
+   "sha256": "84f75090e52a1b06"
+  },
+  "t3 mcp.recall": {
+   "n": 55,
+   "sha256": "9264f900585ce56e"
+  },
+  "t3 mcp.recall.hyb": {
+   "n": 55,
+   "sha256": "4bd1e8adeda66f61"
+  },
+  "t3 smem": {
+   "n": 55,
+   "sha256": "66e1176064b4d990"
+  },
+  "t3 smem.loose": {
+   "n": 55,
+   "sha256": "020891df692a9d85"
+  },
+  "t3 surface": {
+   "n": 55,
+   "sha256": "59a7b7b95af4fc23"
+  },
+  "t3 surface.cue": {
+   "n": 55,
+   "sha256": "91699788acbb72d9"
+  },
+  "t3 tokens": {
+   "n": 55,
+   "sha256": "811b280e7943feb2"
+  },
+  "t3 twopart": {
+   "n": 99,
+   "sha256": "2d6028944a1fb462"
+  },
+  "t3 ver": {
+   "n": 55,
+   "sha256": "b26081f1b18d4d58"
+  }
+ }
+}

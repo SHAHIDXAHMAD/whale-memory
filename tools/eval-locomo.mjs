@@ -11,6 +11,7 @@ import * as exp from '../packages/core/lib/self-experience.js'
 import { experienceTexts } from './lib/longmemeval-corpus.mjs'
 import { evaluateRetrieval } from './lib/longmemeval-metrics.mjs'
 import { bm25Ranking, fusionRanking } from './eval-longmemeval.mjs'
+import { episodeNumber, locomoIsoDate } from './lib/eval-store-options.mjs'
 
 const RANKERS = new Set(['bm25', 'fusion', 'literal', 'hybrid'])
 export const LOCOMO_K = Object.freeze([1, 3, 5, 10])
@@ -262,8 +263,19 @@ export function parseEvidence(evidence, docs) {
   return { correctDocs: [...new Set(correctDocs)], issues }
 }
 
-export function writeConversationStore(docs, dir) {
+export function writeConversationStore(docs, dir, opts = {}) {
   const memoryDir = path.join(dir, 'memory')
+  // 包括空会话在内，先验完所有日期和编号再写第一条；label 由调用方提供对话定位。
+  const isoDates = opts.isoDates ? docs.map((doc, index) => {
+    const value = locomoIsoDate(doc.date)
+    if (value === null) throw new Error(`${opts.label || '对话'} 会话下标 ${index} 日期无效`)
+    return value
+  }) : null
+  const episodes = opts.episode ? docs.map((doc, index) => {
+    const value = episodeNumber(doc.number ?? Number(String(doc.id).slice(8)))
+    if (value === null) throw new Error(`${opts.label || '对话'} 会话下标 ${index} 会话编号无效`)
+    return value
+  }) : null
   const idToDoc = new Map()
   let experiences = 0
   let writeAt = 0
@@ -281,7 +293,8 @@ export function writeConversationStore(docs, dir) {
         const row = exp.addExperience(memoryDir, {
           text,
           source: 'locomo',
-          state: { at: doc.date }
+          state: { at: isoDates ? isoDates[docIndex] : doc.date,
+            ...(episodes ? { episode: episodes[docIndex] } : {}) }
         })
         if (idToDoc.has(row.id)) throw new Error(`经历 ID 重复：${row.id}`)
         idToDoc.set(row.id, docIndex)
@@ -474,7 +487,7 @@ async function main() {
     const needsStore = args.rankers.some(r => r === 'literal' || r === 'hybrid')
     const dir = needsStore ? fs.mkdtempSync(path.join(os.tmpdir(), 'whale-locomo-')) : null
     try {
-      const store = needsStore ? writeConversationStore(corpus.docs, dir) : null
+      const store = needsStore ? writeConversationStore(corpus.docs, dir, { label: `conversation ${conversationIndex + 1}` }) : null
       if (store) experienceCount += store.experiences
       for (const [questionIndex, question] of conversation.qa.entries()) {
         questionCount++

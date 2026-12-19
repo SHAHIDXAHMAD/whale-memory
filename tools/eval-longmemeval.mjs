@@ -12,7 +12,9 @@ import * as exp from '../packages/core/lib/self-experience.js'
 import { buildIndex, bm25Scores, tokensOf, variantsOf } from '../packages/core/lib/hybrid-recall.js'
 import { corpusEmbedder } from '../packages/core/lib/context-vectors.js'
 import { buildCorpus, experienceTexts, isAbstention } from './lib/longmemeval-corpus.mjs'
+import { beforeImaginedLabel } from '../packages/core/lib/event-evidence.js'
 import { LONGMEMEVAL_K, addMetrics, createMetricAccumulator, evaluateRetrieval, finalizeMetrics } from './lib/longmemeval-metrics.mjs'
+import { episodeNumber, longmemevalIsoDate } from './lib/eval-store-options.mjs'
 
 const RANKERS = new Set(['bm25', 'fusion', 'literal', 'hybrid'])
 const SPLITS = new Set(['dev', 'holdout', 'all'])
@@ -221,8 +223,49 @@ export async function fusionRanking(docs, query) {
     .sort((a, b) => b.score - a.score || a.index - b.index).map(x => x.index)
 }
 
-export function writeQuestionStore(question, docs, dir) {
+function bothTurnPlan(question, docs) {
+  const sessions = question.haystack_sessions
+  if (!Array.isArray(sessions) || sessions.length !== docs.length || sessions.some(turns => !Array.isArray(turns))) {
+    throw new Error(`题目 ${question.question_id} 的 haystack_sessions 缺失、长度不一致或含有非数组会话`)
+  }
+  // 先把整题切完并验完轮号，再开始写。空轮和未知角色也占原始轮号。
+  return sessions.map((turns, docIndex) => {
+    const entries = []
+    for (const [turnIndex, turn] of turns.entries()) {
+      if (turnIndex > 999) {
+        throw new Error(`题目 ${question.question_id} 会话下标 ${docIndex} 轮次下标 ${turnIndex} 轮号无效`)
+      }
+      const speaker = turn?.role
+      if (speaker !== 'user' && speaker !== 'assistant') continue
+      // 想象标签先在整轮上截断，再沿用原来的单轮 2000 code unit 切法。
+      const text = beforeImaginedLabel(turn.content)
+      for (const chunk of experienceTexts({ text, userTurns: [{ content: text }] })) {
+        entries.push({ text: chunk, speaker, turn: `t${String(turnIndex).padStart(3, '0')}` })
+      }
+    }
+    return entries
+  })
+}
+
+export function writeQuestionStore(question, docs, dir, opts = {}) {
   const memoryDir = path.join(dir, 'memory')
+  const turns = opts.turns === undefined ? 'user' : opts.turns
+  if (turns !== 'user' && turns !== 'both') throw new Error(`题目 ${question.question_id} 的 turns 只能是 user 或 both`)
+  if (turns === 'both' && opts.episode !== true) throw new Error(`题目 ${question.question_id} 的 turns=both 必须同时开启 episode`)
+  // 包括空会话在内，先验完所有日期和编号再写第一条；错误只带题号和会话下标。
+  // buildCorpus 会把日期 String(...)，开启开关时必须回到原始数组检查元素类型。
+  const rawDates = Array.isArray(question.haystack_dates) ? question.haystack_dates : docs.map(doc => doc.date)
+  const isoDates = opts.isoDates ? rawDates.map((rawDate, index) => {
+    const value = longmemevalIsoDate(rawDate)
+    if (value === null) throw new Error(`题目 ${question.question_id} 会话下标 ${index} 日期无效`)
+    return value
+  }) : null
+  const episodes = opts.episode ? docs.map((doc, index) => {
+    const value = episodeNumber(index)
+    if (value === null) throw new Error(`题目 ${question.question_id} 会话下标 ${index} 会话编号无效`)
+    return value
+  }) : null
+  const bothPlan = turns === 'both' ? bothTurnPlan(question, docs) : null
   const idToDoc = new Map()
   let experiences = 0
   let writeAt = 0
@@ -237,13 +280,33 @@ export function writeQuestionStore(question, docs, dir) {
   globalThis.Date = FixedDate
   try {
     for (const [docIndex, doc] of docs.entries()) {
+      if (bothPlan) {
+        let previousId = null
+        for (const entry of bothPlan[docIndex]) {
+          writeAt = fixed + experiences
+          const row = exp.addExperience(memoryDir, {
+            text: entry.text,
+            source: 'longmemeval',
+            refs: previousId ? [previousId] : [],
+            state: { at: isoDates ? isoDates[docIndex] : doc.date,
+              episode: episodes[docIndex], speaker: entry.speaker, turn: entry.turn }
+          })
+          if (idToDoc.has(row.id)) throw new Error(`经历 ID 重复：${row.id}`)
+          idToDoc.set(row.id, docIndex)
+          previousId = row.id
+          experiences++
+        }
+        continue
+      }
+      // 默认和 turns=user 保持旧路径，连输入形状和写入顺序都不变。
       for (const text of experienceTexts(doc)) {
         writeAt = fixed + experiences
         const row = exp.addExperience(memoryDir, {
           text,
           source: 'longmemeval',
-          // 公开写入接口不接受顶层 at/day；原始 haystack 日期如实保存在 state.at。
-          state: { at: doc.date }
+          // 公开写入接口不接受顶层 at/day；不开开关时原始 haystack 日期照旧。
+          state: { at: isoDates ? isoDates[docIndex] : doc.date,
+            ...(episodes ? { episode: episodes[docIndex] } : {}) }
         })
         if (idToDoc.has(row.id)) throw new Error(`经历 ID 重复：${row.id}`)
         idToDoc.set(row.id, docIndex)

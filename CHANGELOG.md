@@ -121,6 +121,8 @@
 
 ### Added
 
+- 主动查询档的实验性纯函数核心 `search-core.js` / `search-tokens.js`，以及 LongMemEval、LoCoMo 评测写库的 ISO 日期和 episode 开关；新核心尚未从 `index.js` 导出，也没有新增公开入口或 MCP 工具。
+- 中文召回不变测试 `tests/zh-recall-invariance.test.mjs`：三层虚构语料（纯中文、夹英文词、旧形状记录和兼容符号的压力层），对不含拉丁字母的查询跑全部按目录召回的入口（各种排序、上下文、详情、候选、解释、MCP 工具、主动注入、线索表、记次后的库文件等），完整返回结果跟基线逐项比对。以后英文或别的新功能应走新入口或新开关，不该让这里变；有意改变中文召回时按文件头说明重写基线。npm 包没有变化。
 - LoCoMo 召回评测 `tools/eval-locomo.mjs`：完整评测 10 段英文多人对话，按会话量 `recall_any@k`、`recall_all@k` 和 `ndcg_any@k`，支持 `bm25`、`fusion`、默认召回与 `hybrid`；对抗题单独报空返回率，异常证据单独计数。配套报告生成器和实测结果见 [docs/reports/locomo-zh.md](docs/reports/locomo-zh.md)。评测不联网、不调模型；CC BY-NC 4.0 数据不随仓库分发。
 - LongMemEval 召回评测 `tools/eval-longmemeval.mjs`：在公开基准 LongMemEval 上按会话粒度量召回。指标照官方（`recall_any@k`、`recall_all@k`、`ndcg_any@k`），量四种排序（只看排序的 `bm25`、`fusion`，以及默认召回和 `hybrid`），另报空返回率和首位错率，支持 `dev` / `holdout` 分组和分层抽样；不联网、不调模型。配套 `tools/longmemeval-to-jsonl.mjs`（把官方大 JSON 流式转成一行一题）和 `tools/render-longmemeval-report.mjs`（报告表格由结果 JSON 生成）。结果和复现步骤见 [docs/reports/longmemeval-zh.md](docs/reports/longmemeval-zh.md)。npm 包没有变化。
 - pa-mem-bench 中文召回评测 `tools/eval-pa-mem-bench.mjs`：接入 H1–H4 冻结留出集，并附 v3-600 和多方向难例结果。每份数据独立建库，量 `bm25`、默认召回和 `hybrid` 的 `recall_any@k`、`recall_all@k`、`ndcg_any@k`，另报正例空返回、首位错、负例正确拒答与误召回，按 category 给出分母。数据流式读取、不复制进仓库，报告由结果 JSON 生成；不联网、不调模型。见 [docs/reports/pa-mem-bench-zh.md](docs/reports/pa-mem-bench-zh.md)。npm 包没有变化。
