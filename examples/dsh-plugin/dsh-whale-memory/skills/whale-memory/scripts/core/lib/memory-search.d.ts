@@ -24,7 +24,7 @@ export interface SearchMemoryOptions {
   allows: (row: SearchAllowsRow) => boolean
   /** 1–20，默认 10 */
   limit?: number
-  /** ≥ 2000 的整数，或 null（不限）；默认 16000 */
+  /** ≥ 2000 的整数，或 null（不限）；默认中文 16000、英文 32000 */
   maxChars?: number | null
   /** YYYY-MM-DD（本机时区当天结束），或带时区的完整时间；null 当没传 */
   asOf?: string | null

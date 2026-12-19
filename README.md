@@ -92,7 +92,7 @@ npx -p whale-memory-core whale-demo
 - **保证**：封存的、撤回的、引用了看不见的经历的，都不出现；`memory_search` 只交出会话范围内的记录；库读不出来时整次报错，不当成查空。
 - **不保证**：会话链只在宿主照约定写了 `then.refs` 时才挡住同一会话后面的经历，更早经历上后来追加的后记、别的会话里的复述都挡不住；同一服务器上的其它读工具不按会话键过滤；重复行带的旧 id 上的后记会随身份合并进来；耗时是一条侧信道。
 - `allows` 必填，同步返回 true / false：只有一段对话的宿主传 `() => true`，一个库装几段对话的宿主按会话键自己判。经历带会话键、MCP 服务器又没开 `--owner true` 时，`memory_search` 什么都查不到。
-- 预算默认 16000 字，MCP 最多 64000。LongMemEval 开发集上 16000 答对 206/252，64000 是 221/252（同批强基线 222.5）；中文同样字数的 token 更多。
+- 预算按语言分。英文默认 32000 字：先放各段对话里跟问题对上的记录，再用剩下的预算优先把最相关的那段对话补全，然后补其余对话里用户说的话；字数不够时仍会省略一部分。中文默认 16000 字，装法不变，等中文端到端评测。MCP 最多 64000，想要更短就显式传 `maxChars`。LongMemEval 开发集上，英文默认答对 224/252（同批强基线 223），以前的默认（16000 字）是 206/252，都是两次平均；这些数还没在留出的题上确认。中文同样的字数要多用不少 token。
 - 回看某一天时，按记录的 `at` 截，显示的是宿主写的 `state.at`，可能晚于 `asOf`。
 - 报错代码 `SEARCH_ARG_INVALID`（本机服务回 400）、`SEARCH_STORE_BUSY`（503，带 `Retry-After`）、`SEARCH_BACKEND_UNSUPPORTED` / `SEARCH_STORE_UNREADABLE` / `SEARCH_INTERNAL`（500）、`SEARCH_ALLOWS_INVALID`（只在库函数里）。细节见 [MCP 适配器](adapters/mcp/README.md#查以前的对话memory_search实验层)。
 

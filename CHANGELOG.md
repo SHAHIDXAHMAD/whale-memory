@@ -2,6 +2,14 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### Changed — `memory_search` 英文默认改成 top1whole 装法、32000 字
+
+- `searchMemory` 和 MCP 工具 `memory_search` 在英文（`lang: 'en'`）下换了默认装法（top1whole）：先放各段对话里跟问题对上的记录，再用剩下的预算优先把最相关的那段对话补全，然后补其余对话里用户说的话；字数不够时仍会省略一部分。`maxChars` 默认 32000；中文仍使用 v2 装法、默认 16000。显式传的 `maxChars` 照旧生效；想要更短的结果，请显式传 `maxChars`。
+- 依据：英文 LongMemEval 开发集上，新默认比原默认（16000 字）多答对 18 题（共 252 题）；按题重抽样，95% 区间 [9, 26.5]。这是开发集上的数，还没在留出的题上确认。
+- 代价：英文默认交出的材料约翻倍，约 8000 token。中文不变，等中文端到端评测。
+
 ## [0.43.1] - 2026-12-19
 
 ### Changed — `memory_search` 装填改成增量计算，MCP 的 `maxChars` 上限放回 64000

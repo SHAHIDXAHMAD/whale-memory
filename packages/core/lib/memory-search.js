@@ -57,7 +57,8 @@ function readOptions(dir, query, options) {
     if (value === undefined || (key === 'asOf' && value === null)) continue
     given[key] = value
   }
-  const { allows = null, limit = 10, maxChars = 16000, asOf = null, lang = 'zh' } = given
+  const { allows = null, limit = 10, asOf = null, lang = 'zh' } = given
+  const maxChars = given.maxChars === undefined ? (lang === 'en' ? 32000 : 16000) : given.maxChars
   // allows 必填：一个库装着几段对话时，不传就等于全放行（A 设计 v0.4 第三节第 5 条）
   if (typeof allows !== 'function') return null
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 20) return null
@@ -126,7 +127,7 @@ function projectRow(row) {
 /**
  * searchMemory(dir, query, options) → searchRows 的完整结果 { status, text, moreGroups, items }。
  * options：allows（必填，宿主的可见性判断，同步返回 true / false）、limit（1–20，默认 10）、
- * maxChars（≥ 2000 或 null 不限，默认 16000）、asOf（YYYY-MM-DD 或带时区的完整时间）、lang（zh / en）。
+ * maxChars（≥ 2000 或 null 不限，默认中文 16000、英文 32000）、asOf（YYYY-MM-DD 或带时区的完整时间）、lang（zh / en）。
  */
 export function searchMemory(dir, query, options = {}) {
   const args = readOptions(dir, query, options)
@@ -143,7 +144,7 @@ export function searchMemory(dir, query, options = {}) {
     throw searchError('SEARCH_STORE_UNREADABLE')
   }
   try {
-    return searchRows(rows.map(projectRow), query, { limit: args.limit, maxChars: args.maxChars, lang: args.lang, noteVariant: 'A' })
+    return searchRows(rows.map(projectRow), query, { limit: args.limit, maxChars: args.maxChars, lang: args.lang, noteVariant: 'A', ...(args.lang === 'en' ? { packing: 'top1whole' } : {}) })
   } catch {
     throw searchError('SEARCH_INTERNAL')
   }

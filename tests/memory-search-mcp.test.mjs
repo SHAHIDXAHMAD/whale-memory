@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { buildTools, createServer, SEARCH_TOOL_DESCRIPTION } from '../packages/core/bin/whale-memory-mcp.mjs'
+import { buildTools, createServer, SEARCH_MAX_CHARS, SEARCH_TOOL_DESCRIPTION } from '../packages/core/bin/whale-memory-mcp.mjs'
 import { createApp } from '../packages/core/bin/whale-memory-serve.mjs'
 import { SEARCH_ERROR_MESSAGES, searchError } from '../packages/core/lib/memory-search.js'
 import { COMMON, HZ, iso, rec, tmp, writeStore } from './_memory-search-helpers.mjs'
@@ -22,7 +22,7 @@ const EXPECTED_SCHEMA = {
   properties: {
     query: { type: 'string', description: '想查什么，一句话' },
     limit: { type: 'integer', minimum: 1, maximum: 20, description: '最多给几组，默认 10' },
-    maxChars: { type: 'integer', minimum: 2000, maximum: 64000, description: '交回的文字最多多少字，默认 16000，最多 64000' },
+    maxChars: { type: 'integer', minimum: 2000, maximum: 64000, description: '交回的文字最多多少字，默认中文 16000、英文 32000，最多 64000' },
     asOf: { type: 'string', description: '可选：翻回那天的自己，比如 2026-11-15（只看那天及以前写下的、想过的）' }
   },
   required: ['query'],
@@ -30,6 +30,7 @@ const EXPECTED_SCHEMA = {
 }
 
 test('工具规格：名字、标题、只读标注、说明、schema 写死；不带 maxLength；只在 full 档，放在工具表最末', (t) => {
+  assert.deepStrictEqual(SEARCH_MAX_CHARS, { min: 2000, max: 64000, default: { zh: 16000, en: 32000 } })
   const data = tmp(t)
   for (const owner of [false, true]) for (const readonly of [false, true]) for (const imagined of [false, true]) {
     if (imagined && !owner) continue
@@ -76,7 +77,7 @@ test('8 会话键：经历全带会话键、服务器没开 --owner 时，memory
 })
 
 // ---------------------------------------------------------------- 参数
-test('MCP 参数：多传、类型不对、越界都报 SEARCH_ARG_INVALID；maxChars 默认 16000、上限 64000、不收 null；asOf 的 ""、null 当没传', (t) => {
+test('MCP 参数：多传、类型不对、越界都报 SEARCH_ARG_INVALID；中文 maxChars 默认 16000、上限 64000、不收 null；asOf 的 ""、null 当没传', (t) => {
   const data = tmp(t)
   writeStore(memOf(data), { exp: [rec('a', COMMON + '一件事'), rec('b', COMMON + '海鸥飞过', { min: 600 })] })
   const tool = searchOf(cfgFor(data))
@@ -107,6 +108,31 @@ test('MCP lang：cfg.lang 是 en 才给英文，别的值（zh-CN 等）都按�
   writeStore(memOf(data), { exp: [rec('a', COMMON + '一件事')] })
   assert.match(searchOf(cfgFor(data, { lang: 'en' })).run({ query: COMMON }).text, /^The following are original records/)
   for (const lang of ['zh', 'zh-CN', undefined, 'fr']) assert.match(searchOf(cfgFor(data, { lang })).run({ query: COMMON }).text, /^以下是记录原文/)
+})
+
+test('MCP 默认预算和边界：en 实际 32000、zh 实际 16000；两种语言都收下限、拒绝越界和 null', (t) => {
+  const data = tmp(t)
+  // 夹具整条超过 64000 字：2000、默认、64000 三档都应该是 partial，而且正好交满预算
+  writeStore(memOf(data), { exp: [rec('long', 'lighthouse ' + 'context '.repeat(9000) + ' MCP-TAIL')] })
+  for (const [lang, budget, other] of [['en', 32000, 16000], ['zh', 16000, 32000]]) {
+    const tool = searchOf(cfgFor(data, { lang }))
+    const plain = tool.run({ query: 'lighthouse' })
+    assert.deepStrictEqual(plain, tool.run({ query: 'lighthouse', maxChars: budget }), lang + ' 默认预算')
+    assert.notDeepStrictEqual(plain, tool.run({ query: 'lighthouse', maxChars: other }), lang + ' 不能用另一种语言的预算')
+    assert.equal([...plain.text].length, budget, lang + ' 实际交回上限')
+    assert.equal(plain.status, 'partial')
+    const minimum = tool.run({ query: 'lighthouse', maxChars: 2000 })
+    assert.equal(minimum.ok, true, lang + ' 下限 2000 能正常用')
+    assert.equal(minimum.status, 'partial', lang + ' 下限 2000 不能查空')
+    assert.equal([...minimum.text].length, 2000, lang + ' 下限要正好交满 2000 字')
+    for (const maxChars of [1999, 64001, null]) {
+      assert.equal(codeOf(() => tool.run({ query: 'lighthouse', maxChars })), 'SEARCH_ARG_INVALID', `${lang} maxChars=${maxChars}`)
+    }
+    const top = tool.run({ query: 'lighthouse', maxChars: 64000 })
+    assert.equal(top.status, 'partial', lang + ' 上限 64000 不能当成不限')
+    assert.equal([...top.text].length, 64000, lang + ' 上限要正好交满 64000 字，不能被压小')
+    assert.ok(!top.text.includes('MCP-TAIL'))
+  }
 })
 
 test('MCP 报错：库坏了、SQLite 库都只给 code 和固定说明，走现有的失败通道（连续失败提醒照旧）', async (t) => {
