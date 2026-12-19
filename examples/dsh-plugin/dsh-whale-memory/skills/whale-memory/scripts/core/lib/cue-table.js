@@ -21,6 +21,9 @@ export const CUE_MAX_DF = 0.5
 export const CUE_HINT_COVER = 0.6
 /** 短问句的界：词数不超过这个数，才允许"线索表说不相关就直接跳过全库检索" */
 export const CUE_SHORT_UNITS = 6
+// 同分时按固定的中文排序（拼音）定先后。不传语言的话，先后会跟着运行环境的默认语言变：
+// 中文系统按拼音，英文系统按另一套，同一个库在不同机器上给出的线索不一样。
+const CUE_COLLATION = 'zh'
 export const CUE_HINT_LINE = '（这件事我好像有点印象，但不一定对得上；你要是想听，我再往下想。）'
 
 // 一段文本里"能当线索"的词：英文整词（≥2 字符）+ 中文两字组。
@@ -55,7 +58,7 @@ export function buildCueTable(rows, { perRecord = CUE_PER_RECORD, maxDf = CUE_MA
   for (const { row, units } of perRow) {
     const cues = units
       .filter((u) => [...u].length >= minLen && (df.get(u) || 0) <= dfLimit)
-      .sort((a, b) => (df.get(a) || 0) - (df.get(b) || 0) || b.length - a.length || a.localeCompare(b))
+      .sort((a, b) => (df.get(a) || 0) - (df.get(b) || 0) || b.length - a.length || a.localeCompare(b, CUE_COLLATION))
       .slice(0, perRecord)
     if (!cues.length) continue
     records.push({ id: String(row.id), cues })
@@ -84,7 +87,7 @@ export function lookupCues(table, text) {
   }
   const hits = [...perRecord]
     .map(([id, matched]) => ({ id, matched, cover: matched / units.length }))
-    .sort((a, b) => b.cover - a.cover || b.matched - a.matched || a.id.localeCompare(b.id))
+    .sort((a, b) => b.cover - a.cover || b.matched - a.matched || a.id.localeCompare(b.id, CUE_COLLATION))
   return { units: units.length, cover: hits.length ? hits[0].cover : 0, bestId: hits.length ? hits[0].id : '', hits }
 }
 
