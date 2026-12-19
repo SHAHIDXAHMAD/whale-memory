@@ -84,6 +84,14 @@ function projectedField(kind, raw, extra = {}) {
   return text.trim() ? { kind, text, ...extra } : null
 }
 
+// 一条后记有没有可交付的字段：跟 projectRecord 同一套判断（beforeImaginedLabel 后 trim 非空），
+// 作用于 thought 和每个 feeling。memory-search.js 交给 searchRows 之前用它先筛后记。
+export function laterNoteHasContent(note) {
+  if (projectedField('laterThought', note?.thought)) return true
+  if (Array.isArray(note?.feeling)) for (const feeling of note.feeling) if (projectedField('laterFeeling', feeling)) return true
+  return false
+}
+
 export function projectRecord(row) {
   const source = typeof row?.source === 'string' ? row.source : ''
   const state = row?.then?.state || {}
@@ -185,7 +193,9 @@ export function rankAll(rows, query) {
     // assistant 的所有检索字段（含后记）都不分词、不进任何统计量。
     const fieldTokens = scoreable ? projected.fields.map(field => ({ field, ...indexTokensOf(field.text) })) : []
     const { id, source, episode } = projected.meta
-    const key = JSON.stringify(episode === null ? ['one', id] : ['ep', source, episode])
+    // 会话键直接读行上的 chatKey（不进 meta）：同一来源、同名 episode、不同会话分成两组
+    const chatKey = typeof row?.chatKey === 'string' ? row.chatKey : ''
+    const key = JSON.stringify(episode === null ? ['one', id] : ['ep', source, chatKey, episode])
     if (!grouped.has(key)) grouped.set(key, { episode, rowIndexes: [], records: [], firstIndex: rowIndex })
     const group = grouped.get(key)
     const record = { row, rowIndex, projected, fieldTokens, scoreable, matched: false }

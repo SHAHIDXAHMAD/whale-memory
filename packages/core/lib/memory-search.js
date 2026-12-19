@@ -1,0 +1,150 @@
+// 主动查询档（实验层）：把 search-core.js 的 searchRows 接到真库上。
+// 只读「现在看得见、出处也都看得见」的经历：取行走 memory-layers.js 的 sourcedVisibleRows（跟 visibleEvents
+// 同一份规则），再加一道 keep（旧格式、旧别名、会话键不是字符串、没有可交付内容的行都不进，也不能当出处），
+// 交给 searchRows 之前按白名单裁字段。只读不写，不调模型，不联网。
+import fs from 'node:fs'
+import path from 'node:path'
+import { parseAsOf } from './as-of.js'
+import { sourcedVisibleRows } from './memory-layers.js'
+import { laterNoteHasContent, projectRecord, searchRows } from './search-core.js'
+import { DB_FILE } from './sqlite-store.js'
+
+// 报错只用这几种。message 固定：不带路径、条数、原文，也不带 cause 和宿主的错误原文
+export const SEARCH_ERROR_MESSAGES = Object.freeze({
+  SEARCH_ARG_INVALID: 'The search arguments are invalid.（查询参数不对。）',
+  SEARCH_BACKEND_UNSUPPORTED: 'Search does not support the SQLite store yet.（查询暂不支持 SQLite 库。）',
+  SEARCH_ALLOWS_INVALID: 'The visibility check (allows) must return true or false synchronously.（可见性判断 allows 要同步返回 true 或 false。）',
+  SEARCH_STORE_UNREADABLE: 'The memory store could not be read, so nothing is returned.（记忆库读不出来，这次什么都不交出。）',
+  SEARCH_STORE_BUSY: 'The memory store changed while it was being read; search again shortly.（读的过程中记忆库变了，稍后再查。）',
+  SEARCH_INTERNAL: 'Internal error in search.（查询内部出错。）'
+})
+
+export function searchError(code) {
+  const known = Object.prototype.hasOwnProperty.call(SEARCH_ERROR_MESSAGES, code) ? code : 'SEARCH_INTERNAL'
+  const error = new Error(known + '：' + SEARCH_ERROR_MESSAGES[known])
+  error.code = known
+  // 说明是固定的一句，不带路径、原文：标上 publicMessage，MCP 的失败通道才会原样交出（见 write-receipt.js）。
+  // HTTP 那边 serve 的 classify 先按 SEARCH_* 分流，不会因为这个标记把库坏了当成 400
+  error.publicMessage = true
+  return error
+}
+
+const OPTION_KEYS = new Set(['allows', 'limit', 'maxChars', 'asOf', 'lang'])
+const DAY = /^\d{4}-\d{2}-\d{2}$/
+const codePoints = (text) => [...text].length
+const plainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value) &&
+  [Object.prototype, null].includes(Object.getPrototypeOf(value))
+
+// 完整时间的文法只有一份，在 search-core.js（parseTime，不导出）。projectRecord 只在它认得的时候
+// 把顶层 at 原样放进 meta.when，借这一点判断，不另写一份。
+const fullTime = (value) => projectRecord({ at: value }).meta.when === value
+
+function checkAsOf(value) {
+  if (typeof value !== 'string' || !(DAY.test(value) || fullTime(value))) return false
+  // 再交给库里的 parseAsOf 试一次：0099-12-31 这类写法文法认、库里不认
+  try { parseAsOf(value) } catch { return false }
+  return true
+}
+
+function readOptions(dir, query, options) {
+  if (typeof dir !== 'string' || dir === '') return null
+  if (typeof query !== 'string' || !query.trim() || codePoints(query) > 500) return null
+  if (!plainObject(options)) return null
+  const given = {}
+  for (const key of Reflect.ownKeys(options)) {
+    if (typeof key !== 'string' || !OPTION_KEYS.has(key)) return null
+    const value = options[key]
+    if (value === undefined || (key === 'asOf' && value === null)) continue
+    given[key] = value
+  }
+  const { allows = null, limit = 10, maxChars = 16000, asOf = null, lang = 'zh' } = given
+  // allows 必填：一个库装着几段对话时，不传就等于全放行（A 设计 v0.4 第三节第 5 条）
+  if (typeof allows !== 'function') return null
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 20) return null
+  if (maxChars !== null && (!Number.isSafeInteger(maxChars) || maxChars < 2000)) return null
+  if (lang !== 'zh' && lang !== 'en') return null
+  if (asOf !== null && !checkAsOf(asOf)) return null
+  return { allows, limit, maxChars, asOf, lang }
+}
+
+function deepFreeze(value) {
+  if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value)
+    for (const key of Reflect.ownKeys(value)) deepFreeze(value[key])
+  }
+  return value
+}
+
+const isThenable = (value) => {
+  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) return false
+  try { return typeof value.then === 'function' } catch { return true }
+}
+
+// 宿主的 allows：每行交给它一份全新的、整份深冻结的拷贝；只认严格的 true / false。
+// 返回 thenable 时先接住它的 rejection，再报错：没人接的 rejection 会让宿主进程退出。
+function guardAllows(allows, marker) {
+  const invalid = () => {
+    const error = searchError('SEARCH_ALLOWS_INVALID')
+    marker.add(error)
+    return error
+  }
+  return (row) => {
+    const { id, source, chatKey, at, day, kind } = row
+    const view = deepFreeze(structuredClone({ id, source, chatKey, at, day, kind, state: row.then?.state }))
+    let out
+    try { out = allows(view) } catch { throw invalid() }
+    if (out === true || out === false) return out
+    if (isThenable(out)) {
+      try { Promise.resolve(out).then(undefined, () => {}) } catch { }
+    }
+    throw invalid()
+  }
+}
+
+// 进不了的行也不能当出处：引用它们的行一并进不来（keep 在 sourcedRows 里跟封存、撤回同一处判）
+function eligible(row) {
+  if (row.legacy || typeof row.id !== 'string' || row.id === '' || row.formerId) return false
+  if (row.chatKey !== undefined && row.chatKey !== null && typeof row.chatKey !== 'string') return false
+  return projectRecord(row).hasContent
+}
+
+// 白名单投影：别的经历的字段（反向引用、联想、章节、摘要）、refs、unfinished 一律不交进去。
+// 后记先筛再交：没有可交付字段的整条去掉，laterIndex 只数留下来的后记。
+function projectRow(row) {
+  const then = row.then || {}
+  const { quote } = then
+  return {
+    id: row.id, source: row.source, chatKey: row.chatKey, at: row.at,
+    then: { text: then.text, scene: then.scene, thought: then.thought, feeling: then.feeling,
+      quote: quote && { text: quote.text, source: quote.source }, state: then.state },
+    later: (Array.isArray(row.later) ? row.later : [])
+      .filter((note) => plainObject(note) && laterNoteHasContent(note))
+      .map(({ at, thought, feeling }) => ({ at, thought, feeling }))
+  }
+}
+
+/**
+ * searchMemory(dir, query, options) → searchRows 的完整结果 { status, text, moreGroups, items }。
+ * options：allows（必填，宿主的可见性判断，同步返回 true / false）、limit（1–20，默认 10）、
+ * maxChars（≥ 2000 或 null 不限，默认 16000）、asOf（YYYY-MM-DD 或带时区的完整时间）、lang（zh / en）。
+ */
+export function searchMemory(dir, query, options = {}) {
+  const args = readOptions(dir, query, options)
+  if (!args) throw searchError('SEARCH_ARG_INVALID')
+  if (fs.existsSync(path.join(dir, DB_FILE))) throw searchError('SEARCH_BACKEND_UNSUPPORTED')
+  const marker = new WeakSet()
+  const allows = guardAllows(args.allows, marker)
+  let rows
+  try {
+    rows = sourcedVisibleRows(dir, { asOf: args.asOf, backend: 'file', allows, keep: eligible })
+  } catch (error) {
+    if (marker.has(error)) throw searchError('SEARCH_ALLOWS_INVALID')
+    if (error?.code === 'MEMORY_CHANGED') throw searchError('SEARCH_STORE_BUSY')
+    throw searchError('SEARCH_STORE_UNREADABLE')
+  }
+  try {
+    return searchRows(rows.map(projectRow), query, { limit: args.limit, maxChars: args.maxChars, lang: args.lang, noteVariant: 'A' })
+  } catch {
+    throw searchError('SEARCH_INTERNAL')
+  }
+}

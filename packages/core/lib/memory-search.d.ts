@@ -1,0 +1,38 @@
+import type { SearchRowsResult } from './search-core.js'
+
+export type SearchErrorCode =
+  | 'SEARCH_ARG_INVALID'
+  | 'SEARCH_BACKEND_UNSUPPORTED'
+  | 'SEARCH_ALLOWS_INVALID'
+  | 'SEARCH_STORE_UNREADABLE'
+  | 'SEARCH_STORE_BUSY'
+  | 'SEARCH_INTERNAL'
+
+/** 交给宿主 allows 的那一份：每行一份全新的拷贝，整份深冻结。 */
+export interface SearchAllowsRow {
+  readonly id: string
+  readonly source?: unknown
+  readonly chatKey?: string | null
+  readonly at?: unknown
+  readonly day?: unknown
+  readonly kind?: unknown
+  readonly state?: unknown
+}
+
+export interface SearchMemoryOptions {
+  /** 必填。宿主的可见性判断：必须同步返回严格的 true 或 false。只有一段对话的宿主传 () => true。 */
+  allows: (row: SearchAllowsRow) => boolean
+  /** 1–20，默认 10 */
+  limit?: number
+  /** ≥ 2000 的整数，或 null（不限）；默认 16000 */
+  maxChars?: number | null
+  /** YYYY-MM-DD（本机时区当天结束），或带时区的完整时间；null 当没传 */
+  asOf?: string | null
+  lang?: 'zh' | 'en'
+}
+
+export const SEARCH_ERROR_MESSAGES: Readonly<Record<SearchErrorCode, string>>
+export function searchError(code: SearchErrorCode): Error & { code: SearchErrorCode }
+
+/** 实验层：随时可能改名、改参数。出错时抛带 code（SearchErrorCode）的 Error。 */
+export function searchMemory(dir: string, query: string, options?: SearchMemoryOptions): SearchRowsResult

@@ -18,6 +18,7 @@ import { recallDetail } from '../packages/core/lib/detail-recall.js'
 import { recallWithCandidates } from '../packages/core/lib/recall-candidates.js'
 import { surface } from '../packages/core/lib/injection.js'
 import { readLayers, visibleEvents } from '../packages/core/lib/memory-layers.js'
+import { searchMemory } from '../packages/core/lib/memory-search.js'
 import { generateStarMap } from '../tools/star-map.mjs'
 import { createServer, buildTools } from '../packages/core/bin/whale-memory-mcp.mjs'
 import { createApp } from '../packages/core/bin/whale-memory-serve.mjs'
@@ -50,7 +51,7 @@ const DISPLAY = {
   './changed': new Set(['changedSince']),
   './injection': new Set(['surface'])
 }
-const ROOT_DISPLAY_FNS = new Set(['recallDetail', 'recallLocal', 'recallWithCandidates', 'explainRecall'])
+const ROOT_DISPLAY_FNS = new Set(['recallDetail', 'recallLocal', 'recallWithCandidates', 'explainRecall', 'searchMemory'])
 const seenRegistry = new Set()
 function categoryOf(id) {
   const value = Object.hasOwn(REGISTRY, id) ? REGISTRY[id] : undefined
@@ -85,7 +86,7 @@ const ROOT_MODULE = {
   scopeKey: '', sealEvents: './seal-events', selfActions: '', selfExperience: './self-experience', selfMemory: './self-memory', selfPrompt: './self-prompt', selfSettings: './self-settings',
   sessionCard: '', timeSense: './time-sense', tombstones: './tombstones', unfinishedEvents: './unfinished-events', unsaid: './unsaid', waking: './waking'
 }
-const ROOT_DISPLAY = new Set(['recallDetail', 'recallLocal', 'recallWithCandidates', 'explainRecall'])
+const ROOT_DISPLAY = new Set(['recallDetail', 'recallLocal', 'recallWithCandidates', 'explainRecall', 'searchMemory'])
 function rootMemberProbe(namespace, name) {
   if (namespace === 'factKey') return ['readAll', 'readFacts', 'currentFacts', 'historyOf', 'factsForExp'].includes(name) ? 'fact:' + name : ''
   if (namespace === 'memoryLayers') return ['readLayers', 'visibleEvents'].includes(name) ? 'layers:' + name : ''
@@ -131,7 +132,8 @@ const TOOL_CATEGORY = {
   memory_write: '业务写', memory_revise: '业务写', memory_unfinished: '业务写', memory_link: '业务写', memory_chapter: '业务写',
   memory_seal: '管理',
   memory_detail: '展示读取', memory_recall: '展示读取', memory_read: '展示读取', memory_recap: '展示读取', memory_chapters: '展示读取',
-  memory_book: '展示读取', memory_waking: '展示读取', memory_recall_local: '展示读取', memory_recall_dual: '展示读取', memory_attention: '展示读取'
+  memory_book: '展示读取', memory_waking: '展示读取', memory_recall_local: '展示读取', memory_recall_dual: '展示读取', memory_attention: '展示读取',
+  memory_search: '展示读取'
 }
 const DRAWER_TOOLS = new Set(['memory_unsaid', 'memory_imagined'])
 function toolCategory(tool, args) {
@@ -319,7 +321,7 @@ const MARK = {
   later: 'CANARY_LATER_7F3A', fact: 'CANARY_FACT_7F3A', unfinished: 'CANARY_UNFINISHED_7F3A'
 }
 const MARKERS = Object.values(MARK)
-function makeWorld(t) {
+function makeWorld(t, { claim = true } = {}) {
   const data = tmpDir('whale-read-gate-world-')
   t.after(() => safeRemove(data))
   const dir = path.join(data, 'plugin-data', 'biomimetic-memory')
@@ -329,7 +331,7 @@ function makeWorld(t) {
   const row = (id, text, extra = {}) => ({ id, at, day, author: 'self', source: 'own-time', kind: '其它', weight: 'normal', status: 'kept', later: [], then: { text, scene: '', feeling: [], thought: '', unfinished: '', quote: null, state: null }, ...extra })
   fs.writeFileSync(path.join(dir, 'self-experience.jsonl'), [
     row('exp_VISIBLE', '普通可见正文'),
-    row(MARK.id, MARK.body, { formerId: MARK.old, then: { text: MARK.body, scene: '', feeling: [], thought: '当时', unfinished: MARK.unfinished, quote: null, state: null } }),
+    row(MARK.id, MARK.body, { ...(claim ? { formerId: MARK.old } : {}), then: { text: MARK.body, scene: '', feeling: [], thought: '当时', unfinished: MARK.unfinished, quote: null, state: null } }),
     row('exp_SHARED_A', '共用旧 id 甲', { formerId: MARK.old }),
     row('exp_SHARED_B', '共用旧 id 乙', { formerId: MARK.old })
   ].map(JSON.stringify).join('\n') + '\n')
@@ -351,6 +353,12 @@ function corrupt(world, kind) {
   fs.appendFileSync(path.join(world.dir, name), '{bad\n')
 }
 const ERROR_CODE = { seal: 'SEAL_EVENTS_CORRUPT', tomb: 'TOMBSTONES_CORRUPT', experience: 'EXPERIENCE_CORRUPT' }
+// 主动查询档（searchMemory / memory_search）的两处不同，都是它的设计：
+// 1. 库坏了一律报 SEARCH_STORE_UNREADABLE，不细分是哪个文件坏（照样 fail closed，不交任何内容）；
+// 2. 带 formerId（认领过旧 id）的行整行进不来，所以金丝雀那条不认领旧 id，否则解封后的正对照永远看不到它。
+// 退化探针用一个查不到东西的查询：空查询是参数错，走不到读库。
+const SEARCH_MISS = '查不到的东西'
+const SEARCH_GATE = { world: { claim: false }, codes: { seal: 'SEARCH_STORE_UNREADABLE', tomb: 'SEARCH_STORE_UNREADABLE', experience: 'SEARCH_STORE_UNREADABLE' } }
 function dump(value) {
   return JSON.stringify(value, (key, item) => item instanceof Map ? Object.fromEntries(item) : item instanceof Set ? [...item] : typeof item === 'function' ? '[function]' : item)
 }
@@ -398,6 +406,7 @@ probe('script:star-map-write', async (w) => {
 })
 probe('root:recallWithCandidates', async (w, degenerate) => recallWithCandidates(w.dir, degenerate ? '' : MARK.body, { limit: degenerate ? 0 : 10, k: 5 }))
 probe('root:recallDetail', async (w, degenerate) => recallDetail(w.dir, degenerate ? '呢' : MARK.body + ' 是什么'))
+probe('root:searchMemory', async (w, degenerate) => searchMemory(w.dir, degenerate ? SEARCH_MISS : MARK.body, { allows: () => true }), SEARCH_GATE)
 probe('root:explainRecall', async (w, degenerate) => root.explainRecall(w.dir, degenerate ? '' : MARK.body, { limit: degenerate ? 0 : 10 }))
 probe('factory:active', async (w) => activeFactory(w.dir, { chatKey: 'local:owner', allows: () => true })({ turn: 1, trigger: 'wake' }))
 probe('factory:active-return', async (w) => activeFactory(w.dir, { chatKey: 'local:owner', allows: () => true })({ turn: 1, trigger: 'wake' }))
@@ -426,7 +435,8 @@ probe('external:dual', async (w, degenerate) => withFakeModel((port) => root.dua
 
 const TOOL_DEFAULTS = {
   memory_detail: { query: '呢' }, memory_recall: {}, memory_read: {}, memory_recap: {}, memory_chapters: {}, memory_book: {}, memory_waking: { peek: true },
-  memory_recall_local: { query: '' }, memory_recall_dual: { query: '' }, memory_attention: { turn: 1, trigger: 'wake' }
+  memory_recall_local: { query: '' }, memory_recall_dual: { query: '' }, memory_attention: { turn: 1, trigger: 'wake' },
+  memory_search: { query: SEARCH_MISS }
 }
 function toolArgs(name, args, degenerate) {
   const out = { ...(TOOL_DEFAULTS[name] || {}), ...args }
@@ -438,6 +448,7 @@ function toolArgs(name, args, degenerate) {
   // 审23-阻断5：退化探针保留被测的模式参数（candidates、ranker 等），不删也不改成 literal；
   // 否则「candidates: true + 坏日志 + 空查询」这条路径根本没被测到。
   if (name === 'memory_read') out.limit = degenerate ? 0 : 50
+  if (name === 'memory_search') out.query = degenerate ? SEARCH_MISS : MARK.body
   if (name === 'memory_waking') out.peek = true
   if (name === 'memory_attention') { out.turn = 1; if (degenerate) { out.trigger = 'wake'; out.text = '' } else if (out.trigger === 'wake') out.text = '' ; else out.text = MARK.body }
   return out
@@ -471,7 +482,7 @@ for (const key of new Set([...entries.values()].map((entry) => entry.probe).filt
         } finally { if (old === undefined) delete process.env.WHALE_LOCAL_RECALL_PORT; else process.env.WHALE_LOCAL_RECALL_PORT = old }
       }
       return ['memory_recall_local', 'memory_recall_dual'].includes(name) || (name === 'memory_attention' && args.trigger === 'message') ? withFakeModel(run) : run(null)
-    }, name === 'memory_chapters' ? { count: chapterCount } : {})
+    }, name === 'memory_chapters' ? { count: chapterCount } : name === 'memory_search' ? SEARCH_GATE : {})
     continue
   }
   if (key.startsWith('http:')) {
@@ -491,7 +502,7 @@ for (const key of new Set([...entries.values()].map((entry) => entry.probe).filt
         } finally { if (old === undefined) delete process.env.WHALE_LOCAL_RECALL_PORT; else process.env.WHALE_LOCAL_RECALL_PORT = old }
       }
       return ['memory_recall_local', 'memory_recall_dual'].includes(name) || (name === 'memory_attention' && args.trigger === 'message') ? withFakeModel(run) : run(null)
-    }, name === 'memory_chapters' ? { count: chapterCount } : {})
+    }, name === 'memory_chapters' ? { count: chapterCount } : name === 'memory_search' ? SEARCH_GATE : {})
   }
 }
 
@@ -533,12 +544,12 @@ for (const key of [...neededProbes].sort()) {
     const definition = probes.get(key)
     assert.ok(definition, key)
     for (const kind of ['seal', 'tomb', 'experience']) {
-      const world = makeWorld(t)
+      const world = makeWorld(t, definition.world)
       corrupt(world, kind)
-      await expectCode(() => definition.run(world, true), ERROR_CODE[kind])
+      await expectCode(() => definition.run(world, true), definition.codes?.[kind] || ERROR_CODE[kind])
     }
 
-    const world = makeWorld(t)
+    const world = makeWorld(t, definition.world)
     const beforeValue = await definition.run(world, false)
     if (definition.count) {
       assert.equal(typeof definition.count(beforeValue), 'number')

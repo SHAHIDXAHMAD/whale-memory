@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+### Added — 主动查询档（实验层）：`searchMemory` 和 MCP 工具 `memory_search`
+
+- 新的实验层入口：根入口导出 `searchMemory(dir, query, { allows, limit, maxChars, asOf, lang })`，MCP（只在 full 档，工具表最末）多一个只读工具 `memory_search`。按对话分组，从旧到新给出最相关的原文；MCP 只回 `{ ok, status, text }`。
+- 只读「现在看得见、出处也都看得见」的经历：跟 `visibleEvents` 走同一份取行规则（封存按现在算、墓碑、出处），另外旧格式行、带旧别名的行、会话键不是字符串的行、没有可交付内容的行都不进，也不能当出处。别的经历的字段（反向引用、联想、章节、摘要）不交进去；整条想象或全空白的后记先去掉再编号。
+- 会话范围：MCP 和本机服务上，带会话键的记录只有开了 `--owner true` 且是主人自己的会话才交。同一服务器上的其它读工具不按会话键过滤。
+- 预算默认 16000 字，MCP 的 `maxChars` 最多 32000。
+- 报错只用 `SEARCH_*` 几种代码，不带路径和原文；本机服务里 `SEARCH_ARG_INVALID` 回 400，`SEARCH_STORE_BUSY` 回 503，其它回 500。
+- 检索核心按对话分组时把会话键也算进去：同一来源、同名 episode、不同会话分成两组。
+- 旧入口不变：`visibleEvents`、`readLayers`、`readRecallLayers`、dual、active-memory 的结果、报错和宿主 `allows` 的调用顺序都跟以前一样；MCP 其它工具的名字、说明、schema 都没变。
+
+细节、保证和不保证的，见 [MCP 适配器](adapters/mcp/README.md)。
+
 ### Changed — 统一身份 ①：一条经历是谁、封没封、撤回和导入怎么认（见 [contract-v1-zh.md](docs/contract-v1-zh.md) §3.2-5 / §3.4-2 / 第四节、[擦除与审计](docs/erase-audit-zh.md)）
 
 以前几处代码各自判断「这个 id 是哪条经历的」，说法不一，旧数据里会出现封了的经历被放出来、事件挂错人的情况。现在只有一套判据（新模块 `lib/identity.js`）：当前 id 相同的行算一条经历；每条经历的旧 id（v1 行的 `formerId`，没有 id 的旧格式行按时间算出的 0.10 之前旧 id）分成三类：

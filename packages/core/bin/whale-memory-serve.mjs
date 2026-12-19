@@ -291,6 +291,10 @@ const DOCTOR_MESSAGE = 'The check itself failed; details are only in the service
 function classify(error) {
   const code = typeof error?.code === 'string' ? error.code : ''
   const message = String(error && error.message ? error.message : error)
+  // 主动查询档（memory_search）：参数错是调用方的事，按 400 回；读的过程中库变了按「稍后重试」回。其它 SEARCH_* 照下面的规则落 500
+  if (code === 'SEARCH_ARG_INVALID') return { status: 400, code: 'rejected', message }
+  if (code === 'SEARCH_STORE_BUSY') return { status: 503, code: 'busy', message: BUSY_MESSAGE, detail: code, retryAfter: RETRY_AFTER_SECONDS }
+  if (code.startsWith('SEARCH_')) return { status: 500, code: 'storage_error', message: STORAGE_MESSAGE, detail: code, raw: message }
   if (code === 'LOCK_TIMEOUT' || code === 'STORE_BUSY') return { status: 503, code: 'busy', message: BUSY_MESSAGE, detail: code, retryAfter: RETRY_AFTER_SECONDS }
   // 审23-应改2：库层标明可以原样给调用方看的输入错误（只含调用方给的值），外壳只做协议转换：400 rejected，带上 code
   if (error?.publicMessage === true) return { status: 400, code: 'rejected', message, detail: code || undefined }

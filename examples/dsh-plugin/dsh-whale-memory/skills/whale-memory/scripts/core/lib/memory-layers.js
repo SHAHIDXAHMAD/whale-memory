@@ -41,8 +41,9 @@ export function resolveRecallLayer(query, layer = 'all', context = '') {
 
 // A reflection may cite another event. Admit it only after every cited
 // source is visible. Missing sources and cycles cannot establish provenance.
-function sourcedRows(rows, allows, retired) {
-  const available = rows.filter(row => !retired.has(row.id) && !row.sealed && !row.duplicateOf && allows(row))
+function sourcedRows(rows, allows, retired, keep) {
+  // keep 在前、allows 在后：visibleEvents 的 keep 恒真，宿主 allows 被调用的次数和先后不变
+  const available = rows.filter(row => !retired.has(row.id) && !row.sealed && !row.duplicateOf && keep(row) && allows(row))
   const aliases = new Map()
   for (const row of available) {
     aliases.set(row.id, row.id)
@@ -71,13 +72,15 @@ function sourcedRows(rows, allows, retired) {
   return available.filter(row => admitted.has(row.id))
 }
 
-// Views share an event id and its seal. Keep original field paths for citations.
-export function visibleEvents(dir, options = {}) {
-  // 经历、墓碑和来源闭包在同一次一致读里完成；异步调用方可以复用这份快照。
-  return withConsistentRead(dir, () => visibleEventsOnce(dir, options))
+// 默认视图 + 墓碑 + 出处规则。visibleEvents 和 searchMemory（memory-search.js）都走这一条，规则只有一份。
+// 只从选项里取这四个键，别的键一律不往下传。不写进 memory-layers.d.ts：公开的 memoryLayers 运行时
+// 导出的是 public-memory-layers.js，那里没有它。
+// 经历、墓碑和来源闭包在同一次一致读里完成；读的过程中库变了就整次重算一次，再变抛 MEMORY_CHANGED。
+export function sourcedVisibleRows(dir, options = {}) {
+  return withConsistentRead(dir, () => sourcedVisibleRowsOnce(dir, options))
 }
 
-function visibleEventsOnce(dir, { asOf = null, backend = 'file', allows = () => true } = {}) {
+function sourcedVisibleRowsOnce(dir, { asOf = null, backend = 'file', allows = () => true, keep = () => true } = {}) {
   // 默认视图（封存按现在算）；引用了看不见的经历的回想也一起关掉（出处规则，见 visibility.js 的 closeDependents）
   const rows = expInternals.loadView(dir, { asOf, backend, closeDependents: true })
   const tombstones = readTombstones(dir)
@@ -91,7 +94,12 @@ function visibleEventsOnce(dir, { asOf = null, backend = 'file', allows = () => 
     if (mark.ambiguousIds !== undefined && !Array.isArray(mark.ambiguousIds)) throw Error('invalid tombstone aliases')
     for (const id of mark.ambiguousIds || []) retired.add(id)
   }
-  return sourcedRows(rows, allows, retired).map(row => {
+  return sourcedRows(rows, allows, retired, keep)
+}
+
+// Views share an event id and its seal. Keep original field paths for citations.
+export function visibleEvents(dir, { asOf = null, backend = 'file', allows = () => true } = {}) {
+  return sourcedVisibleRows(dir, { asOf, backend, allows }).map(row => {
     // loadAll also attaches backlinks and summaries of other events. The
     // recall boundary exports only this event's fields and admitted source ids.
     const { text, scene, thought, quote, feeling, refs } = row.then

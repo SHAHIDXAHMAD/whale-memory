@@ -84,6 +84,18 @@ So you can ask her "what did you think then" and "how do you see it now", and ea
   When you really need everything (backup, export, migration, health checks, or she wants to look herself), pass `{ includeSealed: true, reason: 'what it is for' }`; without `reason` the read throws (`includeSealed` only accepts a boolean).
 - **It never treats an imagining as something that happened.** The futures she imagines (hopes, fears) live in a separate drawer that never comes up by itself and can never be used to show that anything happened (0.40+, off by default; see section 4 of [host-boundary-zh.md](docs/host-boundary-zh.md)).
 
+## Looking up earlier conversations (experimental)
+
+When she needs to answer about the past with the original wording and times, use the MCP tool `memory_search`, or `searchMemory(dir, query, { allows, limit, maxChars, asOf, lang })` from the library. It groups records by conversation and gives the most relevant originals from old to new. Experimental: names and parameters may change; pin the version if you use it.
+
+- `status`: `ok` everything fit; `partial` something did not fit, so search again with a larger `maxChars`; `none` nothing was found this time, so do not invent anything.
+- **Guaranteed**: sealed and erased experiences, and reflections that cite something not visible, never appear; `memory_search` only returns records within the conversation scope; an unreadable store fails the whole search instead of looking empty.
+- **Not guaranteed**: a conversation chain only hides the later experiences of the same conversation when the host wrote `then.refs` as agreed; notes added later to an earlier experience and retellings in other conversations are not hidden; the other read tools on the same server do not filter by conversation key; notes on an old id carried by a duplicate row are merged in with the identity; timing is a side channel.
+- `allows` is required and must return true or false synchronously: a host with a single conversation passes `() => true`; a host that keeps several conversations in one store decides by the conversation key. When experiences carry a conversation key and the MCP server runs without `--owner true`, `memory_search` finds nothing.
+- The budget defaults to 16000 characters, at most 32000 over MCP. On the LongMemEval dev set, 16000 answers 206/252 and 64000 answers 221/252 (strong baseline in the same batch: 222.5); Chinese uses more tokens for the same number of characters.
+- When looking back at a day, records are cut by their `at`, but the time shown is the host's `state.at`, which can be later than `asOf`.
+- Error codes: `SEARCH_ARG_INVALID` (400 on the local service), `SEARCH_STORE_BUSY` (503 with `Retry-After`), `SEARCH_BACKEND_UNSUPPORTED` / `SEARCH_STORE_UNREADABLE` / `SEARCH_INTERNAL` (500), `SEARCH_ALLOWS_INVALID` (library only). Details in the [MCP adapter](adapters/mcp/README.md) (Chinese).
+
 ## Use it from code
 
 | What you want | Where to start |

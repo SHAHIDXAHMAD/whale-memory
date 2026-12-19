@@ -203,6 +203,7 @@ test('T6/T7 MCP（--owner true --imagined true）：除抽屉工具外的每个�
     memory_unsaid: [{ action: 'list' }],
     memory_recall_local: [{ query: '北岬' }],
     memory_recall_dual: [{ query: '北岬看海' }],
+    memory_search: [{ query: '北岬' }, { query: '等春天坐船去北岬看海', limit: 20, maxChars: 32000 }],
     memory_attention: [{ turn: 1, trigger: 'message', text: '还记得北岬吗' }, { turn: 2, trigger: 'wake' }]
   }
   const results = await mcpSession({ data, log, phase: 'mcp-battery', port: model.port }, async (req) => {

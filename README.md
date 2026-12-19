@@ -84,6 +84,18 @@ npx -p whale-memory-core whale-demo
   存储以 JSONL 为准；旧的 `dualWrite: false` 已删除。目录里有 SQLite 库时，默认 file 读取也会先核两边的封存历史，分叉就拒绝。
 - **不把想象当成发生过。** 她想象的以后（盼的、怕的）放在单独的抽屉里，不会自己出现，也不能拿来证明哪件事发生过（0.40 起，默认关；见[宿主边界](docs/host-boundary-zh.md)第四节）。
 
+## 查以前的对话（实验层）
+
+要回答以前的事、要原话和时间时，用 MCP 工具 `memory_search`，或者库里的 `searchMemory(dir, query, { allows, limit, maxChars, asOf, lang })`。它按对话分组，从旧到新给出最相关的原文。实验层：名字和参数都可能改，要用请锁定版本。
+
+- `status`：`ok` 都放下了；`partial` 有没放下的，可以把 `maxChars` 调大再查；`none` 这次没找到，别编。
+- **保证**：封存的、撤回的、引用了看不见的经历的，都不出现；`memory_search` 只交出会话范围内的记录；库读不出来时整次报错，不当成查空。
+- **不保证**：会话链只在宿主照约定写了 `then.refs` 时才挡住同一会话后面的经历，更早经历上后来追加的后记、别的会话里的复述都挡不住；同一服务器上的其它读工具不按会话键过滤；重复行带的旧 id 上的后记会随身份合并进来；耗时是一条侧信道。
+- `allows` 必填，同步返回 true / false：只有一段对话的宿主传 `() => true`，一个库装几段对话的宿主按会话键自己判。经历带会话键、MCP 服务器又没开 `--owner true` 时，`memory_search` 什么都查不到。
+- 预算默认 16000 字，MCP 最多 32000。LongMemEval 开发集上 16000 答对 206/252，64000 是 221/252（同批强基线 222.5）；中文同样字数的 token 更多。
+- 回看某一天时，按记录的 `at` 截，显示的是宿主写的 `state.at`，可能晚于 `asOf`。
+- 报错代码 `SEARCH_ARG_INVALID`（本机服务回 400）、`SEARCH_STORE_BUSY`（503，带 `Retry-After`）、`SEARCH_BACKEND_UNSUPPORTED` / `SEARCH_STORE_UNREADABLE` / `SEARCH_INTERNAL`（500）、`SEARCH_ALLOWS_INVALID`（只在库函数里）。细节见 [MCP 适配器](adapters/mcp/README.md#查以前的对话memory_search实验层)。
+
 ## 在代码里用
 
 | 你想做什么 | 从哪里开始 |

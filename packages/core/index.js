@@ -50,3 +50,5 @@ export { explainRecall } from './lib/recall-explain.js'
 export { evidenceWindows } from './lib/evidence-windows.js'
 export { renderHitsForContext } from './lib/context-budget.js'
 export { recallWithCandidates } from './lib/recall-candidates.js'
+// 主动查询档（实验层）：只读看得见、出处也看得见的经历，按对话分组给原文
+export { searchMemory } from './lib/memory-search.js'

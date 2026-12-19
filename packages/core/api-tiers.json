@@ -168,6 +168,7 @@
     "renderHitsForContext": "experimental",
     "scopeKey": "experimental",
     "sealEvents": "experimental",
+    "searchMemory": "experimental",
     "selfActions": "experimental",
     "selfExperience": "stable",
     "selfMemory": "experimental",

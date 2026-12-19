@@ -80,6 +80,8 @@ export interface SearchRowsResult {
   items: SearchItem[]
 }
 
+/** 一条后记有没有可交付的字段（跟 projectRecord 同一套判断）。 */
+export function laterNoteHasContent(note: any): boolean
 export function projectRecord(row: any): ProjectedRecord
 export function scoreTexts(texts: string[], query: string): ScoreTextsResult
 export function rankAll(rows: any[], query: string): RankAllResult
