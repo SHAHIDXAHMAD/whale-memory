@@ -12,6 +12,9 @@
 // 3. 纯函数：输入是 loadAll 读出来的 rows（封存、asOf、backend 都由调用方先处理完），
 //    这里不读盘、不写盘。越权的东西（封存的、找不到的）一律不连。
 //    所以本文件不 import self-experience：那会绕成环，也会让"纯函数"变成"顺手读个盘"。
+//    输入应来自默认视图（0.43 起 loadAll 默认就不含封存的）；带 sealed 标记的行和指向它们的引用、联想，
+//    这里再挡一道（visibility.dropMarked，不读盘）。只有 includeSealed: true 时才放开。
+import { dropMarked, sealedSwitch } from './visibility.js'
 
 // 三种邻接来源。强弱顺序就是排 via.kind 的顺序：写出处 > 后来连的 > 同一段日子
 export const KINDS = ['refs', 'link', 'chapter']
@@ -25,9 +28,10 @@ const MAX_VIA_SEEDS = 5
 // - chapters：她起过名字的那段日子；同一章节的成员互为一跳（大章节不两两连边，查邻居时现展开）
 //
 // 封存 / 重复 id / 找不到的引用不参与：邻接表里只留"看得见且确实存在"的两头。
-export function buildAdjacency(rows = [], { includeSealed = false } = {}) {
+export function buildAdjacency(rows = [], { includeSealed } = {}) {
+  includeSealed = sealedSwitch(includeSealed)
   const byId = new Map()
-  for (const row of rows) {
+  for (const row of includeSealed ? rows : dropMarked(rows)) {
     if (!row || !row.id) continue
     if (row.duplicateOf) continue
     if (!includeSealed && row.sealed) continue
@@ -94,14 +98,18 @@ export function neighboursOf(graph, id) {
 //   ③ 时间（新的先补，和字面检索的并列口径一致）
 // 排序取前 limit - hits.length 条。已经在基础命中里的不补（不许插队，也不许重复）。
 // 返回的每条都带 via：{ seeds, seedCount, kind }，说明"因为想起哪几条才想到它"。
-export function expandHits({ rows = [], hits = [], limit = 0, includeSealed = false } = {}) {
-  const base = Array.isArray(hits) ? hits.filter((h) => h && h.id) : []
+export function expandHits({ rows = [], hits = [], limit = 0, includeSealed } = {}) {
+  includeSealed = sealedSwitch(includeSealed)
+  // 种子也要过一道：带 sealed 标记的命中不当种子（不然 via.seeds 会带出封存 id），名额按过滤后的算
+  const base = Array.isArray(hits) ? hits.filter((h) => h && h.id && (includeSealed || !h.sealed)) : []
   const size = Number(limit)
   if (!base.length) return []
   if (!Number.isFinite(size) || size <= base.length) return []
   if (!Array.isArray(rows) || !rows.length) return []
 
-  const graph = buildAdjacency(rows, { includeSealed })
+  // 默认模式：命中（hits）和行（rows）两边带的封存标记合在一起算隐藏身份——rows 可能是封存之前的旧快照，
+  // 那里被封存的那条还没有标记；不合在一起的话，它会被当成补位候选整条补回来
+  const graph = buildAdjacency(includeSealed ? rows : dropMarked(rows, { also: Array.isArray(hits) ? hits : [] }), { includeSealed })
   const taken = new Set(base.map((h) => h.id))
   const candidates = new Map()
   const remember = (id, seedIndex, kind) => {

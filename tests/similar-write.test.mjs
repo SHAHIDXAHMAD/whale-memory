@@ -168,7 +168,7 @@ sq('sqlite 后端：同样只写进第一条；封存的同样不比', (t) => {
   assert.equal(res.similar.id, first.row.id)
   assert.equal(setSealed(dir, { id: first.row.id, sealed: true }, { backend: 'sqlite' }).ok, true)
   assert.equal(addExperienceChecked(dir, { text: TAROT[2] }, { backend: 'sqlite' }).written, true)
-  assert.equal(loadAll(dir, { backend: 'sqlite' }).length, 3)
+  assert.equal(loadAll(dir, { backend: 'sqlite', includeSealed: true, reason: 'test:count-all' }).length, 3)
 })
 
 // ── MCP ────────────────────────────────────────────────────────────────

@@ -42,6 +42,8 @@ const root = fileURLToPath(new URL('../', import.meta.url))
 const MIGRATE = path.join(root, 'tools', 'migrate-storage.mjs')
 const READERS = { later: laterEvents, seal: sealEvents, recall: recallEvents, unfinished: unfinishedEvents, link: linkEvents, chapter: chapterEvents }
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex')
+// 迁移演练核的是整份数据（封存的也要逐条相同）：0.43 起默认视图挡封存，这里走全量视图并写明用途
+const FULL = { includeSealed: true, reason: 'migrate-drill' }
 
 // ---------------------------------------------------------------- 参数
 
@@ -141,15 +143,15 @@ function removeDb(dir) {
 
 // file 后端与 sqlite 后端读出来必须逐字段相同：记录走 loadAll（含合并），事件走各自模块/快照的原始行
 function compareBackends(dir) {
-  const viaFile = loadAll(dir, { backend: 'file' })
-  const viaSqlite = loadAll(dir, { backend: 'sqlite' })
+  const viaFile = loadAll(dir, { backend: 'file', ...FULL })
+  const viaSqlite = loadAll(dir, { backend: 'sqlite', ...FULL })
   if (JSON.stringify(viaFile) !== JSON.stringify(viaSqlite)) {
     return { ok: false, why: 'loadAll 两个后端结果不同（file ' + viaFile.length + ' / sqlite ' + viaSqlite.length + ' 条）' }
   }
   const snap = readSnapshot(dir)
   let events = 0
   for (const kind of KIND_NAMES) {
-    const file = READERS[kind].readAll(dir)
+    const file = READERS[kind].readAll(dir, FULL)
     if (file.bad) return { ok: false, why: kind + ' 事件：源文件里有 ' + file.bad + ' 行坏行' }
     if (snap.events[kind].bad) return { ok: false, why: kind + ' 事件：库里有 ' + snap.events[kind].bad + ' 行不合格' }
     const a = JSON.stringify(file.rows)
@@ -180,7 +182,7 @@ function caseRepeatable(base, seedDir) {
   if (seedDir) {
     // --from：所有用例都用这份真实数据（复制出来的一份），两边不会各演一套
     const copied = copyReadonly(seedDir, dir)
-    built = { records: loadAll(dir).length }
+    built = { records: loadAll(dir, FULL).length }
     step('复制真实样本', copied.length + ' 个文件，记录 ' + built.records + ' 条')
   } else {
     built = makeFixture(dir)
@@ -203,9 +205,9 @@ function caseRepeatable(base, seedDir) {
   removeDb(dir)
   check(!fs.existsSync(path.join(dir, DB_FILE)), '回滚后 memory.sqlite 应该不在了')
   let threw = null
-  try { loadAll(dir, { backend: 'sqlite' }) } catch (error) { threw = error }
+  try { loadAll(dir, { backend: 'sqlite', ...FULL }) } catch (error) { threw = error }
   check(threw && threw.code === 'STORAGE_NOT_MIGRATED', '回滚后读 sqlite 应报 STORAGE_NOT_MIGRATED', threw ? String(threw.code) : '没有抛错')
-  check(loadAll(dir).length === built.records, '回滚后 file 后端照常')
+  check(loadAll(dir, FULL).length === built.records, '回滚后 file 后端照常')
   step('回滚', '删库 → sqlite 报 STORAGE_NOT_MIGRATED，file 照常（' + built.records + ' 条）')
 
   // 再迁移：结果必须和第一次一模一样
@@ -220,7 +222,7 @@ function caseRepeatable(base, seedDir) {
   // 迁移之后源文件又变了：读库必须 fail closed，删库重迁之后恢复
   addExperience(dir, { text: '迁移之后又写了一条' })
   threw = null
-  try { loadAll(dir, { backend: 'sqlite' }) } catch (error) { threw = error }
+  try { loadAll(dir, { backend: 'sqlite', ...FULL }) } catch (error) { threw = error }
   check(threw && threw.code === 'STORAGE_STALE', '源文件变过之后读库应报 STORAGE_STALE', threw ? String(threw.code) : '没有抛错')
   removeDb(dir)
   const third = migrate(dir)
@@ -265,7 +267,7 @@ function caseFromRealData(base) {
   if (!copied.includes('self-experience.jsonl')) {
     check(false, '--from 目录里没有 self-experience.jsonl，没什么可演练的')
   }
-  const records = loadAll(dir).length
+  const records = loadAll(dir, FULL).length
   step('复制真实目录', copied.length + ' 个文件，记录 ' + records + ' 条（只读样本，演练在副本上）')
   const res = migrate(dir)
   check(res.status === 0, '真实样本应能迁移', 'exit ' + res.status + '；' + (res.stderr || '').trim().split('\n').slice(-1)[0])

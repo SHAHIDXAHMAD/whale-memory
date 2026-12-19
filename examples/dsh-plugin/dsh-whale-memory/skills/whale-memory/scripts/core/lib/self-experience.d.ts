@@ -63,8 +63,11 @@ export interface Experience {
     /** 用 asOf 读时：这条是在那一刻**之后**才封存的（各展示路径照样过滤；点名读会说明是"后来封存的"） */
     afterAsOf?: boolean
   }
-  /** 事后联想（0.14 起）：她亲手连起来的另一件事，两头都能看到 */
-  links?: Array<ExperienceBrief & { reason: string; linkDay: string }>
+  /**
+   * 事后联想（0.14 起）：她亲手连起来的另一件事，两头都能看到。
+   * 全量视图里另一头封存着时只给 { id, day, sealed: true, linkDay }，没有 reason / text（默认视图里这种项整条去掉）
+   */
+  links?: Array<(ExperienceBrief & { reason: string; linkDay: string; sealed?: undefined }) | { id: string; day: string; sealed: true; linkDay: string }>
   /** 这一天落在她起过名字的哪段日子里（0.14 起） */
   chapters?: Array<{ id: string; name: string }>
   recalls?: number
@@ -104,14 +107,19 @@ export const LIMITS: Record<string, number>
 /** 读哪个容器：file（默认，JSONL）或 sqlite（memory.sqlite；拿不到 node:sqlite、没迁移、迁移后 JSONL 又变过都会抛错，不静默退回 file） */
 export type StorageBackendName = 'file' | 'sqlite'
 
-export function loadAll(dir: string, opts?: { asOf?: AsOf; allowSealCorrupt?: boolean; allowCorrupt?: boolean; backend?: StorageBackendName }): Experience[]
+/**
+ * 默认视图（0.43 起）：现在封存着的经历不返回（asOf 回看也一样），别的记录上指向它的 then.refs / refsInfo / citedBy / links 一并去掉；
+ * 封存日志有坏行抛 SEAL_EVENTS_CORRUPT。includeSealed: true + reason（非空）= 全量视图（封存的带 sealed 标记），
+ * 只有 includeSealed 没有 reason 抛 SEALED_REASON_REQUIRED。
+ */
+export function loadAll(dir: string, opts?: { asOf?: AsOf; allowSealCorrupt?: boolean; allowCorrupt?: boolean; backend?: StorageBackendName; includeSealed?: boolean; reason?: string }): Experience[]
 
 /**
  * 逐条读：不建全量数组，内存只跟一份小索引走（id / 日子 / 前 24 字 / 封存），产出的每条与 loadAll 逐字段相同。
  * 代价是要把经历文件读两遍（跨行字段要看"别处有哪些 id"）。backend='sqlite' 时退回整库快照（结果相同，没有内存收益）。
  * 遍历期间文件被追加 → 抛 EXPERIENCE_CHANGED（不静默少返一条）。
  */
-export function iterate(dir: string, opts?: { asOf?: AsOf; backend?: StorageBackendName; allowCorrupt?: boolean; allowSealCorrupt?: boolean }): AsyncGenerator<Experience, void, unknown>
+export function iterate(dir: string, opts?: { asOf?: AsOf; backend?: StorageBackendName; allowCorrupt?: boolean; allowSealCorrupt?: boolean; includeSealed?: boolean; reason?: string }): AsyncGenerator<Experience, void, unknown>
 
 /** 分页游标：after 收上一页最后一个 id，也收 page 自己给的 { id, n }（文件里有重复 id 时才用得上 n） */
 export type PageCursor = string | { id: string; n?: number }
@@ -121,7 +129,7 @@ export type PageCursor = string | { id: string; n?: number }
  * 每页与 loadAll 的对应切片逐条相同；索引按文件 size+mtime+asOf 认库，连翻同一份文件只建一次。
  * 游标找不到（库被重建过）抛 PAGE_CURSOR_UNKNOWN，不静默从头开始。
  */
-export function page(dir: string, opts?: { limit?: number; after?: PageCursor | null; asOf?: AsOf; backend?: StorageBackendName }): Promise<{
+export function page(dir: string, opts?: { limit?: number; after?: PageCursor | null; asOf?: AsOf; backend?: StorageBackendName; allowCorrupt?: boolean; allowSealCorrupt?: boolean; includeSealed?: boolean; reason?: string }): Promise<{
   rows: Experience[]
   next: { id: string; n: number } | null
   hasMore: boolean
@@ -196,7 +204,8 @@ export function reviseExperience(dir: string, opts: { id: string; thought: strin
 /** opts.query：把这次想起用的查询一起记下来（默认空串） */
 export function markRecalled(dir: string, id: string, opts?: WriteOptions & { query?: string }): boolean
 
-export function currentView(dir: string, id: string, opts?: { asOf?: AsOf; backend?: StorageBackendName }): Experience | null
+/** 默认视图：现在封存着的点名也返回 null；includeSealed + reason 才给 */
+export function currentView(dir: string, id: string, opts?: { asOf?: AsOf; backend?: StorageBackendName; includeSealed?: boolean; reason?: string }): Experience | null
 
 export function recall(dir: string, query: string, opts?: {
   limit?: number
@@ -206,8 +215,10 @@ export function recall(dir: string, query: string, opts?: {
   mode?: 'strict' | 'loose'
   /** 在那天的自己里找；不能和 mark 一起用 */
   asOf?: AsOf
-  /** 默认不召回她封存了的经历；只在"她自己要翻"时打开 */
+  /** 默认不召回她封存了的经历；只在"她自己要翻"时打开，必须同时给 reason */
   includeSealed?: boolean
+  /** includeSealed 时写明用途（非空），否则抛 SEALED_REASON_REQUIRED */
+  reason?: string
   /** strict 用哪套门槛：cover（默认，0.17 起）或 legacy（0.16 及以前，结果逐条一致） */
   gate?: 'cover' | 'legacy'
   /** 读哪个容器（默认 file）。S4 起 mark=true 在 sqlite 下也能用（写路径已接上） */
@@ -247,7 +258,8 @@ export function setSealed(dir: string, opts: { id: string; sealed?: boolean; not
 }
 
 /** lang：'zh'（默认）或 'en'，只换标签，她写下的内容原样 */
-export function renderTwoPart(entry: Experience, opts?: { now?: Date; lang?: 'zh' | 'en'; excerpt?: { query: string; maxChars: number } }): string
+/** 传进来的条目带 sealed 标记时默认返回空串；includeSealed: true 才渲染（读的那一步已经写过 reason） */
+export function renderTwoPart(entry: Experience | null, opts?: { now?: Date; lang?: 'zh' | 'en'; excerpt?: { query: string; maxChars: number }; includeSealed?: boolean }): string
 
 export interface PendingLegacyEvents {
   /** 几条旧经历共用的旧 id */
@@ -258,7 +270,8 @@ export interface PendingLegacyEvents {
   recalls: number
 }
 
-export function pendingLegacyEvents(dir: string): PendingLegacyEvents[]
+/** 默认视图：涉及看不见的经历的歧义组不报；includeSealed + reason 给完整清单 */
+export function pendingLegacyEvents(dir: string, opts?: { includeSealed?: boolean; reason?: string }): PendingLegacyEvents[]
 
 export function setUnfinishedState(
   dir: string,
@@ -287,4 +300,8 @@ export const internals: {
 }
 
 /** Inclusive local calendar days, applied before the limit. Hidden count covers the full asOf view. */
-export function readTimeline(dir: string, opts?: { from?: string; to?: string; asOf?: AsOf; backend?: StorageBackendName; limit?: number; id?: string; includeSealed?: boolean }): { rows: Experience[]; sealedHidden: number }
+/**
+ * 默认视图（id 点名也一样），不带 sealedHidden。includeSealed + reason：全量视图，另给 sealedHidden——
+ * 全量视图里按「那一刻」的口径封存着的条数（翻回那天时不数 afterAsOf 的），不受 from / to / limit 影响；点名读时不给
+ */
+export function readTimeline(dir: string, opts?: { from?: string; to?: string; asOf?: AsOf; backend?: StorageBackendName; limit?: number; id?: string; includeSealed?: boolean; reason?: string }): { rows: Experience[]; sealedHidden?: number }

@@ -89,7 +89,8 @@ test('--export：四组数字与库读出来的一致，墓碑 / 审计 / 召回
   const html = fs.readFileSync(out, 'utf8')
 
   // 期望值直接来自库（不是自己另算一遍）
-  const rows = loadAll(dir)
+  // 管理页报的是全量（含封存）的条数，期望值走全量视图（0.43 起默认视图挡封存）
+  const rows = loadAll(dir, { includeSealed: true, reason: 'test:admin-expected' })
   const expected = {
     total: rows.length,
     sealed: rows.filter((row) => row.sealed).length,

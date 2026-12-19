@@ -22,6 +22,8 @@ import { readLines, readLinesAsync } from './jsonl-stream.js'
 import { withWriteLock } from './file-lock.js'
 import * as metrics from './metrics.js'
 import { isImaginedRow, carriesImagined, NOT_AN_EXPERIENCE } from './imagined-mark.js'
+import { openView, wantsFullView, dropMarked, sealedSwitch, publicViewOptions } from './visibility.js'
+import { legacyId, preV010Id, ambiguousLegacyIds, identityOf, claimIdentities } from './record-identity.js'
 
 const FILE = 'self-experience.jsonl'
 const WEIGHTS = new Set(['important', 'normal', 'minor'])
@@ -166,20 +168,7 @@ function tooLong(name, value, max) {
   return String(value || '')
 }
 
-// 旧格式没有 id：用「时间 + 正文指纹」生成，避免同一分钟的多条记录撞成同一个身份
-// 只用记录里的内容生成，每次读取都得到同一个 id；没有 at 的旧记录用 noat 代替时间
-function legacyId(r) {
-  const stamp = r.at ? String(r.at).replace(/\D/g, '').slice(0, 14) : 'noat'
-  const body = String(r.text || '') + '\u0000' + String(r.thought || '') + '\u0000' + String(r.at || '')
-  const fp = crypto.createHash('sha1').update(body).digest('hex').slice(0, 8)
-  return 'exp_legacy_' + stamp + '_' + fp
-}
-
-// 0.10.0 之前的旧 id：只到分钟、不带指纹。那时写下的后记和想起事件挂在这个 id 上
-// 没有 at 的记录当时用的是 Date.now()，每次都不同，那些事件已无从对上
-function preV010Id(r) {
-  return r.at ? 'exp_legacy_' + String(r.at).replace(/\D/g, '').slice(0, 12) : ''
-}
+// 旧格式 id（legacyId）与 0.10.0 之前的旧 id（preV010Id）的推法挪到 record-identity.js（可见性判断也要用，那里不会绕成循环依赖）
 
 function normalize(r) {
   if (!r) return null
@@ -208,6 +197,8 @@ function normalize(r) {
     },
     later: Array.isArray(r.later) ? r.later : [],
     status: r.status || 'kept',
+    // 行内旧式封存标记两种格式都保留（record-identity.identityOf 同一口径）：丢了它，正文就当成没封存读出去
+    ...(r.sealed ? { sealed: r.sealed } : {}),
     legacy: true
   }
 }
@@ -281,11 +272,12 @@ function writeTarget(opts) {
 function fileSource(dir) {
   return {
     records: (strict) => readAll(dir, { strict }),
-    recalls: (until, onError) => readEvents(dir, recallEvents.eventsFile, () => recallEvents.countByExp(dir, { until }), onError),
-    later: (until, onError) => readEvents(dir, laterEvents.eventsFile, () => laterEvents.groupByExp(dir, { until }), onError),
-    unfinished: (until, onError) => readEvents(dir, unfinishedEvents.eventsFile, () => unfinishedEvents.latestByExp(dir, { until }), onError),
-    sealed: (until, strict) => sealEvents.sealedByExp(dir, { until, strict }),
-    links: (until, onError) => readEvents(dir, linkEvents.eventsFile, () => linkEvents.linksByExp(dir, { until }), onError),
+    recalls: (until, onError) => readEvents(dir, recallEvents.eventsFile, () => recallEvents.countByExp(dir, { until, includeSealed: true, reason: 'internal:merge' }), onError),
+    later: (until, onError) => readEvents(dir, laterEvents.eventsFile, () => laterEvents.groupByExp(dir, { until, includeSealed: true, reason: 'internal:merge' }), onError),
+    unfinished: (until, onError) => readEvents(dir, unfinishedEvents.eventsFile, () => unfinishedEvents.latestByExp(dir, { until, includeSealed: true, reason: 'internal:merge' }), onError),
+    // 封存：每个键上最后一次动作（含解封、带序号），由 sealedOf 按完整身份重放
+    sealed: (until, strict) => sealEvents.lastActionsByExp(dir, { until, strict }),
+    links: (until, onError) => readEvents(dir, linkEvents.eventsFile, () => linkEvents.linksByExp(dir, { until, includeSealed: true, reason: 'internal:merge' }), onError),
     chapters: (until, onError) => readEvents(dir, chapterEvents.eventsFile, () => chapterEvents.chapters(dir, { until }), onError)
   }
 }
@@ -301,9 +293,9 @@ function sqliteSource(dir) {
     },
     recalls: (until) => recallEvents.countRows(ev('recall').rows, { until }),
     later: (until) => laterEvents.groupRows(ev('later').rows, { until }),
-    unfinished: (until) => unfinishedEvents.latestRows(ev('unfinished').rows, { until }),
-    sealed: (until, strict) => sealEvents.sealedFrom(ev('seal'), { until, strict }),
-    links: (until) => linkEvents.linksRows(ev('link').rows, { until }),
+    unfinished: (until) => unfinishedEvents.latestRows(ev('unfinished').rows, { until, includeSealed: true }),
+    sealed: (until, strict) => sealEvents.lastActions(ev('seal'), { until, strict }),
+    links: (until) => linkEvents.linksRows(ev('link').rows, { until, includeSealed: true }),
     chapters: (until) => chapterEvents.chapterRows(ev('chapter').rows, { until })
   }
 }
@@ -311,25 +303,12 @@ function sqliteSource(dir) {
 // 擦除后留下的"共用旧 id"：同一个旧 id 被两条以上经历用过，擦掉其中一条之后，
 // 剩下那条会独占这个旧 id，旧后记就会被算到它头上。墓碑里记下了这些 id（ambiguousIds）；
 // 读的时候把它们的事件摘掉——"对不上就不归任何人"，擦除不该改变别的记录读出来的样子。
-function ambiguousLegacyIds(dir) {
-  const out = new Set()
-  let raw
-  try {
-    raw = fs.readFileSync(path.join(dir, 'tombstones.jsonl'), 'utf8')
-  } catch {
-    return out
-  }
-  for (const line of raw.split('\n')) {
-    if (!line.trim()) continue
-    let row
-    try { row = JSON.parse(line) } catch { continue }
-    if (row && Array.isArray(row.ambiguousIds)) for (const id of row.ambiguousIds) out.add(String(id))
-  }
-  return out
-}
+// ambiguousLegacyIds 挪到 record-identity.js（同上）
 
 // 事件侧：两个后端在这里分开，往上走的是同一套合并逻辑（同一份数据读出来逐字段相同）
-function readSide(src, { until, rawMode, allowSealCorrupt, dir = null }) {
+// currentSeal：默认视图用。封存按「现在」算（见 visibility.js）：翻回那天也按现在的封存表标记，
+// 这样那时封存、现在已解封的照常看得见，指路也按现在的口径给摘要
+function readSide(src, { until, rawMode, allowSealCorrupt, dir = null, currentSeal = false }) {
   // 想起次数：有事件文件就以事件为准；没有事件时才退回旧字段。
   // 读不出来必须报出来（readEvents）：否则会当成"她从没想起过"。
   // rawMode（按字节备份/恢复/计数）不看事件内容，读不出来也不该拦住备份。
@@ -348,10 +327,10 @@ function readSide(src, { until, rawMode, allowSealCorrupt, dir = null }) {
   // strict：坏行也算"状态未知"，展示路径必须 fail closed。
   // allowSealCorrupt：只给"按字节备份/恢复/计数"这种不展示内容的工具用；
   // 它们要能保住损坏现场，但不能把结果当"可见"用。
-  const sealedMap = src.sealed(until, !allowSealCorrupt)
+  const sealedMap = src.sealed(currentSeal ? null : until, !allowSealCorrupt)
   // 翻回那天时，她**现在**封存着的也不翻出来：封存说的是她现在不想被提起，而翻回那天正是在提起旧事。
   // 那时还没封存的，标成 afterAsOf（后来才封存），各处过滤照常生效；点名读仍然给，并写明是后来封存的
-  const sealedNowMap = until === null ? sealedMap : src.sealed(null, !allowSealCorrupt)
+  const sealedNowMap = (until === null || currentSeal) ? sealedMap : src.sealed(null, !allowSealCorrupt)
 
   // 事后联想（两头都看得见）与人生章节（按 day 落进她起过名字的那段日子）
   const linkMap = src.links(until, onEventError)
@@ -366,18 +345,24 @@ function readSide(src, { until, rawMode, allowSealCorrupt, dir = null }) {
 
 // 封存状态的口径只写这一份：loadAll / iterate / page 共用，不许各自推一遍
 // （entry 和行对象形状一致：都有 id / formerId / sealed，所以两处都能喂进来）
+// 0.43：一条经历的当前 id 与旧 id 上，**最晚**的那次动作说了算（解封盖得过旧 id 上的封存）；
+// 一次动作都没有时，看记录行里自带的旧式标记。和 visibility.sealStateOf 同一口径
 function sealedOf(r, side) {
   const keys = r.formerId && !(side.ambiguous && side.ambiguous.has(String(r.formerId))) ? [r.id, r.formerId] : [r.id]
-  let sealed = r.sealed
-  for (const k of keys) {
-    const s = side.sealedMap.get(k)
-    if (s) sealed = s
-  }
-  if (!sealed && side.until !== null) {
+  const latest = (map) => {
+    let best = null
     for (const k of keys) {
-      const s = side.sealedNowMap.get(k)
-      if (s) sealed = { ...s, afterAsOf: true }
+      const a = map.get(k)
+      if (a && (!best || a.seq > best.seq)) best = a
     }
+    return best
+  }
+  const info = (a) => ({ at: a.at, day: a.day, note: a.note || '' })
+  const then = latest(side.sealedMap)
+  let sealed = then ? (then.action === 'seal' ? info(then) : undefined) : (r.sealed || undefined)
+  if (!sealed && side.until !== null) {
+    const now = latest(side.sealedNowMap)
+    if (now ? now.action === 'seal' : r.sealed) sealed = { ...(now ? info(now) : {}), afterAsOf: true }
   }
   return sealed
 }
@@ -408,6 +393,7 @@ function mergeRow(r, side) {
   if (state && next.then && next.then.unfinished) next.unfinishedState = state
   const sealed = sealedOf(r, side)
   if (sealed) next.sealed = sealed
+  else delete next.sealed // 行内旧式标记被后来的解封盖过时，不再带着它
   let count = 0
   let lastAt = ''
   if (!duplicate) {
@@ -494,7 +480,37 @@ function attachLinks(row, seq, cross, side) {
 }
 
 // backend：'file'（默认，零行为变化）或 'sqlite'（读 memory.sqlite，要求 node:sqlite；拿不到就报错，不静默退回 file）
-export function loadAll(dir, { asOf = null, allowSealCorrupt = false, allowCorrupt = false, backend = 'file' } = {}) {
+// 默认视图（0.43 起）：现在封存着的经历不返回，别的记录上指向它的引用、联想一并去掉（判断只在 visibility.js）。
+// includeSealed: true + reason：全量视图（以前的行为：封存行照样返回、带 sealed 标记，按时间回看用当时的封存口径）。
+export function loadAll(dir, opts = {}) {
+  return loadView(dir, opts)
+}
+
+// 默认视图读出的行（不计「挡掉了几条」：默认视图不透露封存件数）。closeDependents 只给分层视图（memory-layers）用
+function loadView(dir, opts = {}) {
+  // 只取认得的选项：调用方的选项对象里别的东西（比如内部用的封存表）一律不往下传
+  const read = { asOf: opts.asOf ?? null, allowSealCorrupt: Boolean(opts.allowSealCorrupt), allowCorrupt: Boolean(opts.allowCorrupt), backend: opts.backend ?? 'file' }
+  if (wantsFullView(publicViewOptions(opts))) return loadFull(dir, read)
+  let actions = null
+  let identities = null
+  const rows = loadFull(dir, { ...read, currentSeal: true, onSide: (side) => { actions = side.sealedNowMap; identities = side.identities } })
+  // 空结果也要先确认封存状态读得出来（空库、asOf 早于第一条都一样）：openView 会读封存表
+  return openView(dir, { actions, identities, allowSealCorrupt: read.allowSealCorrupt }).experiences(rows, { closeDependents: opts.closeDependents === true })
+}
+
+// 现存经历的身份（隐藏身份集合用）：当前 id、能安全认领的旧 id、行内旧式 sealed 标记。
+// rows 是 identifyRaw 之后的全部记录（不按 asOf 裁），旧 id 已按 owners / explicit 规则认领过；墓碑里的歧义旧 id 再剔掉
+function identitiesOf(rows, dir) {
+  const ambiguous = dir ? ambiguousLegacyIds(dir) : new Set()
+  return rows.map((r) => ({
+    id: r.id,
+    formerId: r.formerId && !ambiguous.has(String(r.formerId)) ? r.formerId : '',
+    sealed: Boolean(r.sealed)
+  }))
+}
+
+
+function loadFull(dir, { asOf = null, allowSealCorrupt = false, allowCorrupt = false, backend = 'file', currentSeal = false, onSide = null } = {}) {
   const until = parseAsOf(asOf)
   const rawMode = Boolean(allowSealCorrupt || allowCorrupt)
   const src = backendName(backend) === 'sqlite' ? sqliteSource(dir) : fileSource(dir)
@@ -503,9 +519,15 @@ export function loadAll(dir, { asOf = null, allowSealCorrupt = false, allowCorru
   metrics.recordBadLines(raw.bad)
   const { rows: all } = identifyRaw(raw)
   const rows = until === null ? all : all.filter((r) => before(r, until))
-  if (!rows.length) return rows
+  if (!rows.length) {
+    // 默认视图：空结果之前也要拿到当前封存表（坏行在这里抛），身份按全部记录算
+    if (onSide) onSide({ sealedNowMap: src.sealed(null, !allowSealCorrupt), identities: identitiesOf(all, dir) })
+    return rows
+  }
 
-  const side = readSide(src, { until, rawMode, allowSealCorrupt, dir })
+  const side = readSide(src, { until, rawMode, allowSealCorrupt, dir, currentSeal })
+  // 身份按全部记录算（不按 asOf 裁）：时间切片外的封存经历，指向它的引用也要剥掉
+  if (onSide) onSide({ ...side, identities: identitiesOf(all, dir) })
   const viewed = rows.map((r) => mergeRow(r, side))
   const cross = buildCrossRef(viewed.map((row, seq) => ({ seq, row })))
   for (let seq = 0; seq < viewed.length; seq++) attachLinks(attachRefs(viewed[seq], seq, cross), seq, cross, side)
@@ -513,7 +535,10 @@ export function loadAll(dir, { asOf = null, allowSealCorrupt = false, allowCorru
 }
 
 /** Select a read view in file order. A range never refines the hidden count. */
-export function readTimeline(dir, { from, to, asOf, backend, limit = 8, id, includeSealed = false } = {}) {
+// 默认视图里没有封存的（点名读也一样），也不给「封存了几条」——数字本身就透露了存在，所以默认不带 sealedHidden。
+// includeSealed: true + reason：全量视图，封存的照样列出、带 sealed 标记，并给 sealedHidden（默认视图会挡掉的条数，
+// 按全量视图的标记数：翻回那天时只数那时封存着的；不受 from / to / limit 影响；点名读时不给）
+export function readTimeline(dir, { from, to, asOf, backend, limit = 8, id, includeSealed = false, reason } = {}) {
   for (const day of [from, to]) {
     if (day === undefined) continue
     if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error('Expected YYYY-MM-DD')
@@ -522,18 +547,15 @@ export function readTimeline(dir, { from, to, asOf, backend, limit = 8, id, incl
   }
   if (from && to && from > to) throw new Error('from must not be after to')
   if (!Number.isSafeInteger(limit) || limit < 0) throw new Error('limit must be a non-negative integer')
-  const all = loadAll(dir, { asOf, backend })
-  let sealedHidden = 0
-  const selected = all.filter(r => {
-    if (id) {
-      if (r.id !== id && r.formerId !== id) return false
-    } else if (!includeSealed && r.sealed && !(asOf && r.sealed.afterAsOf)) {
-      sealedHidden++
-      return false
-    }
+  const viewRows = loadView(dir, { asOf, backend, includeSealed, reason })
+  const full = wantsFullView({ includeSealed, reason })
+  const selected = viewRows.filter(r => {
+    if (id && r.id !== id && r.formerId !== id) return false
     return (!from || r.day >= from) && (!to || r.day <= to)
   })
-  return { rows: limit ? selected.slice(-limit) : [], sealedHidden }
+  const out = { rows: limit ? selected.slice(-limit) : [] }
+  if (full && !id) out.sealedHidden = viewRows.filter((r) => r.sealed && !(asOf && r.sealed.afterAsOf)).length
+  return out
 }
 
 // ---------------------------------------------------------------- 规模：逐条读与分页
@@ -568,11 +590,14 @@ async function buildIndex(dir, { until }) {
   const owners = new Map()      // 旧 id → [主 id]
   let bad = 0
   let seq = 0
+  const idents = []
   for await (const rec of recordLinesAsync(dir, { withOffset: true })) {
     if (rec.bad) { bad += 1; continue }
     const mySeq = seq++
     const row = normalize(rec.row)
     if (!row || !row.then || !row.then.text) { bySeq[mySeq] = null; continue }
+    // 全部记录的轻量身份（含时间切片外的）：默认视图的隐藏身份集合用它，不用再整读一遍经历文件
+    idents.push({ id: row.id, formerId: row.formerId || '', sealed: Boolean(row.sealed) })
     // 同一个 id 出现两次：只认先写下的那条（identifyRaw 就是这么标的）
     const dup = seenIds.has(row.id)
     if (!dup) seenIds.add(row.id)
@@ -601,7 +626,7 @@ async function buildIndex(dir, { until }) {
     if (row.formerId) legacy.push({ entry, formerId: row.formerId })
   }
   metrics.recordBadLines(bad)
-  return { entries, bySeq, total: seq, bad, seenIds, explicitIds, legacy, owners }
+  return { entries, bySeq, total: seq, bad, seenIds, explicitIds, legacy, owners, idents }
 }
 
 // 旧格式记录的 id 认领：只有一个旧记录用着它、也没有别的记录显式用着这个 id，才认领
@@ -649,24 +674,44 @@ function applyEntry(row, entry) {
   return row
 }
 
+// 逐条读 / 分页的默认视图：先按索引认出看不见的条目（id 和旧 id 都记上），读正文时跳过它们、剥掉指向它们的引用
+function indexView(dir, index, side, allowSealCorrupt) {
+  // 身份按整个经历文件算（不按 asOf 裁）：用建索引时顺手留下的轻量身份，不再整读一遍（分页命中缓存时也只重读封存事件）
+  const identities = claimIdentities(index.idents, ambiguousLegacyIds(dir))
+  const view = openView(dir, { actions: side.sealedNowMap, identities, allowSealCorrupt })
+  const hidden = new Set()
+  for (const e of index.entries) {
+    const probe = { id: e.id, formerId: e.formerId, sealed: sealedOf(e, side) }
+    if (view.hidesRow(probe)) { hidden.add(e); view.hide(probe) }
+  }
+  return { hidden, apply: view.apply }
+}
+
 // 逐条读：不建全量数组，内存只跟索引走。
 // 异步生成器：块读走 fs/promises，不把事件循环卡住（事件文件仍是同步读，与 loadAll 同一份代码）
 // backend='sqlite' 时退回整库快照（结果与 loadAll 逐条相同，但没有内存收益）：sqlite 的快照本来就整库进内存。
-export async function* iterate(dir, { asOf = null, backend = 'file', allowCorrupt = false, allowSealCorrupt = false } = {}) {
+// 默认视图与 loadAll 相同（封存的不吐、指向它的引用去掉）；includeSealed: true + reason 是全量视图
+export async function* iterate(dir, { asOf = null, backend = 'file', allowCorrupt = false, allowSealCorrupt = false, includeSealed = false, reason } = {}) {
   const name = backendName(backend)
   const rawMode = Boolean(allowSealCorrupt || allowCorrupt)
+  const full = wantsFullView({ includeSealed, reason })
   if (name !== 'file') {
-    for (const row of loadAll(dir, { asOf, backend, allowCorrupt, allowSealCorrupt })) yield row
+    for (const row of loadAll(dir, { asOf, backend, allowCorrupt, allowSealCorrupt, includeSealed, reason })) yield row
     return
   }
   const until = parseAsOf(asOf)
   const index = await buildIndex(dir, { until })
   // 坏行：展示路径 fail closed，而且要在吐出第一条之前就拒绝（不许先给几条再抛）
   if (index.bad && !rawMode) throw experienceCorrupt(index.bad)
-  if (!index.entries.length) return
-  const side = readSide(fileSource(dir), { until, rawMode, allowSealCorrupt, dir })
+  if (!index.entries.length) {
+    // 默认视图：空结果之前也要确认封存状态读得出来（和 loadAll 一样）
+    if (!full) sealEvents.sealedByExp(dir, { strict: !allowSealCorrupt })
+    return
+  }
+  const side = readSide(fileSource(dir), { until, rawMode, allowSealCorrupt, dir, currentSeal: !full })
   resolveLegacy(index)
   const cross = indexCrossRef(index, side)
+  const view = full ? null : indexView(dir, index, side, allowSealCorrupt)
 
   let seq = 0
   for await (const rec of recordLinesAsync(dir)) {
@@ -678,11 +723,12 @@ export async function* iterate(dir, { asOf = null, backend = 'file', allowCorrup
     if (mySeq >= index.total) throw experienceChanged()
     const entry = index.bySeq[mySeq]
     if (!entry) continue
+    if (view && view.hidden.has(entry)) continue
     const row = normalize(rec.row)
     if (!row || !row.then || !row.then.text) continue
     applyEntry(row, entry)
-    const view = mergeRow(row, side)
-    yield attachLinks(attachRefs(view, mySeq, cross), mySeq, cross, side)
+    const merged = attachLinks(attachRefs(mergeRow(row, side), mySeq, cross), mySeq, cross, side)
+    yield view ? view.apply('experience', merged) : merged
   }
   if (seq !== index.total) throw experienceChanged()
 }
@@ -706,15 +752,17 @@ function recordsKey(dir) {
   }
 }
 
-export async function page(dir, { limit = 50, after = null, asOf = null, backend = 'file', allowCorrupt = false, allowSealCorrupt = false } = {}) {
+// 默认视图与 loadAll 相同：封存的不在页里、也不算进 total；includeSealed: true + reason 是全量视图
+export async function page(dir, { limit = 50, after = null, asOf = null, backend = 'file', allowCorrupt = false, allowSealCorrupt = false, includeSealed = false, reason } = {}) {
   const size = Number(limit)
   if (!Number.isInteger(size) || size <= 0) throw new Error('limit must be a positive integer.（limit 必须是正整数。）')
   const until = parseAsOf(asOf)
   const rawMode = Boolean(allowSealCorrupt || allowCorrupt)
   const name = backendName(backend)
+  const full = wantsFullView({ includeSealed, reason })
   if (name !== 'file') {
     // sqlite：快照本来就整库在内存里，分页只能从全量里切（结果相同，但没有内存收益）
-    const all = loadAll(dir, { asOf, backend, allowCorrupt, allowSealCorrupt })
+    const all = loadAll(dir, { asOf, backend, allowCorrupt, allowSealCorrupt, includeSealed, reason })
     const ids = all.map((r) => r.id)
     const start = cursorStart(ids, after)
     const rows = all.slice(start, start + size)
@@ -729,15 +777,29 @@ export async function page(dir, { limit = 50, after = null, asOf = null, backend
     if (recordsKey(dir) === key0) pageCache = { dir, key: key0, until, index }
   }
   if (index.bad && !rawMode) throw experienceCorrupt(index.bad)
-  const ids = index.entries.map((e) => e.id)
+  // 默认视图：封存状态每页现读（索引会缓存，封存可能刚变），先把看不见的从候选里拿掉，total 也不算它们
+  let side = null
+  let view = null
+  let entries = index.entries
+  if (!full && !entries.length) sealEvents.sealedByExp(dir, { strict: !allowSealCorrupt })
+  if (!full && entries.length) {
+    side = readSide(fileSource(dir), { until, rawMode, allowSealCorrupt, dir, currentSeal: true })
+    resolveLegacy(index)
+    view = indexView(dir, index, side, allowSealCorrupt)
+    entries = index.entries.filter((e) => !view.hidden.has(e))
+  }
+  const ids = entries.map((e) => e.id)
   const start = cursorStart(ids, after)
-  const selected = index.entries.slice(start, start + size)
-  const total = index.entries.length
+  const selected = entries.slice(start, start + size)
+  const total = entries.length
   if (!selected.length) return { rows: [], next: null, hasMore: false, total }
-  const side = readSide(fileSource(dir), { until, rawMode, allowSealCorrupt, dir })
-  resolveLegacy(index)
+  if (!side) {
+    side = readSide(fileSource(dir), { until, rawMode, allowSealCorrupt, dir })
+    resolveLegacy(index)
+  }
   const cross = indexCrossRef(index, side)
-  const rows = await readEntries(dir, selected, side, cross)
+  const read = await readEntries(dir, selected, side, cross)
+  const rows = view ? read.map((row) => view.apply('experience', row)) : read
   const hasMore = start + selected.length < total
   return { rows, next: hasMore ? cursorOf(ids, start, selected.length) : null, hasMore, total }
 }
@@ -831,12 +893,21 @@ export function setSealed(dir, { id, sealed = true, note = '', dryRun = false } 
       if (hit.ambiguous) return { ok: false, error: 'This legacy id is shared by several old experiences: ' + id + '. Use the current id listed by `read`.（这个旧 id 有好几条旧经历共用：' + id + '。用 read 里列出的当前 id。）' }
       if (!hit.id) return { ok: false, error: 'Experience not found: ' + id + '. Run `read` to check the id.（找不到这条经历：' + id + '。先用 read 看一下 id。）' }
       if (target.backend === 'file') {
-        const decided = sealEvents.decide(dir, { id: hit.id, action, note: safeNote, dryRun })
+        // 按完整身份判断现在封不封存（当前 id、旧 id 上最晚的动作，没有就看行内旧式标记），和读取同一口径
+        const decided = sealEvents.decide(dir, { id: hit.id, action, note: safeNote, dryRun, keys: [hit.formerId], initial: hit.inline })
         if (dryRun) return { ok: true, dryRun, id: hit.id, sealed: Boolean(sealed), noop: decided.noop }
         return { ok: true, id: hit.id, sealed: Boolean(sealed), at: decided.row ? decided.row.at : '', noop: decided.noop }
       }
       // sqlite：先看库里最后一次动作，重复就是 noop——和文件后端同一条判据（有坏行时不合并，按她的请求追加）
-      const last = readFromStore(dir, (db) => lastSealOfStore(db, hit.id))
+      const last = readFromStore(dir, (db) => {
+        // 和文件后端同一口径：当前 id 与旧 id 上最晚的动作，没有就看行内旧式标记
+        const rec = recordOfStore(db, hit.id) || {}
+        const keys = new Set([String(hit.id), ...(rec.formerId ? [String(rec.formerId)] : [])])
+        const { rows, bad } = readStoreEvents(db, 'seal')
+        const mine = rows.filter((r) => keys.has(String(r.id)))
+        const e = mine[mine.length - 1] || null
+        return { action: e ? String(e.action) : (rec.sealed ? 'seal' : ''), at: e ? String(e.at || '') : '', bad }
+      })
       const sealedNow = last.action === 'seal'
       const noop = !last.bad && Boolean(sealed) === sealedNow
       if (dryRun) return { ok: true, dryRun, id: hit.id, sealed: Boolean(sealed), noop }
@@ -854,17 +925,22 @@ export function setSealed(dir, { id, sealed = true, note = '', dryRun = false } 
 }
 
 // 挂在 0.10.0 之前的旧 id 上、但这个 id 有几条旧记录共用：事件原样保留，只报告，不替她挑
-export function pendingLegacyEvents(dir) {
+// 默认视图：涉及看不见的经历（候选或旧 id 本身被挡）的歧义组整组不报，候选 id 也不露；
+// 完整清单要 includeSealed: true + reason（人工核对、体检用）
+export function pendingLegacyEvents(dir, opts = {}) {
+  const view = wantsFullView(publicViewOptions(opts)) ? null : openView(dir)
   const { owners, explicit } = identify(dir)
   let counts = new Map()
   let laterMap = new Map()
-  try { counts = recallEvents.countByExp(dir) } catch { }
-  try { laterMap = laterEvents.groupByExp(dir) } catch { }
+  // 歧义组的计数按原样日志算（下面再按默认视图把涉及看不见经历的整组拿掉）
+  try { counts = recallEvents.countByExp(dir, { includeSealed: true, reason: 'internal:pending' }) } catch { }
+  try { laterMap = laterEvents.groupByExp(dir, { includeSealed: true, reason: 'internal:pending' }) } catch { }
   const out = []
   for (const [id, candidates] of owners) {
     if (candidates.length < 2 || explicit.has(id)) continue
     const later = (laterMap.get(id) || []).length
     const recalls = counts.get(id) ? counts.get(id).count : 0
+    if (view && (view.hidesId(id) || candidates.some((c) => view.hidesId(c)))) continue
     if (later || recalls) out.push({ id, candidates, later, recalls })
   }
   return out
@@ -875,7 +951,7 @@ export function pendingLegacyEvents(dir) {
 function resolveId(dir, id) {
   const { rows, owners } = identify(dir)
   const hit = rows.find((r) => r.id === id) || rows.find((r) => r.formerId === id)
-  if (hit) return { id: hit.id }
+  if (hit) return { id: hit.id, formerId: hit.formerId || '', inline: Boolean(hit.sealed) }
   return { id: '', ambiguous: (owners.get(id) || []).length > 1 }
 }
 
@@ -983,6 +1059,7 @@ export function addExperienceChecked(dir, input = {}, { confirm = false, similar
 function findSimilarRecent(dir, text, { sqlite, now, ...check }) {
   let recent
   let seal
+  let identities = null
   if (sqlite) {
     const got = readFromStore(dir, (db) => {
       const from = new Date(now.getTime() - check.windowMs).toISOString()
@@ -993,10 +1070,23 @@ function findSimilarRecent(dir, text, { sqlite, now, ...check }) {
         if (!row || isImaginedRow(row) || !row.id || !row.then) continue
         rows.push({ id: String(row.id), at: String(row.at), day: String(row.day || ''), text: String(row.then.text || '') })
       }
-      return { rows, seal: readStoreEvents(db, 'seal') }
+      // 身份按库里全部记录算（行内旧式封存标记、旧 id 上的封存都要认得）：逐行只取身份要的几样，不暂存正文；
+      // 有解析不了的行就认不全身份，整次不比
+      const list = []
+      let identBad = 0
+      for (const r of db.prepare('SELECT json FROM records ORDER BY rowid').iterate()) {
+        let row
+        try { row = JSON.parse(r.json) } catch { identBad += 1; continue }
+        if (isImaginedRow(row)) { identBad += 1; continue }
+        const one = identityOf(row)
+        if (one) list.push(one)
+      }
+      return { rows, seal: readStoreEvents(db, 'seal'), list, identBad }
     })
+    if (got.identBad > 0) return null
     recent = got.rows
     seal = got.seal
+    identities = claimIdentities(got.list, ambiguousLegacyIds(dir))
   } else {
     let fd
     try {
@@ -1010,8 +1100,10 @@ function findSimilarRecent(dir, text, { sqlite, now, ...check }) {
     try { seal = sealEvents.readAll(dir) } catch { return null }
   }
   if (!recent.length || seal.bad > 0) return null
-  const sealed = sealEvents.sealedFrom(seal)
-  return pickSimilar(text, recent.filter((r) => !sealed.has(r.id)), { now, ...check })
+  // 用统一的隐藏身份集合判断（当前 id、旧 id、行内旧式标记）；身份读不出来就整次不比
+  let view
+  try { view = openView(dir, { actions: sealEvents.lastActions(seal), identities }) } catch { return null }
+  return pickSimilar(text, recent.filter((r) => !view.hidesId(r.id)), { now, ...check })
 }
 
 // file 后端（默认）：一个字都没改，还是"造好行 → 追加进 JSONL"
@@ -1165,8 +1257,9 @@ export function markRecalled(dir, id, opts = {}) {
 }
 
 // asOf：看那天的这一条（那之后的后记、选择、想起都不算）；那天还没写下就返回 null
-export function currentView(dir, id, { asOf = null, backend = 'file' } = {}) {
-  const rows = loadAll(dir, { asOf, backend })
+// 默认视图：现在封存着的，点名也读不到（返回 null）；includeSealed: true + reason 才给（带 sealed 标记）
+export function currentView(dir, id, { asOf = null, backend = 'file', includeSealed = false, reason } = {}) {
+  const rows = loadAll(dir, { asOf, backend, includeSealed, reason })
   return rows.find((r) => r.id === id) || rows.find((r) => r.formerId === id) || null
 }
 
@@ -1202,17 +1295,20 @@ export function recall(dir, query, opts = {}) {
   return hits
 }
 
-function recallInner(dir, query, { limit = 3, minOverlap = 1, mark = false, minRatio = 0.6, mode = 'strict', asOf = null, includeSealed = false, gate = 'cover', backend = 'file', ranker = 'literal', context = null, embed = null, embedKind = null, dualWrite = true, graphExpand = false, onMeasure } = {}) {
+function recallInner(dir, query, { limit = 3, minOverlap = 1, mark = false, minRatio = 0.6, mode = 'strict', asOf = null, includeSealed = false, reason, gate = 'cover', backend = 'file', ranker = 'literal', context = null, embed = null, embedKind = null, dualWrite = true, graphExpand = false, onMeasure } = {}) {
   if (mark && asOf !== null && asOf !== undefined && asOf !== '') throw new Error('Looking back at an earlier day does not record a recall: mark and asOf cannot be used together.（翻回旧日子时不记「想起」：mark 和 asOf 不能一起用。）')
   if (!['literal', 'hybrid', 'verified', 'embed'].includes(ranker)) {
     if (ranker === null || ranker === undefined) ranker = 'literal'
     else throw new Error('ranker must be literal, hybrid, verified or embed')
   }
   const verified = ranker === 'verified'
-  if (verified && (includeSealed || graphExpand)) {
+  // includeSealed 只认布尔值 true，而且要带 reason（见 visibility.js）
+  const full = wantsFullView({ includeSealed, reason })
+  if (verified && (full || graphExpand)) {
     throw new Error('verified recall requires unsealed evidence and does not support includeSealed or graphExpand')
   }
-  const rows = loadAll(dir, { asOf, backend }).filter((r) => includeSealed || !r.sealed)
+  // 默认视图里本来就没有封存的；includeSealed 要带 reason（见 visibility.js）
+  const rows = loadAll(dir, { asOf, backend, includeSealed: full, ...(full ? { reason } : {}) })
   const q0 = String(query || '')
   const ctxText = Array.isArray(context) ? context.filter(Boolean).join(' ') : String(context || '')
 
@@ -1221,14 +1317,14 @@ function recallInner(dir, query, { limit = 3, minOverlap = 1, mark = false, minR
   // rows 已经按封存 / asOf / backend 过滤过，邻居不会绕开这些口径。
   const withExpand = (found) => {
     if (!graphExpand) return found
-    const extra = expandHits({ rows, hits: found, limit, includeSealed })
+    const extra = expandHits({ rows, hits: found, limit, includeSealed: full })
     return extra.length ? found.concat(extra) : found
   }
 
   // 混合检索：放行门槛仍是防编造那套（覆盖率），BM25 只重排；mark 的行为和字面检索一致
   if (ranker === 'hybrid' || verified) {
     // 注入 embed 时，hybrid 在字面与原文核对都查空后做一次语义补查（见 hybrid-recall.js）；不注入时行为不变
-    const found = hybridRank({ rows, query: q0, context: ctxText, limit, verified, passageFallback: !verified, ...(ranker === 'hybrid' && embed ? { embed } : {}) })
+    const found = hybridRank({ rows, query: q0, context: ctxText, limit, verified, passageFallback: !verified, ...(full ? { includeSealed: true } : {}), ...(ranker === 'hybrid' && embed ? { embed } : {}) })
     const hits = withExpand(found)
     if (!mark || !found.length) return hits
     const at = new Date().toISOString()
@@ -1371,9 +1467,16 @@ const refLine = refLineIn(TEXT.zh)
 // 后记：这次是被哪条后记想起的，就把那条原样给她；再给最近的一条。各带各的日子，不截断
 // 翻回那天（entry.viewAsOf）时，第二段是【那时】：只有那天之前的后记和选择
 // lang：'zh'（默认）或 'en'。只换标签，她写下的内容原样不动
-export function renderTwoPart(entry, { now = new Date(), lang = 'zh', excerpt, includeSealed = false } = {}) {
-  if (excerpt && (includeSealed || entry?.sealed)) throw new Error('Sealed experiences cannot be excerpted')
+// 传进来的条目带 sealed 标记（全量视图读出来的）时，默认不渲染（返回空串），指向封存的引用、联想也不列；
+// 她自己要翻时调用方传 includeSealed: true（读的那一步已经写过 reason）
+export function renderTwoPart(entry, { now = new Date(), lang = 'zh', excerpt, includeSealed } = {}) {
+  const showSealed = sealedSwitch(includeSealed)
+  if (excerpt && (showSealed || entry?.sealed)) throw new Error('Sealed experiences cannot be excerpted')
   if (!entry) return ''
+  if (!showSealed) {
+    entry = dropMarked([entry])[0]
+    if (!entry) return ''
+  }
   const L = textOf(lang)
   const ref = refLineIn(L)
   let shortened = false
@@ -1461,7 +1564,7 @@ export function renderTwoPart(entry, { now = new Date(), lang = 'zh', excerpt, i
 }
 
 // 给擦除（阶段 4）复用的内部口径：一行原样 → 她的一条经历（含旧格式的 id 推导）
-export const internals = { WEIGHTS, FILE, normalize, legacyId }
+export const internals = { WEIGHTS, FILE, normalize, legacyId, loadView, identitiesOf, identifyRaw }
 // 兼容旧调用：只要一句摘要的地方仍可用
 // 宿主拿用户的原话直接来召回、再自动塞进提示词：默认走 strict 的新口径（cover）。
 // 旧口径（legacy）在同批用例上编造率 27.8%（见 docs/reports/eval.md），自动递回不能默认用它；

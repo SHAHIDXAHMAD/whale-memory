@@ -36,12 +36,14 @@ import { withdrawnIds } from '../withdrawal-plan.js'
 // 只有两边都有主库、而且按内容比过了，才把它们从逐字节比对里拿掉（只剩一个孤零零的 -wal 之类照样逐字节比）
 const DB_NAMES = new Set([DB_FILE, DB_FILE + '-wal', DB_FILE + '-journal', DB_FILE + '-shm'])
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex')
+// 恢复演练要按全量核对（封存的也要逐条比）：0.43 起默认视图挡封存，这里明说用途
+const FULL = { includeSealed: true, reason: 'restore-check' }
 
 // 和正常读取一样严格地按 sqlite 后端读：坏记录、坏封存事件都会让它失败（不用宽松视图）。
 // 读通了还要看同一个快照里每一类事件有没有坏行：经历视图会跳过坏的后记、想起这些，业务接口却会拒读。
 function readStoreStrict(memDir) {
   try {
-    const rows = loadAll(memDir, { backend: 'sqlite' })
+    const rows = loadAll(memDir, { backend: 'sqlite', includeSealed: true, reason: 'restore-check' })
     const snap = readSnapshot(memDir)
     const bad = (snap.records.bad || 0) + Object.values(snap.events).reduce((n, e) => n + (e.bad || 0), 0)
     if (bad) return { ok: false, code: 'STORE_BAD_ROWS', message: '库里有 ' + bad + ' 行记录或事件解析不了或不合格' }
@@ -172,7 +174,7 @@ function badExperiences(memDir) {
 
 // 事实键（fact-events.jsonl）也算：它有坏行时，现行事实整份拒读
 function badLines(memDir) {
-  return badExperiences(memDir) + [laterEvents, recallEvents, unfinishedEvents, sealEvents, linkEvents, chapterEvents, factKey].reduce((n, m) => n + m.readAll(memDir).bad, 0) + unsaid.badLines(memDir) + imagined.badLines(memDir)
+  return badExperiences(memDir) + [laterEvents, recallEvents, unfinishedEvents, sealEvents, linkEvents, chapterEvents, factKey].reduce((n, m) => n + m.readAll(memDir, FULL).bad, 0) + unsaid.badLines(memDir) + imagined.badLines(memDir)
 }
 
 // 坏行分布：封存日志的坏行可以"按字节保全 + 展示前修复"，
@@ -180,7 +182,7 @@ function badLines(memDir) {
 function badBreakdown(memDir) {
   const seal = sealEvents.readAll(memDir).bad
   const other = badExperiences(memDir) + [laterEvents, recallEvents, unfinishedEvents, linkEvents, chapterEvents, factKey]
-    .reduce((n, m) => n + m.readAll(memDir).bad, 0) + unsaid.badLines(memDir) + imagined.badLines(memDir)
+    .reduce((n, m) => n + m.readAll(memDir, FULL).bad, 0) + unsaid.badLines(memDir) + imagined.badLines(memDir)
   return { seal, other }
 }
 
@@ -223,7 +225,7 @@ export function restoreCheck({ from, data = '' }) {
     const withdrawn = withdrawnIds(tombstones.readAll(restored).rows)
     for (const id of (imported && imported.removedIds) || []) withdrawn.add(String(id))
     const manifestSha = new Map(manifest.files.map((f) => [String(f.name), String(f.sha256)]))
-    const rows = loadAll(restored, { allowSealCorrupt: true })
+    const rows = loadAll(restored, { allowSealCorrupt: true, ...FULL })
     const bad = badLines(restored)
     check('恢复后能读', true, rows.length + ' 条经历')
     const sealBad = sealEvents.readAll(restored).bad
@@ -254,7 +256,8 @@ export function restoreCheck({ from, data = '' }) {
         if (code !== 'SEAL_EVENTS_CORRUPT') refused.push('经历（' + code + '）')
         else if (parts.other > 0) refused.push('经历（封存日志之外还有 ' + parts.other + ' 行坏行）')
       }
-      try { factKey.currentFacts(restored) } catch (error) { refused.push('现行事实（' + String((error && error.code) || 'ERROR') + '）') }
+      // 现行事实这一项只看事实文件自己读不读得通；封存日志的坏行上面已经单独说了
+      try { factKey.currentFacts(restored, FULL) } catch (error) { refused.push('现行事实（' + String((error && error.code) || 'ERROR') + '）') }
       if (refused.length) check('正常读取', false, '坏行原样带上了，但宿主正常读取会拒读：' + refused.join('、') + '。要先修好那几行', { fatal: false })
     }
 
@@ -297,7 +300,7 @@ export function restoreCheck({ from, data = '' }) {
     let origMissing = null
     if (hasOrig) {
       try {
-        const origRows = storeRows ? readStoreStrict(origMem) : { ok: true, rows: loadAll(origMem, { allowSealCorrupt: true }) }
+        const origRows = storeRows ? readStoreStrict(origMem) : { ok: true, rows: loadAll(origMem, { allowSealCorrupt: true, ...FULL }) }
         if (origRows.ok) {
           const origGone = withdrawnIds(tombstones.readAll(origMem).rows)
           for (const id of withdrawn) origGone.add(id)
@@ -324,7 +327,7 @@ export function restoreCheck({ from, data = '' }) {
       } else {
         // 原数据读不了是"没法比对"，不是"备份坏了"：单独记，别把恢复演练判成不可恢复。
         try {
-          const orig = new Map(loadAll(origMem, { allowSealCorrupt: true }).map((r) => [r.id, fingerprint(r)]))
+          const orig = new Map(loadAll(origMem, { allowSealCorrupt: true, ...FULL }).map((r) => [r.id, fingerprint(r)]))
           const back = new Map(rows.map((r) => [r.id, fingerprint(r)]))
           const diffs = []
           const expected = []

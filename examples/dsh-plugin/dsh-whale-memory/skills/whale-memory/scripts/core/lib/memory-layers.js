@@ -1,4 +1,4 @@
-import { loadAll } from './self-experience.js'
+import { internals as expInternals } from './self-experience.js'
 import { readAll as readTombstones } from './tombstones.js'
 import { beforeImaginedLabel } from './event-evidence.js'
 
@@ -72,7 +72,8 @@ function sourcedRows(rows, allows, retired) {
 
 // Views share an event id and its seal. Keep original field paths for citations.
 export function visibleEvents(dir, { asOf = null, backend = 'file', allows = () => true } = {}) {
-  const rows = loadAll(dir, { asOf, backend })
+  // 默认视图（封存按现在算）；引用了看不见的经历的回想也一起关掉（出处规则，见 visibility.js 的 closeDependents）
+  const rows = expInternals.loadView(dir, { asOf, backend, closeDependents: true })
   const tombstones = readTombstones(dir)
   if (tombstones.bad) throw Error('unreadable memory tombstone')
   const retired = new Set()

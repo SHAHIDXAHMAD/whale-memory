@@ -12,6 +12,7 @@
 // 规模：整份导出必然要把全部记录读进内存（loadAll 就是这个代价）。十万条以上、内存吃紧时，
 // 用 self-experience.iterate 一条一条自己写文件——这条路径不替你猜"要流到哪去"。
 import { loadAll } from './self-experience.js'
+import { sealedSwitch } from './visibility.js'
 import { parseAsOf, dayOf } from './as-of.js'
 
 // from / to 按"本地日"截，含端点；'2026-11-01' 与完整 ISO 都收
@@ -43,12 +44,15 @@ const personOf = (row) => String(
  *   backend：读哪个容器（默认 file；sqlite 的可用性/过期规则与 loadAll 相同）
  * @returns {string}
  */
-export function exportMemory(dir, { personId = '', from = null, to = null, includeSealed = true, backend = 'file' } = {}) {
+export function exportMemory(dir, { personId = '', from = null, to = null, includeSealed, backend = 'file' } = {}) {
   const fromDay = dayBound(from, 'from')
   const toDay = dayBound(to, 'to')
   if (fromDay && toDay && fromDay > toDay) throw new Error('from 不能晚于 to。（from is after to）')
   const who = String(personId || '')
-  const rows = loadAll(dir, { backend })
+  // 整份数据口径走全量视图（reason: 'export'）；includeSealed: false 走默认视图：封存的不导，指向它的引用也剥掉
+  // 导出默认就是整份数据（includeSealed 不传 = true）；传了就只认布尔值
+  includeSealed = includeSealed === undefined ? true : sealedSwitch(includeSealed)
+  const rows = loadAll(dir, includeSealed ? { backend, includeSealed: true, reason: 'export' } : { backend })
   const out = []
   for (const row of rows) {
     const day = String((row && row.day) || '')

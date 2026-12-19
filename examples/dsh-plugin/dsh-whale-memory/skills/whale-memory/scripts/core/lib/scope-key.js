@@ -31,7 +31,8 @@ const PRIVATE_PREFIX = /^(?:private|local)[:_](.+)$/i;
 // 群 / 公共场景的标记。前后都要是边界（键首、分隔符、数字、结尾），
 // 所以 `private_groupie_42` 这种账号名不算群；`group_1`、`group:1`、`qq:group:1`、
 // `private:group_123`、`local_group_1` 都算。中文"群"当整体标记看。
-const GROUP_MARK = /(?:^|[:_\-#.@])(?:groupchat|groupdm|group|guild|channel|chatroom|conference)(?=$|[:_\-#.@0-9])/i;
+// 分隔符也认 / = 和空白（private:group/123、private: group_123、private:group=123 都是群）
+const GROUP_MARK = /(?:^|[:_\-#.@/=\s])(?:groupchat|groupdm|group|guild|channel|chatroom|conference)(?=$|[:_\-#.@0-9/=\s])/i;
 const GROUP_CJK = /群/;
 
 /** 这个键是不是群 / 公共场景（group_1、qq:group:1、private:group_123、群聊……）。 */

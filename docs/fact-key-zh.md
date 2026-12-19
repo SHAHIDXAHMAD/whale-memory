@@ -35,7 +35,8 @@ factKey.historyOf(dir, '她.咖啡')         // 完整家谱（旧到新），�
 
 ```js
 factKey.readFacts(dir)                    // { all, current, byKey, bad }；all 里旧的一代带 supersededBy
-factKey.factsForExp(dir, expId)           // 某条经历带出来的事实，每条带 isCurrent
+factKey.factsForExp(dir, expId)           // 某条经历带出来的事实，每条带 isCurrent（0.43 起默认视图：经历封存着就是空清单）
+factKey.factsForExp(dir, expId, { includeSealed: true, reason: 'erase-check' }) // 撤回前核对用全量视图
 factKey.derive(rows, { until })           // 纯函数：事件行 → 现行
 ```
 
@@ -67,7 +68,7 @@ factKey.derive(rows, { until })           // 纯函数：事件行 → 现行
 
 ## 坏行与擦除
 
-- **坏行 fail closed。** 读现行事实时有坏行，抛 `FACT_EVENTS_CORRUPT`，不把看不清的东西当成「没有」。`setFact` 也拒绝在坏行上继续叠。`allowCorrupt: true` 只给备份、计数这类不对外展示的用途，不要用它做展示。`factsForExp` 同样默认 fail closed。
+- **坏行 fail closed。** 读现行事实时有坏行，抛 `FACT_EVENTS_CORRUPT`，不把看不清的东西当成「没有」。`setFact` 也拒绝在坏行上继续叠。`allowCorrupt: true` 只给备份、计数这类不对外展示的用途，不要用它做展示。`factsForExp` 同样默认 fail closed。0.43 起这些默认读取还要读封存状态：封存日志有坏行时抛 `SEAL_EVENTS_CORRUPT`；带 `expId` 且经历封存着的事实默认不出现（`readAll` 也一样，原始事件日志要 `includeSealed: true` + `reason`）。
 - **与 `erase` 配合。** `fact-events.jsonl` 已登记进 `erase` 的事件文件清单：撤回一条经历时，`expId` 指向它的事实事件一起清，返回的 `removed` 里多一个 `fact` 计数。被撤回的经历带出来的事实不会孤零零留着；上一代自然重新成为现行。
 - 事实文件里有坏行时，擦除整次拒绝（`ERASE_EVENTS_CORRUPT`，`file: 'fact-events.jsonl'`），不假装删干净了。
 
@@ -79,7 +80,7 @@ factKey.derive(rows, { until })           // 纯函数：事件行 → 现行
 - **不自动抽取。** 事实由你的应用（或角色自己）显式写，库不从对话里猜。
 - **与 `fact-cards.jsonl` 并存。** 那是另一套「关于他的稳定事实」（`fact-store.js`），口径不同：它带置信度，单值类（项目、地点、名字、关系）的旧值标 `supersededBy`，预算和喜好类可以同时保留多条。
 - **没有 undo API。** 撤销就是再写一次旧值。
-- **`value` 里抄的原话不会跟着清。** 如果你把记录原句写进 `value`，又让 `expId` 指另一条，撤回后按字节扫目录仍能搜到那句话。撤回前先用 `factsForExp` 看有哪些事实指向它。
+- **`value` 里抄的原话不会跟着清。** 如果你把记录原句写进 `value`，又让 `expId` 指另一条，撤回后按字节扫目录仍能搜到那句话。撤回前先用 `factsForExp(dir, id, { includeSealed: true, reason: 'erase-check' })` 看有哪些事实指向它（经历封存着时默认视图给的是空清单）。
 - **判坏的口径略有不同。** `erase` 只看一行能不能解析，`fact-key` 还按 `isValid` 判，所以可能出现「`erase` 删得动、`currentFacts` 却抛」；方向是保守的（读路径更严）。
 - **`doctor` 不检查这个文件。** 它的坏行体检不包含 `fact-events.jsonl`，要自己留意。
 - **并发。** `erase` 不拿 `fact-events.jsonl.lock`（与其他事件文件一样）；和 `setFact` 同时跑，最后一次 rename 胜出。

@@ -193,7 +193,9 @@ test('封存过滤：封了就不补；includeSealed 只给"她自己要翻"的�
   const dir = writeGraph(tmpDir('whale-gx-'))
   t.after(() => safeRemove(dir))
   const hits = exp.recall(dir, '灯塔', { limit: 1 })
-  const all = exp.loadAll(dir)
+  // 0.43 起默认视图里根本没有封存的；纯函数那道保险用全量视图喂进来测
+  assert.ok(!expandHits({ rows: exp.loadAll(dir), hits, limit: 10, includeSealed: true }).some((x) => x.id === 'x'), '默认视图里没有封存的可补')
+  const all = exp.loadAll(dir, { includeSealed: true, reason: 'test:graph-full-view' })
   const withSealed = expandHits({ rows: all, hits, limit: 10, includeSealed: true })
   assert.ok(withSealed.some((x) => x.id === 'x'), '明确要看封存内容时才能补进来')
   assert.ok(!expandHits({ rows: all, hits, limit: 10 }).some((x) => x.id === 'x'))

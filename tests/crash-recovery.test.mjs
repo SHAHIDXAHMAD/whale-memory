@@ -91,6 +91,9 @@ function jsonlBytes(dir) {
 // 迁移留下的临时库（含 -wal / -shm）
 const tempDbs = (dir) => fs.readdirSync(dir).filter((name) => name.startsWith(TMP_DB_PREFIX))
 
+// 0.43 起默认视图挡封存；核「全部记忆都在」要走全量视图
+const FULL_VIEW = { includeSealed: true, reason: 'test:crash-integrity' }
+
 const isPlainTempDb = (name) => name.startsWith(TMP_DB_PREFIX) && !/-(wal|shm|journal)$/.test(name)
 
 // 一份覆盖六类事件的虚构记忆：迁移演练要证明"每一类都搬过去了"
@@ -104,7 +107,7 @@ function writeMemory(dir) {
   assert.equal(linkExperiences(dir, { from: a.id, to: b.id, reason: '同一件事' }).ok, true)
   chapterEvents.open(dir, { name: '海边的那些天', from: '2026-11-01' })
   // 自己验一下夹具：两条记录都要能读出来（不然下面的"逐条相等"说明不了什么）
-  assert.deepEqual(loadAll(dir).map((r) => r.id), [a.id, b.id])
+  assert.deepEqual(loadAll(dir, { includeSealed: true, reason: 'test:fixture-check' }).map((r) => r.id), [a.id, b.id])
 }
 
 // ---------------------------------------------------------------- 后端演练的子进程
@@ -327,13 +330,13 @@ sq('对照：同一个子进程不被打断时 5 条全写进去（上面那条�
     '不被打断时两组都该提交，5 条一条不少')
   assert.deepEqual((await backend.events('seal')).map((r) => r.id), ['drill_b1'])
   await backend.close()
-  assert.equal(loadAll(memDir, { backend: 'sqlite' }).length, 5)
+  assert.equal(loadAll(memDir, { backend: 'sqlite', includeSealed: true, reason: 'test:crash-integrity' }).length, 5)
 })
 
 // ---------------------------------------------------------------- 演练 2：迁移中途被杀
 
 // 三个演练共用同一套断言骨架：被杀之后正式库不许是半成品，再跑一次要成功，前后 loadAll 逐条相等
-function assertRemigrate(memDir, before, beforeBytes) {
+function assertRemigrate(memDir, before, beforeBytes, beforeFull) {
   assert.equal(fs.existsSync(path.join(memDir, DB_FILE)), false, '正式文件名上不许出现半成品库')
   assert.deepEqual(jsonlBytes(memDir), beforeBytes, '迁移被杀也不许改任何源文件')
   assert.ok(tempDbs(memDir).length > 0, '这次被杀应当在临时文件名上留下东西（不然没演练到）')
@@ -347,6 +350,10 @@ function assertRemigrate(memDir, before, beforeBytes) {
 
   assert.deepEqual(loadAll(memDir, { backend: 'sqlite' }), before, '迁移前后 loadAll 必须逐条相等')
   assert.deepEqual(loadAll(memDir), before, 'file 后端读到的也必须一模一样')
+  // 默认视图看不到封存的：全量视图（含封存那条和它的后记、联想）也要逐条相等
+  assert.deepEqual(loadAll(memDir, { backend: 'sqlite', ...FULL_VIEW }), beforeFull, '全量视图迁移前后逐条相等')
+  assert.deepEqual(loadAll(memDir, FULL_VIEW), beforeFull)
+  assert.ok(beforeFull.length > before.length, '夹具里确实有封存的（不然全量比较说明不了什么）')
   assert.deepEqual(jsonlBytes(memDir), beforeBytes, '源文件全程不许变')
   assert.ok(fs.existsSync(path.join(memDir, DB_FILE)), '这次该真的建出 memory.sqlite 了')
 }
@@ -359,12 +366,13 @@ sq('迁移：SQLite 事务写到一半被 SIGKILL——正式库一个字都没�
   const preload = writePreload(helperDir)
   writeMemory(memDir)
   const before = loadAll(memDir)
+  const beforeFull = loadAll(memDir, FULL_VIEW)
   const beforeBytes = jsonlBytes(memDir)
 
   const killed = await killMigration(preload, memDir, helperDir, 'prepare')
   assert.equal(killed.signal, 'SIGKILL', '迁移进程必须是真的被 SIGKILL 杀死的')
   assert.match(killed.marker.tag, /^prepare：INSERT INTO records/, '应当停在第二条 records 的写入上，实际停在：' + killed.marker.tag)
-  assertRemigrate(memDir, before, beforeBytes)
+  assertRemigrate(memDir, before, beforeBytes, beforeFull)
 })
 
 sq('迁移：提交之后、改名之前被 SIGKILL——留下的还是临时名字，不挡下一次迁移', async (t) => {
@@ -375,6 +383,7 @@ sq('迁移：提交之后、改名之前被 SIGKILL——留下的还是临时�
   const preload = writePreload(helperDir)
   writeMemory(memDir)
   const before = loadAll(memDir)
+  const beforeFull = loadAll(memDir, FULL_VIEW)
   const beforeBytes = jsonlBytes(memDir)
 
   const killed = await killMigration(preload, memDir, helperDir, 'rename')
@@ -391,10 +400,11 @@ sq('迁移：提交之后、改名之前被 SIGKILL——留下的还是临时�
   const rows = Number(leftover.prepare('SELECT COUNT(*) AS c FROM records').get().c)
   const events = Number(leftover.prepare('SELECT COUNT(*) AS c FROM events').get().c)
   leftover.close()
-  assert.equal(rows, before.length, '临时库里的记录应当已经齐了')
+  // 库里存的是整份记录（含封存的），按全量视图数（0.43 起默认视图挡封存）
+  assert.equal(rows, beforeFull.length, '临时库里的记录应当已经齐了')
   assert.equal(events, 6, '临时库里六类事件也都齐了（夹具里每类各一条）')
 
-  assertRemigrate(memDir, before, beforeBytes)
+  assertRemigrate(memDir, before, beforeBytes, beforeFull)
 })
 
 sq('迁移：改名之后、对拍之前被 SIGKILL——正式库已经完整，--verify-only 能过，loadAll 一致', async (t) => {
@@ -405,6 +415,7 @@ sq('迁移：改名之后、对拍之前被 SIGKILL——正式库已经完整�
   const preload = writePreload(helperDir)
   writeMemory(memDir)
   const before = loadAll(memDir)
+  const beforeFull = loadAll(memDir, FULL_VIEW)
   const beforeBytes = jsonlBytes(memDir)
 
   const killed = await killMigration(preload, memDir, helperDir, 'verify')
@@ -421,6 +432,8 @@ sq('迁移：改名之后、对拍之前被 SIGKILL——正式库已经完整�
   assert.match(verify.stdout, /逐条对拍通过/)
   assert.deepEqual(loadAll(memDir, { backend: 'sqlite' }), before, '被杀之后 loadAll 必须照常读到全部记忆')
   assert.deepEqual(loadAll(memDir), before)
+  assert.deepEqual(loadAll(memDir, { backend: 'sqlite', ...FULL_VIEW }), beforeFull, '全量视图也照常读到全部记忆')
+  assert.deepEqual(loadAll(memDir, FULL_VIEW), beforeFull)
 
   // 契约里迁移不覆盖已有的库：这里拒绝是设计如此，库里是完整的（上面 --verify-only 已经证明）
   const rewrite = migrate(memDir, '--write')

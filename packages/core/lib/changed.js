@@ -5,6 +5,7 @@
 //
 // 纯读取，不改任何文件。
 import { loadAll } from './self-experience.js'
+import { wantsFullView, sealedSwitch } from './visibility.js'
 
 const DAY = 24 * 3600 * 1000
 
@@ -28,17 +29,19 @@ function norm(text) {
  * @param {number} [options.days=30] 只看这段时间内改的
  * @param {number} [options.limit=5] 最多几条
  * @param {number} [options.now=Date.now()] 当前时间（测试用）
- * @param {boolean} [options.includeSealed=false] 封存的是否算
+ * @param {boolean} [options.includeSealed=false] 封存的是否算（0.43 起要同时给 reason）
+ * @param {string} [options.reason] includeSealed 时写明用途
  * @returns {Array<{id:string, day:string, then:string, now:string, at:number, daysAgo:number}>}
  */
-export function changedSince(dir, { days = 30, limit = 5, now = Date.now(), includeSealed = false } = {}) {
+export function changedSince(dir, { days = 30, limit = 5, now = Date.now(), includeSealed, reason } = {}) {
   const horizon = now - Number(days) * DAY
   const out = []
-  for (const entry of loadAll(dir)) {
+  const full = wantsFullView({ includeSealed, reason })
+  for (const entry of loadAll(dir, full ? { includeSealed: true, reason } : {})) {
     if (!entry) continue
     // 封存标记可能是布尔值，也可能是正式接口写的 { at, day, note } 对象；
     // 这里按"有值即封存"判断，跟 book / recap / detail 的过滤保持一致。
-    if (!includeSealed && entry.sealed) continue
+    if (!full && entry.sealed) continue
     const later = Array.isArray(entry.later) ? entry.later : []
     if (!later.length) continue
     const latest = later[later.length - 1]
@@ -55,7 +58,9 @@ export function changedSince(dir, { days = 30, limit = 5, now = Date.now(), incl
       then: thenText,
       now: nowText,
       at,
-      daysAgo: Math.floor((now - at) / DAY)
+      daysAgo: Math.floor((now - at) / DAY),
+      // 全量视图里封存的那条带上标记，renderChanged 默认不渲染它
+      ...(entry.sealed ? { sealed: true } : {})
     })
   }
   out.sort((a, b) => b.at - a.at)
@@ -63,8 +68,10 @@ export function changedSince(dir, { days = 30, limit = 5, now = Date.now(), incl
 }
 
 /** 把改主意渲染成给模型看的一段话；没有就返回空串。 */
-export function renderChanged(items, { lang = 'zh' } = {}) {
-  const list = Array.isArray(items) ? items : []
+// 带 sealed 标记的项（全量视图读出来的）默认不渲染；includeSealed: true 才放进去
+export function renderChanged(items, { lang = 'zh', includeSealed } = {}) {
+  const keep = sealedSwitch(includeSealed)
+  const list = (Array.isArray(items) ? items : []).filter((x) => x && (keep || !x.sealed))
   if (!list.length) return ''
   if (lang === 'en') {
     const lines = list.map((x) => `- ${x.daysAgo === 0 ? 'today' : x.daysAgo + ' days ago'}: you thought ${JSON.stringify(x.then)}, later ${JSON.stringify(x.now)}`)

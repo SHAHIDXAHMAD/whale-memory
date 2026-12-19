@@ -168,7 +168,7 @@ test('工具表与 MCP 逐项相同；写 → 想起 → 改主意 → 封存 �
 
   assert.equal(c.call('memory_seal', { id, sealed: true }).body.ok, true)
   assert.deepEqual(c.call('memory_recall', { query: '守灯人怕黑' }).body.result.items, [])
-  assert.equal(c.call('memory_read', {}).body.result.sealedHidden, 1)
+  assert.equal('sealedHidden' in c.call('memory_read', {}).body.result, false, '默认不报封存了几条')
 })
 
 test('库说不行（目标不存在）：200 + ok:false，不是传输错误；库拒绝参数（空正文、超长）：400 rejected', (t) => {
@@ -612,7 +612,7 @@ test('复审 4.1：真库 + 真锁——revise / seal / link / unfinished / writ
     const res = c.call(name, args, { 'idempotency-key': 'k-' + name })
     assert.deepEqual([res.status, res.body.ok, res.headers], [200, true, undefined], name)
   }
-  const rows = exp.loadAll(cfg.mem, { includeSealed: true })
+  const rows = exp.loadAll(cfg.mem, { includeSealed: true, reason: 'test:serve-integrity' })
   assert.equal(rows.length, 3)
   assert.equal(rows.find((r) => r.id === a.id).later.length, 1, '后记只多一条')
 })

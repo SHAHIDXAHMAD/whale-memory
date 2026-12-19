@@ -64,10 +64,11 @@ test('封存的默认不出现在列表里（走正式封存接口，标记是�
   reviseExperience(dir, { id: row.id, thought: '新' })
   // 用真正的封存入口，而不是手写 sealed=true：正式标记是 { at, day, note }
   decide(dir, { id: row.id, action: 'seal', note: '不想再提' })
-  const loaded = loadAll(dir).find((r) => r.id === row.id)
+  const loaded = loadAll(dir, { includeSealed: true, reason: 'test:changed-seal-shape' }).find((r) => r.id === row.id)
   assert.equal(typeof loaded.sealed, 'object', '正式封存写出来的应是一个对象')
   assert.deepEqual(changedSince(dir, { days: 30 }), [])
-  assert.equal(changedSince(dir, { days: 30, includeSealed: true }).length, 1)
+  assert.equal(changedSince(dir, { days: 30, includeSealed: true, reason: 'test:changed' }).length, 1)
+  assert.throws(() => changedSince(dir, { days: 30, includeSealed: true }), (e) => e.code === 'SEALED_REASON_REQUIRED')
 
   // 解封之后重新出现
   decide(dir, { id: row.id, action: 'unseal' })

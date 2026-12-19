@@ -26,6 +26,7 @@ import readline from 'node:readline'
 import { listenHttp, parseAddress, resolveToken } from './mcp-http.mjs'
 import { fileURLToPath } from 'node:url'
 import * as exp from '../lib/self-experience.js'
+import { hiddenAmong, notFoundMessage } from '../lib/visibility.js'
 import { recallWithCandidates } from '../lib/recall-candidates.js'
 import { recallDetail } from '../lib/detail-recall.js'
 import { recallLocal } from '../lib/local-recall.js'
@@ -163,7 +164,8 @@ export function buildTools(cfg) {
         const query = String(a.query || '')
         const options = { limit: n, mode, asOf: a.asOf || null, ranker, context: a.context }
         const related = a.candidates ? recallWithCandidates(M, query, { ...options, includeSealed: a.includeSealed }) : null
-        const rows = n === 0 ? [] : related?.hits ?? exp.recall(M, query, options)
+        // limit: 0 也要真的读一次：封存日志坏行这类错误照实报出去，不能回一个成功的空结果
+        const rows = n === 0 ? (exp.loadAll(M, { asOf: options.asOf }), []) : related?.hits ?? exp.recall(M, query, options)
         const candidates = related?.candidates ?? []
         // 查空时的 note 跟着 lang 走：只说「这次」没找到，可以说不确定、请对方补充，但不要编。
         // 只回一个空列表时，作答模型可能自己编出一段经历（LongMemEval 端到端实验里抽查到过）。
@@ -182,7 +184,7 @@ export function buildTools(cfg) {
     },
     {
       name: 'memory_read', title: '翻经历', annotations: READ,
-      description: 'Browse your own experiences in time order: what was written then, later thoughts, unfinished things and their state. Sealed ones are not listed by default; the one named by id is always returned (with a sealed marker).（按时间翻自己的经历：当时写下的、后来的想法、没弄完的事和它的状态。封存了的默认不列；用 id 点名的那一条照给（带封存标记）。）',
+      description: 'Browse your own experiences in time order: what was written then, later thoughts, unfinished things and their state. Sealed ones are not returned, not even by id (sealing is judged by the current state, also when looking back with asOf).（按时间翻自己的经历：当时写下的、后来的想法、没弄完的事和它的状态。封存着的不给，用 id 点名也不给（按现在的封存状态算，翻回那天也一样）。）',
       inputSchema: S({ id: str('可选：只看这一条'), from: str('起始日 YYYY-MM-DD，含当天'), to: str('截止日 YYYY-MM-DD，含当天'), limit: num('看几条，默认 8'), asOf: ASOF }),
       run: (a) => {
         const asOf = a.asOf || null
@@ -230,7 +232,8 @@ export function buildTools(cfg) {
       description: 'The passage to read when you first wake up today: what you left for yourself yesterday and what is still unfinished. Shown once per day; peek=true looks without using up the one showing for today.（今天第一次醒来时看的那一段：昨天留给自己的话、还没弄完的事。每天只出一次；peek=true 只看不占用今天的这一次。）',
       inputSchema: S({ peek: { type: 'boolean', description: '只看看，不算今天已经醒来' } }),
       run: (a) => {
-        const block = waking.buildWakingBlock(cfg.data, OWNER_KEY, { lang: cfg.lang })
+        // 这是她显式要看：读不出来（比如封存日志坏行）照实报错，不回成功的空白
+        const block = waking.buildWakingBlock(cfg.data, OWNER_KEY, { lang: cfg.lang, strict: true })
         if (block && a.peek !== true && !cfg.readonly) waking.consumeWaking(cfg.data, OWNER_KEY)   // 只读模式只看不占用
         return { ok: true, block: block || '', ...(block ? {} : { note: cfg.lang === 'en'
           ? 'You have already woken up today, or there is nothing to remind you of.'
@@ -260,6 +263,9 @@ export function buildTools(cfg) {
           quote: a.quote && a.quote.text ? { text: String(a.quote.text), source: String(a.quote.source || '') } : null,
           weight: a.weight || 'normal', kind: a.kind || '其它', refs: list(a.refs).join(',')
         }
+        // 出处指向看不见的经历（封存着的，含用旧 id 指）：按「找不到」拒绝，不借回执把它的当前 id 交回去
+        const hiddenRef = hiddenAmong(M, list(a.refs))[0]
+        if (hiddenRef) throw new Error('refs points to an experience that does not exist: ' + hiddenRef + '. A look-back can only cite experiences already written.（出处里有找不到的经历：' + hiddenRef + '。回想只能引用已经写下的经历。）')
         // 0.42：先看最近有没有记过相近的一条（--similar-check false 时跳过，和以前一样每次直接写）
         const res = exp.addExperienceChecked(M, input, { confirm: a.confirm === true || cfg.similarCheck === false })
         if (!res.written) {
@@ -280,7 +286,12 @@ export function buildTools(cfg) {
       name: 'memory_revise', title: '我改主意了', annotations: WRITE,
       description: 'Your view of something recorded earlier has changed: append the thought you have now (and how it feels to recall it now). Not a word of what was written then is changed.（以前记下的看法变了：追加今天的想法（和现在再想起的感觉）。当时写下的一个字都不改。）',
       inputSchema: S({ id: str('那条经历的 id'), thought: str('现在的想法'), reason: str('为什么改，可不填'), feeling: strs('现在再想起的感觉，可不填') }, ['id', 'thought']),
-      run: (a) => exp.reviseExperience(M, { id: need(a.id, 'id'), thought: need(a.thought, 'thought'), reason: a.reason || '', feeling: list(a.feeling).join(',') })
+      run: (a) => {
+        const id = need(a.id, 'id')
+        // 看不见的经历（封存着的，含用旧 id 指）按「找不到」回，不在回执里交出解析后的当前 id
+        if (hiddenAmong(M, [id]).length) return { ok: false, error: notFoundMessage(id) }
+        return exp.reviseExperience(M, { id, thought: need(a.thought, 'thought'), reason: a.reason || '', feeling: list(a.feeling).join(',') })
+      }
     },
     {
       name: 'memory_unfinished', title: '想通了 / 先放下 / 再接着想', annotations: SET_STATE,
@@ -298,7 +309,13 @@ export function buildTools(cfg) {
       name: 'memory_link', title: '这两件事有关', annotations: SET_STATE,
       description: 'You later notice two experiences are related: link them yourself. You must say why; each pair is linked only once.（事后发现两段经历有关，亲手连起来。必须说为什么；同一对只连一次。）',
       inputSchema: S({ from: str('一条经历的 id'), to: str('另一条经历的 id'), reason: str('为什么觉得有关') }, ['from', 'to', 'reason']),
-      run: (a) => exp.linkExperiences(M, { from: need(a.from, 'from'), to: need(a.to, 'to'), reason: need(a.reason, 'reason') })
+      run: (a) => {
+        const from = need(a.from, 'from')
+        const to = need(a.to, 'to')
+        const hidden = hiddenAmong(M, [from, to])[0]
+        if (hidden) return { ok: false, error: notFoundMessage(hidden) }
+        return exp.linkExperiences(M, { from, to, reason: need(a.reason, 'reason') })
+      }
     },
     {
       name: 'memory_chapter', title: '给一段日子起名字', annotations: WRITE,

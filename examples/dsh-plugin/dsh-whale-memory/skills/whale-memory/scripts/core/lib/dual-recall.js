@@ -1,5 +1,6 @@
 import { bm25Scores, buildIndex, tokensOf, variantsOf } from './hybrid-recall.js'
 import { readRecallLayers, resolveRecallLayer, visibleEvents } from './memory-layers.js'
+import { assertSealReadable } from './visibility.js'
 import { corpusEmbedder } from './context-vectors.js'
 import { judgeCandidates, judgeReflection, recallLocal, reviewCandidate } from './local-recall.js'
 
@@ -72,6 +73,8 @@ export async function recallDual(dir, query, options) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('expected local judge port')
   if (typeof query !== 'string' || typeof context !== 'string' || query.length > 500 || context.length > 500) throw Error('expected query and context of up to 500 characters')
   const empty = { status: 'unmatched', items: [] }
+  // 空查询也先确认封存状态读得出来，不交出成功的空结果
+  if (typeof dir !== 'function') assertSealReadable(dir)
   if (!query.trim()) return empty
   const layer = resolveRecallLayer(query, options.layer, context)
   const read = () => readRecallLayers(dir, { ...options, layer })

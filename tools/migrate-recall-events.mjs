@@ -37,7 +37,7 @@ function atomicWrite(file, body) {
 
 export function plan({ dataDir }) {
   const { rows } = readRows(dataDir)
-  const existing = countByExp(memDir(dataDir))
+  const existing = countByExp(memDir(dataDir), { includeSealed: true, reason: 'migrate-recall-events' })
   const events = []
   for (const r of rows) {
     const n = Number(r.recalls || 0)
@@ -90,7 +90,7 @@ export function migrate({ dataDir, apply = false, force = false, backupDir = '' 
   atomicWrite(file, nextRows.map((r) => JSON.stringify(r)).join('\n') + '\n')
 
   // 3) 等价校验：迁移后按事件算出来的次数 = 迁移前 + 迁移前已有的事件数
-  const after = countByExp(memDir(dataDir))
+  const after = countByExp(memDir(dataDir), { includeSealed: true, reason: 'migrate-recall-events' })
   const problems = []
   for (const r of rows) {
     const before = Number(r.recalls || 0)

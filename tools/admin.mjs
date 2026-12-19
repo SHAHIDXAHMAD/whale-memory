@@ -79,7 +79,8 @@ function shortTime(iso) {
  * 坏行一律抛（fail closed）：不许给一份"少了几条"的页面。
  */
 export function collect(dir, { limit = DEFAULT_LIMIT, now = new Date() } = {}) {
-  const rows = loadAll(dir)
+  // 管理页要报总数、并列出封存的 id（不给正文），所以读全量视图、写明用途（0.43 起默认视图挡封存）
+  const rows = loadAll(dir, { includeSealed: true, reason: 'admin:list-and-count' })
   const records = rows.map((row) => ({
     id: row.id,
     day: row.day || String(row.at || '').slice(0, 10),
@@ -91,7 +92,7 @@ export function collect(dir, { limit = DEFAULT_LIMIT, now = new Date() } = {}) {
   const marks = tombstones.readAll(dir)
   if (marks.bad > 0) throw coded('墓碑文件有 ' + marks.bad + ' 行无法解析：先备份再修，不能给一份漏了撤回记录的页面。', 'ADMIN_TOMBSTONES_CORRUPT')
   const auditRows = audit.read(dir) // 坏行由 audit.read 自己抛（AUDIT_CORRUPT），这里不吞
-  const recall = recallEvents.readAll(dir)
+  const recall = recallEvents.readAll(dir, { includeSealed: true, reason: 'admin:recall-list' })
   if (recall.bad > 0) throw coded('召回事件有 ' + recall.bad + ' 行无法解析：先备份再修，不能给一份少了几条召回的页面。', 'ADMIN_RECALL_CORRUPT')
 
   const sealedCount = records.filter((row) => row.sealed).length

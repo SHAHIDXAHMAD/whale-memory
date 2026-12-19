@@ -119,8 +119,9 @@ export function record(memDir, { at = new Date().toISOString(), actor, action, i
 }
 
 // 读一次（宿主在"她要看这一条"的边界调它）：返回记录（找不到返回 null），并留一条 read 审计
-export function readRecord(dir, id, { actor, note = '', backend = 'file', asOf = null } = {}) {
-  const row = currentView(dir, String(id), { asOf, backend })
+// 默认视图：现在封存着的读不到（返回 null，审计照样记一笔）；includeSealed: true + reason 才给
+export function readRecord(dir, id, { actor, note = '', backend = 'file', asOf = null, includeSealed = false, reason } = {}) {
+  const row = currentView(dir, String(id), { asOf, backend, includeSealed, reason })
   record(dir, { actor, action: 'read', ids: [String(id)], note })
   return row
 }

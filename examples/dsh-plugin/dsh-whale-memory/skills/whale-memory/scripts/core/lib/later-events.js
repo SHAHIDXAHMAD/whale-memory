@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { withFileLock } from './file-lock.js'
 import { before } from './as-of.js'
+import { readView } from './visibility.js'
 
 const FILE = 'later-events.jsonl'
 
@@ -55,7 +56,14 @@ export function appendRow(memDir, row, opts = {}) {
   }, opts)
 }
 
-export function readAll(memDir) {
+// 原始存储接口（第 2 轮审稿 S6）：直接读事件日志会读出封存经历的内容（id、正文、查询）。
+// 0.43 起默认走默认视图（属于看不见的经历的行不出现、坏封存日志抛错）；原样读取要 includeSealed: true + reason，
+// 只给备份、计坏行、迁移、合并进经历这类内部用途，不得直接用于展示或提示词。
+export function readAll(memDir, { includeSealed, reason } = {}) {
+  return readView(memDir, () => readRaw(memDir), { includeSealed, reason, kind: 'eventLog' })
+}
+
+function readRaw(memDir) {
   let raw = ''
   try {
     raw = fs.readFileSync(eventsFile(memDir), 'utf8')
@@ -86,8 +94,8 @@ export function isValid(r) {
 }
 
 // until：只要这一刻之前（含）写下的后记，「翻回那天的自己」用
-export function groupByExp(memDir, { until = null } = {}) {
-  return groupRows(readAll(memDir).rows, { until })
+export function groupByExp(memDir, { until = null, includeSealed, reason } = {}) {
+  return readView(memDir, () => groupRows(readRaw(memDir).rows, { until }), { includeSealed, reason, kind: 'eventMap' })
 }
 
 // 同上，但输入是已经读出来的行（不碰文件）：SQLite 后端从库里读出事件后走这里
@@ -102,8 +110,9 @@ export function groupRows(rows, { until = null } = {}) {
   return map
 }
 
-export function list(memDir, { id = '', limit = 20 } = {}) {
-  const { rows } = readAll(memDir)
+// 0.43 起默认视图：属于看不见的经历的后记不出现；原始读取要 includeSealed: true + reason
+export function list(memDir, { id = '', limit = 20, includeSealed, reason } = {}) {
+  const { rows } = readView(memDir, () => readRaw(memDir), { includeSealed, reason, kind: 'eventLog' })
   return rows.filter((r) => !id || r.id === id).slice(-limit).reverse()
 }
 

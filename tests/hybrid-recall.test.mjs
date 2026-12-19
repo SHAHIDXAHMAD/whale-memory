@@ -137,7 +137,8 @@ test('封存的不召回；她自己要翻时 hybrid 也看得到', (t) => {
   const row = exp.addExperience(dir, { text: '和妈妈在电话里吵了一架，挂了以后在楼梯上坐了很久' })
   assert.equal(exp.setSealed(dir, { id: row.id, sealed: true }).ok, true)
   assert.deepEqual(ids(exp.recall(dir, '和妈妈吵架', { ranker: 'hybrid' })), [], '封存的不该被召回')
-  const seen = exp.recall(dir, '和妈妈吵架', { ranker: 'hybrid', includeSealed: true })
+  assert.throws(() => exp.recall(dir, '和妈妈吵架', { ranker: 'hybrid', includeSealed: true }), (e) => e.code === 'SEALED_REASON_REQUIRED')
+  const seen = exp.recall(dir, '和妈妈吵架', { ranker: 'hybrid', includeSealed: true, reason: 'test:her-own-look' })
   assert.deepEqual(ids(seen), [row.id], '她自己要翻时仍然看得到')
 })
 

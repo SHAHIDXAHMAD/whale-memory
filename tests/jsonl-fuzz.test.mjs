@@ -22,6 +22,7 @@ import { safeRemove, tmpDir } from './_safety.mjs'
 const repo = fileURLToPath(new URL('../', import.meta.url))
 const FILE = 'self-experience.jsonl'
 const ROUNDS = 1000
+const FULL_VIEW = { includeSealed: true, reason: 'test:fuzz-full-view' }
 
 function tmp(t, prefix = 'whale-fuzz-') {
   const dir = tmpDir(prefix)
@@ -166,8 +167,9 @@ test('属性测试：随机库（含坏行/旧格式/重复 id/坏事件）上�
     fs.utimesSync(path.join(dir, FILE), stamp, stamp)
 
     const asOf = pick(rnd, AS_OF)
-    for (const allowCorrupt of [false, true]) {
-      const opts = { asOf, ...(allowCorrupt ? { allowCorrupt: true } : {}) }
+    // 0.43 起默认视图挡封存：默认视图与全量视图（includeSealed + reason）各走一遍，三条读路径都要一致
+    for (const allowCorrupt of [false, true]) for (const view of [{}, FULL_VIEW]) {
+      const opts = { asOf, ...(allowCorrupt ? { allowCorrupt: true } : {}), ...view }
       const load = thrownCode(() => exp.loadAll(dir, opts))
       if (!load.ok) {
         assert.ok(load.code, tag + '抛错必须带 code：' + load.message)
@@ -196,7 +198,7 @@ test('属性测试：随机库（含坏行/旧格式/重复 id/坏事件）上�
         let after = null
         let pages = 0
         for (;;) {
-          const pageOpts = { asOf, ...(allowCorrupt ? { allowCorrupt: true } : {}) }
+          const pageOpts = { asOf, ...(allowCorrupt ? { allowCorrupt: true } : {}), ...view }
           const res = await exp.page(dir, { limit, after, ...pageOpts })
           assert.equal(res.total, want.length, tag + 'total 与条数不一致')
           paged.push(...res.rows)
@@ -207,8 +209,8 @@ test('属性测试：随机库（含坏行/旧格式/重复 id/坏事件）上�
         }
         assert.deepEqual(paged, want, tag + '分页拼起来与全量不一致（limit=' + limit + ' asOf=' + asOf + '）')
       }
-      // 没有任何坏行时，读出来的条数必须正好是写进去的条数（不许静默少一条）
-      if (!allowCorrupt) {
+      // 没有任何坏行时，读出来的条数必须正好是写进去的条数（不许静默少一条）：按全量视图数
+      if (!allowCorrupt && view === FULL_VIEW) {
         const want2 = expectedCounts(spec, cutOf(asOf))
         assert.equal(exp.badLines(dir), want2.bad, tag + '坏行数对不上')
         assert.equal(want.length, want2.rows, tag + '条数对不上：读 ' + want.length + ' ≠ 应有 ' + want2.rows + '（asOf=' + asOf + '）')
@@ -340,7 +342,8 @@ test('封存事件文件损坏：读、召回、逐条、分页全部 fail close
   assert.equal(it.code, 'SEAL_EVENTS_CORRUPT', '逐条读也要把封存状态当"未知"')
   const pg = await thrownCodeAsync(() => exp.page(dir, { limit: 5 }))
   assert.equal(pg.code, 'SEAL_EVENTS_CORRUPT', '分页也要 fail closed')
-  // 备份/恢复那条路放行，但结果不能当成"可见"用
-  assert.equal(exp.loadAll(dir, { allowSealCorrupt: true }).length, 1)
-  assert.deepEqual(await collect(exp.iterate(dir, { allowSealCorrupt: true })), exp.loadAll(dir, { allowSealCorrupt: true }))
+  // 备份/恢复那条路放行，但结果不能当成"可见"用（0.43 起还得明说要全量视图）
+  const backup = { allowSealCorrupt: true, includeSealed: true, reason: 'test:backup' }
+  assert.equal(exp.loadAll(dir, backup).length, 1)
+  assert.deepEqual(await collect(exp.iterate(dir, backup)), exp.loadAll(dir, backup))
 })

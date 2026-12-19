@@ -17,6 +17,8 @@ import { safeRemove, tmpDir } from './_safety.mjs'
 
 const repo = fileURLToPath(new URL('../', import.meta.url))
 const MIGRATE = path.join(repo, 'tools', 'migrate-storage.mjs')
+// 0.43 起默认视图挡封存；全量视图要明说用途
+const FULL = { includeSealed: true, reason: 'test:scale-full-view' }
 // node:sqlite 要 Node >= 22.5；没有它时 sqlite 用例跳过（file 用例照跑）
 const HAS_SQLITE = typeof process.getBuiltinModule === 'function' && Boolean(process.getBuiltinModule('node:sqlite'))
 const sq = HAS_SQLITE ? test : (name, fn) => test(name, { skip: '这个 Node 没有 node:sqlite' }, fn)
@@ -113,15 +115,16 @@ const AS_OF = [null, '2026-11-02', '2026-11-05', '2026-11-12', '2026-11-14T06:00
 test('iterate 与 loadAll 逐条相同（出处、反向引用、联想、章节、封存、重复 id、旧格式 id、asOf）', async (t) => {
   const dir = richDir(t)
   let 见过了 = 0
-  for (const asOf of AS_OF) {
-    const want = exp.loadAll(dir, { asOf })
-    const got = await collect(exp.iterate(dir, { asOf }))
-    assert.deepEqual(got, want, 'asOf=' + asOf)
+  // 默认视图与全量视图（includeSealed + reason）都要逐条相同
+  for (const view of [{}, FULL]) for (const asOf of AS_OF) {
+    const want = exp.loadAll(dir, { asOf, ...view })
+    const got = await collect(exp.iterate(dir, { asOf, ...view }))
+    assert.deepEqual(got, want, 'asOf=' + asOf + ' view=' + JSON.stringify(view))
     见过了 += want.length
   }
   assert.ok(见过了 > 0, '样本不能是空的')
   // 富样本得真的富：出处、反向引用、联想、章节、封存、重复 id、旧格式都要出现过
-  const all = exp.loadAll(dir)
+  const all = exp.loadAll(dir, FULL)
   assert.ok(all.some((r) => r.refsInfo), '要有出处')
   assert.ok(all.some((r) => r.citedBy), '要有反向引用')
   assert.ok(all.some((r) => r.links), '要有联想')
@@ -136,14 +139,14 @@ test('iterate 与 loadAll 逐条相同（出处、反向引用、联想、章节
 
 test('page 一页一页翻到底，拼起来与 loadAll 逐条相同（含 asOf）', async (t) => {
   const dir = richDir(t)
-  for (const asOf of AS_OF) {
-    const want = exp.loadAll(dir, { asOf })
+  for (const view of [{}, FULL]) for (const asOf of AS_OF) {
+    const want = exp.loadAll(dir, { asOf, ...view })
     for (const limit of [1, 2, 3, 5, 100]) {
       const got = []
       let after = null
       let pages = 0
       for (;;) {
-        const res = await exp.page(dir, { limit, after, asOf })
+        const res = await exp.page(dir, { limit, after, asOf, ...view })
         assert.equal(res.total, want.length, 'total 要等于条数')
         assert.ok(res.rows.length <= limit, '一页不能超过 limit')
         got.push(...res.rows)

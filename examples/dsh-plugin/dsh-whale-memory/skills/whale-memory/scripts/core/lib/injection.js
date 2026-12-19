@@ -17,6 +17,7 @@
 import { recall, renderTwoPart, markRecalled } from './self-experience.js'
 import { CUE_HINT_COVER, CUE_HINT_LINE, CUE_SHORT_UNITS, cueHintFor, lookupCues } from './cue-table.js'
 import { isPrivateKey } from './waking.js'
+import { openView, sealedSwitch } from './visibility.js'
 
 const DAY = 24 * 3600 * 1000
 
@@ -55,7 +56,8 @@ function alreadyInHistory(original, history) {
  *   block 为空时 reason 说明原因：vetoed / not-private / no-cue / no-hit / recently-shown
  */
 export function surface(memDir, { chatKey = '', text = '', seen = {}, history, excerptChars, includeSealed, now = Date.now(), mode = 'strict', guard, cueTable = null, cueGate = null, turn = 0, cueHint = true, cuePrefilter = false, cueMinCover = CUE_HINT_COVER } = {}) {
-  if (includeSealed && (history !== undefined || excerptChars !== undefined)) throw new Error('includeSealed is unavailable in context')
+  // 注入是给模型看的上下文，从不读全量视图：includeSealed: true 一律拒绝（S8），非布尔值同样抛 SEALED_FLAG_INVALID
+  if (sealedSwitch(includeSealed)) throw new Error('includeSealed is unavailable in context')
   if (typeof guard === 'function' && guard({ chatKey, text }) === false) {
     return { block: '', reason: 'vetoed' }
   }
@@ -74,7 +76,9 @@ export function surface(memDir, { chatKey = '', text = '', seen = {}, history, e
   })
   let cue = null
   if (cueTable) {
-    cue = lookupCues(cueTable, text)
+    // 线索表是宿主早先建的：建表之后才封存的经历还在表里。先按当前视图把看不见的命中剔掉，
+    // 再算覆盖率、最佳候选、提醒和频控键（不然 bestId / hintKey 会带出封存 id）
+    cue = visibleCues(memDir, lookupCues(cueTable, text))
     const maySkip = cuePrefilter === 'any' || (cuePrefilter === 'short' && cue.units > 0 && cue.units <= CUE_SHORT_UNITS)
     if (maySkip && cue.cover <= 0) return { block: '', reason: 'no-cue', cue: cueInfo(cue) }
   }
@@ -111,6 +115,16 @@ export function surface(memDir, { chatKey = '', text = '', seen = {}, history, e
       return true
     }
   }
+}
+
+// 线索命中按当前可见性复核（封存按现在算）：看不见的去掉，cover / bestId 按剩下的重算
+function visibleCues(memDir, lookup) {
+  // 先打开视图（读封存状态）再看命中：一个命中都没有、接着走线索旁路提前返回时，坏封存日志也要照实报出去
+  const view = openView(memDir)
+  if (!lookup.hits.length) return lookup
+  const hits = lookup.hits.filter((h) => !view.hidesId(h.id))
+  if (hits.length === lookup.hits.length) return lookup
+  return { ...lookup, hits, cover: hits.length ? hits[0].cover : 0, bestId: hits.length ? hits[0].id : '' }
 }
 
 /** 本轮该不该递：只回答是/否，不碰磁盘。用于宿主自己做预算前的快速判断。 */

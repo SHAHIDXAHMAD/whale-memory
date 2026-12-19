@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { withFileLock } from './file-lock.js'
 import { before } from './as-of.js'
+import { readView } from './visibility.js'
 
 const FILE = 'recall-events.jsonl'
 
@@ -57,7 +58,14 @@ export function append(memDir, payload = {}, opts = {}) {
   return appendRow(memDir, buildRow(payload), opts)
 }
 
-export function readAll(memDir) {
+// 原始存储接口（第 2 轮审稿 S6）：直接读事件日志会读出封存经历的内容（id、正文、查询）。
+// 0.43 起默认走默认视图（属于看不见的经历的行不出现、坏封存日志抛错）；原样读取要 includeSealed: true + reason，
+// 只给备份、计坏行、迁移、合并进经历这类内部用途，不得直接用于展示或提示词。
+export function readAll(memDir, { includeSealed, reason } = {}) {
+  return readView(memDir, () => readRaw(memDir), { includeSealed, reason, kind: 'eventLog' })
+}
+
+function readRaw(memDir) {
   let raw = ''
   try {
     raw = fs.readFileSync(eventsFile(memDir), 'utf8')
@@ -91,14 +99,19 @@ export function isValid(r) {
 const memo = new Map()
 
 // until：只数这一刻之前（含）的想起；截断查询不走缓存
-export function countByExp(memDir, { until = null } = {}) {
+export function countByExp(memDir, { until = null, includeSealed, reason } = {}) {
+  return readView(memDir, () => rawCounts(memDir, until), { includeSealed, reason, kind: 'eventMap' })
+}
+
+// 原样计数（缓存的是原样结果；默认视图每次现按封存状态过滤）
+function rawCounts(memDir, until) {
   const file = eventsFile(memDir)
   let stamp = ''
   try { const st = fs.statSync(file); stamp = st.mtimeMs + ':' + st.size } catch { }
   const hit = until === null ? memo.get(memDir) : null
   if (hit && hit.stamp === stamp) return hit.map
 
-  const map = countRows(readAll(memDir).rows, { until })
+  const map = countRows(readRaw(memDir).rows, { until })
   if (until === null) memo.set(memDir, { stamp, map })
   return map
 }
@@ -116,8 +129,9 @@ export function countRows(rows, { until = null } = {}) {
   return map
 }
 
-export function list(memDir, { id = '', limit = 20 } = {}) {
-  const { rows } = readAll(memDir)
+// 0.43 起默认视图：属于看不见的经历的想起记录不出现；原始读取要 includeSealed: true + reason
+export function list(memDir, { id = '', limit = 20, includeSealed, reason } = {}) {
+  const { rows } = readView(memDir, () => readRaw(memDir), { includeSealed, reason, kind: 'eventLog' })
   return rows
     .filter((r) => !id || r.id === id)
     .slice(-limit)

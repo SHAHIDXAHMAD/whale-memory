@@ -11,7 +11,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 
-import { addExperience, loadAll, setSealed, reviseExperience, recall } from '../packages/core/lib/self-experience.js'
+import { addExperience, loadAll, setSealed, reviseExperience, recall, linkExperiences, setUnfinishedState } from '../packages/core/lib/self-experience.js'
 import { eraseExperience } from '../packages/core/lib/erase.js'
 import { exportMemory } from '../packages/core/lib/export-memory.js'
 import { leaveUnsaid } from '../packages/core/lib/unsaid.js'
@@ -19,6 +19,9 @@ import * as book from '../packages/core/lib/book.js'
 import * as audit from '../packages/core/lib/audit.js'
 import { sqliteAvailable } from '../packages/core/lib/sqlite-store.js'
 import { tmpDir, safeRemove } from './_safety.mjs'
+import * as unfinishedEvents from '../packages/core/lib/unfinished-events.js'
+import * as linkEvents from '../packages/core/lib/link-events.js'
+import * as factKey from '../packages/core/lib/fact-key.js'
 
 const repo = path.resolve(import.meta.dirname, '..')
 const schema = JSON.parse(fs.readFileSync(path.join(repo, 'schemas', 'record.v1.json'), 'utf8'))
@@ -36,6 +39,8 @@ const readIf = (dir, name) => {
 }
 const sha256 = (text) => crypto.createHash('sha256').update(text, 'utf8').digest('hex')
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+// 0.43 起默认视图挡封存（§3.2-5）；要看封存的那条，明说用途（§3.2-6）
+const FULL = { includeSealed: true, reason: 'test:contract-full-view' }
 const runMigrate = (dir) => spawnSync(process.execPath, [path.join(repo, 'tools', 'migrate-storage.mjs'), dir, '--write'], { encoding: 'utf8' })
 // CLI 是「展示路径」里最要紧的一条（宿主照着它拼提示词）：这里按它的数据根跑一次
 const CLI = path.join(repo, 'adapters', 'cli', 'memory-cli.mjs')
@@ -170,9 +175,10 @@ test('契约 §1-4 / §3.4-1 / §3.4-2 / §3.4-3 / §3.4-4：封存不删除，�
   assert.equal(res.ok, true)
   assert.equal(res.noop, false, '第一次封存不是 noop')
   assert.deepEqual(Object.keys(res).sort(), ['at', 'id', 'noop', 'ok', 'sealed'], '成功形状 { ok, id, sealed, at, noop }')
-  const seen = loadAll(dir).find((r) => r.id === row.id)
-  assert.ok(seen, '记录还在')
-  assert.ok(seen.sealed, 'loadAll 必须带上 sealed 状态，交调用方过滤')
+  const seen = loadAll(dir, FULL).find((r) => r.id === row.id)
+  assert.ok(seen, '记录还在（全量视图读得到）')
+  assert.ok(seen.sealed, '全量视图带上 sealed 状态')
+  assert.equal(loadAll(dir).some((r) => r.id === row.id), false, '默认视图不返回封存的（0.43 契约升级）')
   assert.equal(recall(dir, '一件不想再被提起的事', { limit: 5 }).some((r) => r.id === row.id), false, '召回必须过滤封存')
   assert.ok(rowsOf(dir).some((r) => r.id === row.id), '原始文件里必须还在——封存不是删除')
 
@@ -266,10 +272,10 @@ test('契约 §2.2-5：sealed 不是记录字段——落盘的行走从来不�
   assert.equal('sealed' in rowsOf(dir)[0], false)
   setSealed(dir, { id: row.id, sealed: true })
   assert.equal('sealed' in rowsOf(dir)[0], false, '封存后落盘的记录仍然不带 sealed')
-  assert.ok(loadAll(dir)[0].sealed, 'sealed 由 seal-events 推出来，只出现在读结果里')
+  assert.ok(loadAll(dir, FULL)[0].sealed, 'sealed 由 seal-events 推出来，只出现在（全量视图的）读结果里')
 })
 
-test('契约 §2.3-1：as-of 口径 A——那一刻已存在、且当时还没被封存的才返回', async (t) => {
+test('契约 §2.3-1 / §2.3-4：as-of 只返回那一刻已存在的；封存按现在算，翻回那天也不给现在封存着的，解封后恢复', async (t) => {
   const dir = withDir(t)
   const row = addExperience(dir, { text: '很早以前的事' })
   const future = new Date(Date.now() + 24 * 3600 * 1000).toISOString()
@@ -282,10 +288,13 @@ test('契约 §2.3-1：as-of 口径 A——那一刻已存在、且当时还没�
   const mid = new Date().toISOString()
   await wait(15)
   setSealed(dir, { id: row.id, sealed: true, note: '后来才封的' })
-  const seen = loadAll(dir, { asOf: mid }).find((r) => r.id === row.id)
-  assert.ok(seen, '那一刻它还没被封存，所以存在')
+  assert.equal(loadAll(dir, { asOf: mid }).some((r) => r.id === row.id), false, '封存按现在算：翻回那天也不给（§2.3-4）')
+  const seen = loadAll(dir, { asOf: mid, ...FULL }).find((r) => r.id === row.id)
+  assert.ok(seen, '全量视图照旧口径：那一刻它还没被封存，所以存在')
   assert.equal(seen.sealed.afterAsOf, true, '后来才封存的要标出来')
   assert.equal(recall(dir, '很早以前的事', { asOf: mid }).some((r) => r.id === row.id), false, '翻回那天也不把现在封存的翻出来')
+  setSealed(dir, { id: row.id, sealed: false })
+  assert.ok(loadAll(dir, { asOf: mid }).some((r) => r.id === row.id), '解封后翻回那天又看得见')
 })
 
 test('契约 §2.3-3：asOf 缺省就是现在', (t) => {
@@ -307,7 +316,7 @@ test('契约 §2.3-2 / §3.6-3：封存理由只在结构化读里给；展示�
   const row = addExperience(dir, { text })
   setSealed(dir, { id: row.id, sealed: true, note })
 
-  assert.equal(loadAll(dir)[0].sealed.note, note, '结构化读给理由（这是 1.0 收准后的口径）')
+  assert.equal(loadAll(dir, FULL)[0].sealed.note, note, '结构化读（全量视图）给理由（这是 1.0 收准后的口径）')
   const exported = exportMemory(dir, { includeSealed: true })
   assert.ok(exported.includes(row.id), '整份导出默认包含封存内容')
   const line = JSON.parse(exported.split('\n').filter(Boolean)[0])
@@ -361,7 +370,7 @@ test('契约 §3.1-4：写入是追加——之前写下的字节一个都不变
   assert.deepEqual(after.subarray(0, before.length), before, '前缀必须逐字节相同（不重写文件）')
 })
 
-test('契约 §3.2-1 / §3.2-2 / §3.3-1 / §3.3-2：按文件顺序返回、封存仍返回、召回可截断且可重复', (t) => {
+test('契约 §3.2-1 / §3.2-5 / §3.2-6 / §3.3-1 / §3.3-2：按文件顺序返回、默认视图不含封存、明说用途才给全量、召回可截断且可重复', (t) => {
   const dir = withDir(t)
   const a = addExperience(dir, { text: '上周去了杭州看桂花' })
   const b = addExperience(dir, { text: '在西湖边吃了碗面' })
@@ -377,9 +386,36 @@ test('契约 §3.2-1 / §3.2-2 / §3.3-1 / §3.3-2：按文件顺序返回、封
   assert.deepEqual(r1, r2, '同一查询两次结果顺序必须一致')
 
   setSealed(dir, { id: b.id, sealed: true })
-  const all = loadAll(dir)
-  assert.equal(all.length, 3, '已封存的仍然返回，过滤是调用方的事')
+  assert.deepEqual(loadAll(dir).map((r) => r.id), [a.id, c.id], '默认视图不返回现在封存着的（§3.2-5）')
+  const all = loadAll(dir, FULL)
+  assert.equal(all.length, 3, '全量视图：已封存的照样返回（§3.2-6）')
   assert.ok(all.find((r) => r.id === b.id).sealed, '带上 sealed 对象')
+  for (const bad of [{ includeSealed: true }, { includeSealed: true, reason: '' }, { includeSealed: true, reason: '   ' }]) {
+    assert.throws(() => loadAll(dir, bad), (e) => e.code === 'SEALED_REASON_REQUIRED', '要看封存的必须写明用途')
+  }
+})
+
+test('契约 §3.2-5 / §3.2-7：引用、联想、未完事项、关联事实跟着经历走；封存日志坏行时默认读取口一律报错', (t) => {
+  const dir = withDir(t)
+  const a = addExperience(dir, { text: '先写下的一件', unfinished: '还没弄完' })
+  const b = addExperience(dir, { text: '回想那一件', refs: [a.id] })
+  const c = addExperience(dir, { text: '另一件' })
+  linkExperiences(dir, { from: a.id, to: c.id, reason: '同一天' })
+  setUnfinishedState(dir, { id: a.id, choice: 'shelved' })
+  factKey.setFact(dir, { key: '测试.键', value: '值', expId: a.id })
+  setSealed(dir, { id: a.id, sealed: true })
+  const seen = JSON.stringify(loadAll(dir))
+  assert.equal(seen.includes(a.id), false, '别的记录上指向它的引用、联想一并去掉，不留占位')
+  assert.ok(seen.includes(b.id) && seen.includes(c.id))
+  assert.equal(JSON.stringify(unfinishedEvents.readAll(dir).rows).includes(a.id), false)
+  assert.equal(JSON.stringify(linkEvents.readAll(dir).rows).includes(a.id), false)
+  assert.equal(factKey.readFacts(dir).all.length, 0)
+  assert.equal(factKey.readFacts(dir, FULL).all.length, 1)
+  fs.appendFileSync(path.join(dir, 'seal-events.jsonl'), '{"broken":\n')
+  for (const read of [() => loadAll(dir), () => unfinishedEvents.readAll(dir), () => linkEvents.readAll(dir), () => factKey.readFacts(dir), () => recall(dir, '另一件')]) {
+    assert.throws(read, (e) => e.code === 'SEAL_EVENTS_CORRUPT')
+  }
+  assert.equal(loadAll(dir, { allowSealCorrupt: true, ...FULL }).length, 3, '备份的后门照旧')
 })
 
 test('契约 §3.2-3：坏行默认 fail closed；allowCorrupt 是后门、不当展示用', (t) => {

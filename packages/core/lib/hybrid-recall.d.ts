@@ -24,7 +24,8 @@ export interface HybridIndex {
 export function buildIndex(texts: string[]): HybridIndex
 export function idfOf(index: HybridIndex, token: string): number
 export function bm25Scores(index: HybridIndex, tokens: string[]): number[]
-export function topicFocus(rows: Experience[], query: string, context?: string, index?: HybridIndex): Set<string> | null
+/** 输入应来自默认视图；带 sealed 标记的 id 不会出现在结果里（includeSealed: true 时不挡） */
+export function topicFocus(rows: Experience[], query: string, context?: string, index?: HybridIndex, opts?: { includeSealed?: boolean }): Set<string> | null
 
 export interface HybridEvidence {
   field: 'then' | 'quote' | 'later'
@@ -48,4 +49,6 @@ export function hybridRank(opts: {
   verified?: boolean
   passageFallback?: boolean
   onAudit?: (audit: HybridAudit) => void
+  /** 输入应来自默认视图；带 sealed 标记的行和指向它们的引用默认丢掉，true 时不丢 */
+  includeSealed?: boolean
 }): Array<Experience & { hybridScore: number; hybridCover: number; hybridMatch?: 'passage' | 'verified'; hybridEvidence?: HybridEvidence }>

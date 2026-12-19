@@ -514,7 +514,7 @@ export function exportArchive(memDir, outDir, { name = '' } = {}) {
     exportedAt: new Date().toISOString(),
     files: manifestFiles,
     counts: {
-      experiences: loadAll(target, { allowSealCorrupt: true }).length,
+      experiences: loadAll(target, { allowSealCorrupt: true, includeSealed: true, reason: 'backup:count' }).length,
       diaries: countLines(path.join(target, 'autobiography.jsonl')),
       laterEvents: countLines(path.join(target, 'later-events.jsonl')),
       recallEvents: countLines(path.join(target, 'recall-events.jsonl')),
@@ -711,7 +711,7 @@ export function importArchive(fromDir, memDir, { force = false } = {}) {
         }
       }
     }
-    const loaded = loadAll(stage, { allowSealCorrupt: true })
+    const loaded = loadAll(stage, { allowSealCorrupt: true, includeSealed: true, reason: 'backup:import-check' })
 
     // 切换目录之前再核一次现有目录的墓碑：读过之后又有人撤回了，就别装了（新墓碑会被换走）。
     // 这只能缩小窗口、不能消除它：导入前先停掉所有写入。

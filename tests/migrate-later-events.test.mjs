@@ -337,3 +337,21 @@ test('两条经历共用同一 id：写盘前拒绝', () => {
   assert.equal(out.ok, false, JSON.stringify(out))
   assert.equal(fs.readFileSync(path.join(dir, 'self-experience.jsonl')).compare(before), 0)
 })
+test('封存了的经历带行内后记：迁移照常完成，校验按全量视图比（0.43 起默认视图挡封存）', () => {
+  const row = {
+    id: 'exp_sealed_later',
+    at: '2026-11-01T10:00:00.000Z',
+    day: '2026-11-01',
+    then: { text: '封存了的那件事', thought: '当时的想法' },
+    later: [{ at: '2026-11-03T10:00:00.000Z', thought: '后来的想法' }]
+  }
+  const { dataDir, dir } = seed([row])
+  fs.writeFileSync(path.join(dir, 'seal-events.jsonl'), JSON.stringify({ id: 'exp_sealed_later', action: 'seal', at: '2026-11-04T10:00:00.000Z', day: '2026-11-04', note: '' }) + '\n', 'utf8')
+  const out = migrate({ dataDir, apply: true })
+  assert.equal(out.ok, true, JSON.stringify(out))
+  assert.equal(out.eventsCreated, 1)
+  const full = loadAll(dir, { includeSealed: true, reason: 'test:migrate-verify' }).find((r) => r.id === 'exp_sealed_later')
+  assert.equal(full.later.length, 1)
+  assert.equal(full.later[0].thought, '后来的想法')
+  assert.equal(loadAll(dir).some((r) => r.id === 'exp_sealed_later'), false, '默认视图照样挡着')
+})

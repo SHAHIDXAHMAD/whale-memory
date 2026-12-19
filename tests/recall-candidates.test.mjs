@@ -37,14 +37,16 @@ test('hits retain baseline sealed link stubs while excerpts, omitted and trace h
   exp.setSealed(dir, { id: hidden.id })
   const query = '灯塔'
   const baseline = exp.recall(dir, query)
-  assert.equal(baseline[0].links[0].sealed, true)
+  // 0.43 起默认视图：指向封存那头的联想、出处整条去掉，不留占位
+  assert.equal(baseline[0].links, undefined)
+  assert.equal(baseline[0].refsInfo, undefined)
   const { hits, trace } = explainRecall(dir, query)
   assert.deepEqual(hits, baseline)
   const result = recallWithCandidates(dir, query, { mark: true })
   assert.deepEqual(result.hits, baseline)
   const opts = { query, excerptChars: 80, budgetChars: 8000 }
   const view = renderHitsForContext(hits, opts)
-  assert.ok(view.text.includes('一件你封存了的事'))
+  assert.ok(!view.text.includes('一件你封存了的事'), '不写「有一条已封存」')
   const omitted = renderHitsForContext(hits, { ...opts, budgetChars: 0 })
   const tool = buildTools({ mem: dir, lang: 'zh' }).find(x => x.name === 'memory_recall')
   const rendered = tool.run({ query, candidates: true, excerptChars: 80 })

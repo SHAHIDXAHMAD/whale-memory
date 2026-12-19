@@ -49,8 +49,10 @@ test('桥接：封存的经历默认不抽成 fact（不从这里绕出去提起
   const a = exp.addExperience(dir, { text: '灯坏了一夜', feeling: ['慌'], state: { mood: '闷' }, quote: { text: '灯还亮着吗', source: '《灯塔》第2章' } })
   exp.addExperience(dir, { text: '修好了灯', state: { mood: '轻' } })
   exp.setSealed(dir, { id: a.id, sealed: true })
-  const rows = exp.loadAll(dir)
-  assert.ok(rows.find((r) => r.id === a.id).sealed, 'loadAll 照样列出封存的那条，只是标了 sealed')
+  // 0.43 起默认视图就不含封存的；桥自己的那道过滤用全量视图来测
+  assert.equal(exp.loadAll(dir).some((r) => r.id === a.id), false, '默认视图不含封存的')
+  const rows = exp.loadAll(dir, { includeSealed: true, reason: 'test:bridge-full-view' })
+  assert.ok(rows.find((r) => r.id === a.id).sealed, '全量视图照样列出封存的那条，只是标了 sealed')
   assert.deepEqual(bridge.factsFromExperiences(rows).map((f) => f.value), ['轻'])
   assert.equal(bridge.ask(rows, { slot: 'quote:《灯塔》第2章' }).status, 'unknown')
   assert.equal(bridge.ask(rows, { slot: 'feeling:' + a.id }).status, 'unknown')

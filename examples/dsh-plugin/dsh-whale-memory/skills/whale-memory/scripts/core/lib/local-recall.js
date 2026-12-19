@@ -2,6 +2,7 @@ import { beforeImaginedLabel, makeEventEvidenceCheck } from './event-evidence.js
 import { contentUnits } from './query-match.js'
 import { hybridRank, topicFocus } from './hybrid-recall.js'
 import { loadAll } from './self-experience.js'
+import { assertSealReadable } from './visibility.js'
 import { directionConflict, explicitEvidenceAllows } from './verified-recall.js'
 import { modelHeaders } from './model-auth.js'
 
@@ -349,6 +350,8 @@ export async function recallLocal(dir, query, { port, model = process.env.WHALE_
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('an explicit local model port is required')
   if (typeof query !== 'string' || typeof context !== 'string' || query.length > 500 || context.length > 500) throw Error('expected query and context of up to 500 characters')
   if (!Number.isInteger(limit) || limit < 0 || limit > 10) throw Error('limit must be an integer from 0 to 10')
+  // 零条数、空查询也先确认封存状态读得出来（dir 是函数时由调用方的视图负责）
+  if (typeof dir !== 'function') assertSealReadable(dir)
   if (!limit || !query.trim()) return { status: 'unmatched', items: [] }
   const visible = () => (typeof dir === 'function' ? dir() : loadAll(dir, { asOf })).filter(r => !r.sealed)
   const endpoint = { port, model }

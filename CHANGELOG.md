@@ -4,6 +4,30 @@
 
 ## [Unreleased]
 
+### Changed — 封存默认就挡（契约升级，见 [contract-v1-zh.md](docs/contract-v1-zh.md) §3.2-5 / §3.2-6 / §3.2-7 / §2.3-4）
+
+- **默认视图看不到现在封存着的经历。** 以前 `loadAll` 照样返回封存的记录（带 `sealed`），过滤靠各个调用方自己守，已经守出了分叉：封存的经历会经由引用、联想把 id 带出去，按时间往回看会冒出来，未完事项、联想、关联事实根本不看封存状态。现在只有一处判断（新模块 `lib/visibility.js`），所有默认读取口都走它：`loadAll`、`iterate`、`page`（`total` 也不算封存的）、`currentView`（点名读也一样返回 `null`）、`readTimeline`（含 `id` 分支）、`recall` 及 `recallWithCandidates` / `explainRecall` / `audit.recall`、`audit.readRecord`、`renderBook`、`recap`、`changedSince`、`unfinishedEvents.readAll` / `latestByExp`、`linkEvents.readAll` / `linksByExp`、`factKey.readFacts` / `currentFacts` / `historyOf` / `factsForExp`。
+- **封存按现在算。** 按时间往回看（`asOf`、`until`）也看不到现在封存着的；那时封存、现在已解封的照常看得见。以前的「口径 A」（按当时的封存状态）只留在全量视图里。
+- **引用和联想一起挡，不留占位。** 别的记录上指向封存经历的 `then.refs`、`refsInfo`、`citedBy`、`links` 整条去掉，渲染里也不再出现「（一件你封存了的事）」「有一条已封存」这类占位。指向已经撤回（找不到了）的记录的 `{ id, missing: true }` 照旧保留。分层视图（`memory-layers` / 双路召回 / 自动递记忆）的出处规则不变：引用了看不见的经历的回想和它的未完事项一起退出。
+- **事件跟着经历走。** 属于封存经历的未完事项、关联事实（带 `expId` 的）默认不出现；联想两端有一端封存就不出现。关联事实的取代关系仍按全量算（封存不会让被它取代的旧值重新生效）。
+- **读不出封存状态就报错。** 封存日志有坏行时，上面这些默认读取口（含未完事项、联想、关联事实）一律抛 `SEAL_EVENTS_CORRUPT`。`allowSealCorrupt` / `allowCorrupt` 两个备份后门保持原样。
+- **纯函数加一道保险。** `graphExpand.buildAdjacency` / `expandHits`、`hybridRank`、`topicFocus`、`latestRows`、`linksRows`、`renderTwoPart`：输入里带 `sealed` 标记的行（和指向它们的引用、联想）直接丢掉；输入应来自默认视图。要放开时显式传 `includeSealed: true`（纯函数不读盘，不要求 `reason`；`renderTwoPart` 遇到带封存标记的条目默认返回空串）。
+- **命令行与 MCP。** `read` / `memory_read` 默认不再带 `sealedHidden`；`read --id`、MCP `memory_read` 点名读封存的那条不再给（命令行加 `--sealed true` 才给）；翻回那天也不给现在封存着的。`chapter list` / `memory_chapters` 的条数不含封存的。体检、管理页、星图、夜间整理、迁移与恢复演练这些要全量的地方都改成显式全量视图并写明用途。
+- **人物卡按场合认。** `personCard.pickPersonCard` 改用 `scopeKey.isGroupScope` / `isPrivateScope` 判断：`private:group_…`、`private_group_…` 这类群聊键不再退回私聊卡。正常私聊、精确同群不变；`private-…`（连字符）这种 scope-key 认不出的写法也不再退回。
+
+- **第 1 轮审稿后补的（仍在 0.43）**：写前查相近、未完事项、联想、关联事实按经历的完整身份判断（当前 id、能安全认领的旧 id、行内旧式 `sealed` 标记），新增叶子模块 `lib/record-identity.js`；公开读取接口不再透传内部的封存表；注入用的线索表按当前封存状态复核；按时间回看时，切片外的封存经历不再以「找不到了」的形式漏出 id；空库、回看到第一条之前的空结果也先确认封存状态；封存事件 id 必须是规范的非空字符串；命令行 `read` 的 `pending` 默认不报涉及封存经历的歧义组；`read --as-of` 一律不带封存理由；`renderChanged` 默认不渲染带封存标记的项；命令行和 MCP 的显式读取（含 `limit: 0`、`waking` / `memory_waking`）遇到坏封存日志报错，自动醒来块保持空白但通过 `onError` 交出原因；`laterEvents.list`、`recallEvents.list`、`factKey.readAll` 改走默认视图；星图用默认视图生成，不再报整库条数和封存件数（整库统计只在 `--inventory=<用途>` 下进 `--json`）；群聊键的 `/`、`=`、空白分隔写法认成群，`local:` 会话不再退回私聊人物卡（和 0.42 一样）。
+- **第 2 轮审稿后补的（仍在 0.43）**：正文在顶层 `text` 的旧格式记录也认行内 `sealed`；封存状态按完整身份重放，旧 id 上的封存、行内旧式封存都能用当前 id 解封（`setSealed` 文件 / SQLite 同一口径）；经历文件有坏行时，事件、事实、后记、想起记录的默认读取抛 `EXPERIENCE_CORRUPT`（身份认不全不放行）；图扩展在新旧快照混用时不再把封存的那条补回来；MCP / 命令行的写经历 `refs`、改主意、联想用旧 id 指向封存经历时按「找不到」回；封存事件写入口拒收不规范 id；显式读取（已经醒来过、`recall-local --limit 0`、空查询的 `recall-dual`、线索旁路）先确认封存状态；星图 `inventory` 必须写明用途；`internals.loadView` 不再带「挡掉了几条」；`laterEvents.readAll` / `groupByExp`、`recallEvents.readAll` / `countByExp` 归为原始存储接口，默认走默认视图，原样读取要 `includeSealed: true` + `reason`；`injection.surface` 只传 `includeSealed: true` 也拒绝；逐条读、分页的身份来自建索引那一遍（不再为身份整读、暂存整库正文）。
+- **封存状态以你正在读的那个后端为准。** SQLite 只写库（`dualWrite: false`）时的封存只在库里生效，按 file 读照样看得见；见 [存储后端](docs/storage-backend-zh.md)。
+
+#### 迁移办法（想要旧行为怎么写）
+
+- 读取时显式要全量视图：`loadAll(dir, { includeSealed: true, reason: 'backup' })`。`includeSealed: true` **必须**同时给非空的 `reason`（写明用途），否则抛 `SEALED_REASON_REQUIRED`。给了就是 0.42 的行为：封存行照样返回、带 `sealed`，引用不剥，按时间回看用当时的封存口径。同样的两个选项 `iterate`、`page`、`currentView`、`readTimeline`、`recall`、`renderBook`、`changedSince`、`audit.readRecord` / `audit.recall`、`pendingLegacyEvents`、`unfinishedEvents.readAll` / `latestByExp` / `countByExp`、`linkEvents.readAll` / `linksByExp`、`laterEvents.list`、`recallEvents.list`、`factKey` 的读取函数（含 `readAll`）都接受。`includeSealed` 只认布尔值 `true` / `false`：字符串 `'false'`、`1`、对象、`null` 抛 `SEALED_FLAG_INVALID`。**不能这样恢复旧行为的例外**：`explainRecall`、`recallWithCandidates`、`renderHitsForContext`、`injection.surface` 拒绝 `includeSealed: true`；MCP 工具没有读取封存内容的选项；`readTimeline` 的 `sealedHidden` 含义变了（只在全量视图给，是全量视图里按那一刻口径封存着的条数）。
+- 以前传 `includeSealed: true` 的调用（`recall`、`renderBook`、`readTimeline`、`changedSince`）要补 `reason`，否则会抛错。
+- 自己按 `r.sealed` 过滤的代码照常能跑（默认视图里没有带 `sealed` 的行，过滤变成空操作）；靠 `refsInfo` / `links` 里的 `{ sealed: true }` 占位做判断的，改成走全量视图。
+- 要数总条数（含封存的）做备份、审计：走全量视图。
+- **默认视图不给「封存了几条」**：`readTimeline` 的 `sealedHidden` 默认没有了（CLI `read`、MCP `memory_read`、本机服务也跟着不报），书里「有 N 件她封存了的事没有收进来」这句默认也没有了——件数本身就透露了存在。要这个数传 `includeSealed` + `reason`（`readTimeline` 全量视图里给 `sealedHidden`；命令行 `read --sealed true`）。
+- 写盘、导出不受影响：`exportMemory` 默认仍是整份数据口径（内部走全量视图，`reason: 'export'`）；`includeSealed: false` 时走默认视图，指向封存的引用也剥掉。
+
 ### Added
 
 - LoCoMo 召回评测 `tools/eval-locomo.mjs`：完整评测 10 段英文多人对话，按会话量 `recall_any@k`、`recall_all@k` 和 `ndcg_any@k`，支持 `bm25`、`fusion`、默认召回与 `hybrid`；对抗题单独报空返回率，异常证据单独计数。配套报告生成器和实测结果见 [docs/reports/locomo-zh.md](docs/reports/locomo-zh.md)。评测不联网、不调模型；CC BY-NC 4.0 数据不随仓库分发。

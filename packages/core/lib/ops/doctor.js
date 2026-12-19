@@ -83,7 +83,7 @@ function scan(dir) {
         entry.lines = linesOf(fs.readFileSync(file, 'utf8'))
         entry.bad = badLines(dir)
       } else {
-        const { rows, bad } = EVENT_READERS.get(name).readAll(dir)
+        const { rows, bad } = EVENT_READERS.get(name).readAll(dir, { includeSealed: true, reason: 'doctor:count' })
         entry.lines = rows.length + bad
         entry.bad = bad
         // 封存事件后面还要核对指向，留一份在手（其它几类只报数，不留正文）
@@ -238,7 +238,7 @@ function checkSeal(dir, files) {
   // allowCorrupt / allowSealCorrupt：坏行已由「坏行」那一项负责报，这里只核对指向。
   let records
   try {
-    records = loadAll(dir, { allowCorrupt: true, allowSealCorrupt: true })
+    records = loadAll(dir, { allowCorrupt: true, allowSealCorrupt: true, includeSealed: true, reason: 'doctor:seal-targets' })
   } catch (error) {
     return check('封存一致性', false, '经历读不出来，无法核对封存事件指向：' + String((error && (error.code || error.message)) || error))
   }
@@ -306,10 +306,10 @@ function checkStorage(dir, files) {
       : '没有 ' + DB_FILE + '，目录里也还没有数据（全新目录）')
   }
   try {
-    const rows = loadAll(dir, { backend: 'sqlite', allowCorrupt: true, allowSealCorrupt: true })
+    const rows = loadAll(dir, { backend: 'sqlite', allowCorrupt: true, allowSealCorrupt: true, includeSealed: true, reason: 'doctor:migration-count' })
     // 光"能读"不算对得上：字节数可能碰巧相等（擦除把文件删小到迁移时的尺寸）。条数也要比。
     let fileRows = null
-    try { fileRows = loadAll(dir, { allowCorrupt: true, allowSealCorrupt: true }) } catch { fileRows = null }
+    try { fileRows = loadAll(dir, { allowCorrupt: true, allowSealCorrupt: true, includeSealed: true, reason: 'doctor:migration-count' }) } catch { fileRows = null }
     if (fileRows !== null && fileRows.length !== rows.length) {
       return check('迁移状态', false, DB_FILE + ' 可读，但条数和 JSONL 对不上：JSONL ' + fileRows.length + ' 条 / sqlite ' + rows.length + ' 条（库缺记录或没刷新，重新迁移）')
     }

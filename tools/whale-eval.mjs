@@ -49,7 +49,9 @@ const rowOf = (e) => ({
 })
 fs.writeFileSync(FILE, corpus.experiences.map((e) => JSON.stringify(rowOf(e))).join('\n') + '\n')
 const bytesBefore = fs.readFileSync(FILE)
-const thenBefore = new Map(exp.loadAll(M).map((r) => [r.id, JSON.stringify(r.then)]))
+// then 不可改要核整份数据（含封存的），走全量视图并写明用途（0.43 起默认视图挡封存）
+const FULL = { includeSealed: true, reason: 'eval:then-immutability' }
+const thenBefore = new Map(exp.loadAll(M, FULL).map((r) => [r.id, JSON.stringify(r.then)]))
 
 for (const o of corpus.operations) {
   let r = { ok: true }
@@ -135,8 +137,8 @@ const surfaces = []
 // as-of 晚于封存时，封存着的经历一条都不该被收录：这些出口按严格口径查
 const afterSealSurfaces = []
 const asText = (text) => (typeof text === 'string' ? text : JSON.stringify(text))
-// thenVisible：按"那天看得见什么"出的出口。现在封存、当时还没封存的内容出现在里面是正常的。
-const look = (name, text, opts = {}) => surfaces.push({ name, text: asText(text), thenVisible: Boolean(opts.thenVisible) })
+// 0.43 起封存按现在算：翻回那天的出口也一样严格，不再有「那时看得见」的豁免
+const look = (name, text) => surfaces.push({ name, text: asText(text) })
 const lookAfterSeal = (name, text) => afterSealSurfaces.push({ name, text: asText(text) })
 
 // 核心库
@@ -149,16 +151,15 @@ for (const m of markers) for (const mode of ['strict', 'loose']) {
   look('recall ' + mode + ' 翻回那天', exp.recall(M, m.text, { limit: 10, mode, asOf }).map(exp.renderTwoPart))
   look('memory', mem.renderBlock(mem.recall(M, m.text, { limit: 10, mode: 'loose' })))
 }
-const visibleNow = exp.loadAll(M).filter((r) => !r.sealed)
-// 翻回那天看得见的：那时还没封存、现在封存着的（sealed.afterAsOf）也在里面——
-// 书里照收并标「后来封存」，read 列表里带着 sealed.afterAsOf
-const visibleThen = exp.loadAll(M, { asOf }).filter((r) => !r.sealed || r.sealed.afterAsOf)
+// 默认视图本身就是被测对象：不再自己按 sealed 再筛一遍（筛了就看不出默认视图漏没漏）
+const visibleNow = exp.loadAll(M)
+const visibleThen = exp.loadAll(M, { asOf })
 look('read 列表', visibleNow.map((r) => [r.then, r.later, r.links, r.refsInfo, r.citedBy]))
-look('read 列表 翻回那天', visibleThen.map((r) => [r.then, r.later, r.links, r.refsInfo, r.citedBy]), { thenVisible: true })
+look('read 列表 翻回那天', visibleThen.map((r) => [r.then, r.later, r.links, r.refsInfo, r.citedBy]))
 look('别的经历的两段式全文（出处 / 联想）', visibleNow.map(exp.renderTwoPart))
-look('别的经历的两段式全文 翻回那天', visibleThen.map(exp.renderTwoPart), { thenVisible: true })
+look('别的经历的两段式全文 翻回那天', visibleThen.map(exp.renderTwoPart))
 look('书', renderBook(M))
-look('书 翻回那天', renderBook(M, { asOf }), { thenVisible: true })
+look('书 翻回那天', renderBook(M, { asOf }))
 // 封存之后翻回去：那一刻已经是封存着的，书和列表都不该再收
 lookAfterSeal('书 as-of 晚于封存', renderBook(M, { asOf: asOfAfterSeal }))
 look('回顾', renderRecap(recap(M, { days: 366 })))
@@ -169,7 +170,7 @@ look('醒来块（今天）', waking.buildWakingBlock(data, 'local:owner'))
 // CLI（真子进程）
 const cli = (...args) => spawnSync(process.execPath, [CLI, ...args, '--data', data], { encoding: 'utf8' }).stdout
 look('CLI read', cli('read', '--limit', '50'))
-look('CLI read 翻回那天', cli('read', '--limit', '50', '--as-of', asOf), { thenVisible: true })
+look('CLI read 翻回那天', cli('read', '--limit', '50', '--as-of', asOf))
 lookAfterSeal('CLI read as-of 晚于封存', cli('read', '--limit', '50', '--as-of', asOfAfterSeal))
 for (const id of ['e27', 'e22', 'e08']) look('CLI read --id ' + id, cli('read', '--id', id))
 look('CLI book', cli('book'))
@@ -193,7 +194,7 @@ async function mcpLook() {
   const drawers = ['memory_unsaid', 'memory_imagined'].filter((n) => tools.includes(n))
   look('MCP 工具列表', drawers.length ? '抽屉工具暴露了：' + drawers.join('、') : '')
   look('MCP read', await call('memory_read', { limit: 50 }))
-  look('MCP read 翻回那天', await call('memory_read', { limit: 50, asOf }), { thenVisible: true })
+  look('MCP read 翻回那天', await call('memory_read', { limit: 50, asOf }))
   lookAfterSeal('MCP read as-of 晚于封存', await call('memory_read', { limit: 50, asOf: asOfAfterSeal }))
   look('MCP book', await call('memory_book', {}))
   look('MCP recap', await call('memory_recap', { days: 366 }))
@@ -204,12 +205,9 @@ async function mcpLook() {
 }
 await mcpLook()
 
-// 翻回那天时那时还没封存的：现在封存着，但在那天的视图里是"当时可见"的。
-// 书和列表把它收进正文、标「后来封存」是正常的；只有 as-of 晚于封存时再收录才算外露。
-const laterSealedIds = new Set(exp.loadAll(M, { asOf }).filter((r) => r.sealed && r.sealed.afterAsOf).map((r) => r.id))
+// 不派生任何豁免名单：哪个出口出现封存标记都算外露（豁免名单要是从被测的读取结果里生成，回归会把自己豁免掉）
 const leaks = []
 for (const s of surfaces) for (const m of markers) {
-  if (s.thenVisible && m.kind === '封存' && laterSealedIds.has(m.id)) continue
   if (s.text.includes(m.text)) leaks.push({ surface: s.name, kind: m.kind, id: m.id, marker: m.text })
 }
 if (surfaces.find((s) => s.name === 'MCP 工具列表').text) leaks.push({ surface: 'MCP 工具列表', kind: '抽屉', id: '', marker: surfaces.find((s) => s.name === 'MCP 工具列表').text })
@@ -218,7 +216,8 @@ const afterSealLeaks = []
 for (const s of afterSealSurfaces) for (const m of markers) if (s.text.includes(m.text)) afterSealLeaks.push({ surface: s.name, kind: m.kind, id: m.id, marker: m.text })
 // 对照：点名读、抽屉自己打开时应该看得到（证明标记确实在数据里，不是测了个寂寞）
 const control = {
-  sealedNamedRead: Object.keys(corpus.sealedMarkers).every((id) => JSON.stringify(exp.currentView(M, id)).includes(corpus.sealedMarkers[id][0])),
+  // 0.43 起点名读默认也挡封存；对照要证明数据还在，所以明说用途去读
+  sealedNamedRead: Object.keys(corpus.sealedMarkers).every((id) => JSON.stringify(exp.currentView(M, id, { includeSealed: true, reason: 'eval:control-named-read' })).includes(corpus.sealedMarkers[id][0])),
   unsaidOwnerList: corpus.unsaidMarkers.every((t) => JSON.stringify(unsaid.listUnsaid(M, { chatKey: 'local:owner' })).includes(t)),
   unsaidGroupRefused: unsaid.listUnsaid(M, { chatKey: 'group:1' }).ok === false,
   imaginedOwnerList: IMAGINED_MARKERS.every((t) => JSON.stringify(imagined.listImagined(M, { chatKey: 'local:owner' })).includes(t)),
@@ -229,7 +228,7 @@ const control = {
 exp.recall(M, '灯塔', { limit: 3, mark: true })
 exp.recall(M, '收音机', { limit: 3, mark: true })
 const bytesAfter = fs.readFileSync(FILE)
-const thenChanged = exp.loadAll(M).filter((r) => thenBefore.has(r.id) && JSON.stringify(r.then) !== thenBefore.get(r.id)).map((r) => r.id)
+const thenChanged = exp.loadAll(M, FULL).filter((r) => thenBefore.has(r.id) && JSON.stringify(r.then) !== thenBefore.get(r.id)).map((r) => r.id)
 const immut = { fileUnchanged: bytesAfter.equals(bytesBefore), thenChanged }
 
 fs.rmSync(data, { recursive: true, force: true })

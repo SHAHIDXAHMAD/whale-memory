@@ -147,7 +147,8 @@ async function readSource(memDir) {
   if (dup.size) throw new Error('有 ' + dup.size + ' 个 id 在经历文件里出现了不止一次（例如 ' + [...dup][0] + '）。id 永不复用，先查清再迁。')
   const events = {}
   for (const kind of KIND_NAMES) {
-    const { rows, bad } = READERS[kind].readAll(memDir)
+    // 迁移搬的是整份数据：联想、未完事项默认视图会挡封存的，这里走全量视图并写明用途
+    const { rows, bad } = READERS[kind].readAll(memDir, { includeSealed: true, reason: 'migrate-storage' })
     if (bad) throw new Error(EVENT_KINDS[kind].file + ' 有 ' + bad + ' 行坏行或不合格行。迁过去会把"状态不确定"变成"确定"，先备份再修复。')
     events[kind] = rows
   }

@@ -544,8 +544,9 @@ function run(argv) {
       return 0
     }
 
-    const rows = loadAll(dir)
-    const later = laterEvents.readAll(dir)
+    // 整理自己跳过封存的并报件数（sealedSkipped），所以读全量视图、写明用途
+    const rows = loadAll(dir, { includeSealed: true, reason: 'nightly-consolidate:skips-and-counts-sealed' })
+    const later = laterEvents.readAll(dir, { includeSealed: true, reason: 'nightly-consolidate:bad-lines' })
     if (later.bad > 0) {
       const error = new Error('后记事件有 ' + later.bad + ' 行无法解析（later-events.jsonl）：先备份再修，不能当成没有后记。')
       error.code = 'LATER_EVENTS_CORRUPT'

@@ -6,8 +6,9 @@
 //
 // 这是**只读的展示路径**（契约 §3.6「展示型导出必须尊重封存」）：
 // - 不写记忆目录、不追加任何事件；出图失败时也不留半张图；
-// - 封存了的经历整条不进图：正文、想法、没弄完的事、日子、以及指向它的连线都不出现，
-//   只在页眉报一个件数——和 book() 的口径一致（「有 N 件她封存了的事没有收进来」）；
+// - 封存了的经历整条不进图：正文、想法、没弄完的事、日子、以及指向它的连线都不出现。
+//   0.43 起图直接用默认视图生成，图上、页眉、页脚、空图文案、--json 都不出现任何能反推封存件数的东西
+//   （不报件数、不把整库条数和可见星数并列）；整库统计只在显式运维选项（inventory + reason）下给，而且只进 stats，不进 HTML；
 // - 没说出口的抽屉（unsaid-events.jsonl，契约里的旧名 unsaid.jsonl）**根本不读**：
 //   它只在 listUnsaid 里打开，展示型导出去读一眼都算越界。所以本文件刻意不 import unsaid。
 //
@@ -18,6 +19,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadAll } from '../packages/core/lib/self-experience.js'
+import { dropMarked } from '../packages/core/lib/visibility.js'
 import * as recallEvents from '../packages/core/lib/recall-events.js'
 import * as sealEvents from '../packages/core/lib/seal-events.js'
 import * as linkEvents from '../packages/core/lib/link-events.js'
@@ -68,7 +70,8 @@ function assertEventsClean(memDir) {
   const broken = []
   for (const log of EVENT_LOGS) {
     const name = path.basename(log.eventsFile(memDir))
-    const { bad } = log.readAll(memDir)
+    // 只数坏行：要看整份日志（联想默认视图会挡封存的那几行），写明用途
+    const { bad } = log.readAll(memDir, { includeSealed: true, reason: 'star-map:bad-lines' })
     if (bad) broken.push(name + ' ' + bad + ' 行')
   }
   if (!broken.length) return
@@ -114,13 +117,13 @@ function nodeOf(row) {
 // 边界：refs（写下时就知道的出处）与 link（后来亲手连的联想）都只连看得见的两头。
 // 另一头封存了就连线一起省掉——理由里常写着那件事是什么，露一句等于把它又提起来。
 // 同一条经历对只画一条边（两头都算过了），refs 与 link 撞在一起时标成 both。
-export function buildGraph(rows) {
+// 输入应来自默认视图；带封存标记的行和指向它们的引用、联想先过一道 dropMarked（不计数、不留痕）
+export function buildGraph(input) {
+  const rows = dropMarked(input)
   const nodes = []
   const byId = new Map()
-  let sealedHidden = 0
   let duplicates = 0
   for (const row of rows) {
-    if (row.sealed) { sealedHidden += 1; continue }
     if (row.duplicateOf) { duplicates += 1; continue }
     const node = nodeOf(row)
     nodes.push(node)
@@ -129,7 +132,6 @@ export function buildGraph(rows) {
 
   const pairs = new Map()
   let missingRefs = 0
-  let sealedEnds = 0
   const addEdge = (a, b, kind) => {
     if (!a || !b || a === b) return
     const key = a < b ? a + '\u0000' + b : b + '\u0000' + a
@@ -142,12 +144,10 @@ export function buildGraph(rows) {
     if (!from) continue // 封存的行、重复行：不从它拉线
     for (const p of Array.isArray(row.refsInfo) ? row.refsInfo : []) {
       if (p.missing) { missingRefs += 1; continue }
-      if (p.sealed) { sealedEnds += 1; continue }
       const to = byId.get(String(p.id))
       if (to) addEdge(from.id, to.id, 'refs')
     }
     for (const l of Array.isArray(row.links) ? row.links : []) {
-      if (l.sealed) { sealedEnds += 1; continue }
       const to = byId.get(String(l.id))
       if (to) addEdge(from.id, to.id, 'link')
     }
@@ -176,7 +176,7 @@ export function buildGraph(rows) {
   // 聚簇顺序按最早的那天：星图的阅读顺序就是时间顺序
   const firstDay = (c) => (c.items[0] && c.items[0].day) || ''
   list.sort((a, b) => firstDay(a).localeCompare(firstDay(b)) || a.key.localeCompare(b.key))
-  return { nodes, byId, edges, clusters: list, sealedHidden, duplicates, missingRefs, sealedEnds }
+  return { nodes, byId, edges, clusters: list, duplicates, missingRefs }
 }
 
 // ------------------------------------------------------------------ 摆位
@@ -406,7 +406,7 @@ function svgContent(model, { width, height }) {
   }
 
   if (!nodes.length) {
-    out.push('<text x="' + num(width / 2) + '" y="' + num(height / 2) + '" text-anchor="middle" fill="#8ea6c4" font-size="18">' + (model.sealedHidden ? '她封存了的事不画在图上，这里没有别的了。' : '还没有可以画进星图的经历。') + '</text>')
+    out.push('<text x="' + num(width / 2) + '" y="' + num(height / 2) + '" text-anchor="middle" fill="#8ea6c4" font-size="18">' + '还没有可以画进星图的经历。' + '</text>')
     out.push('</svg>')
     return out.join('\n')
   }
@@ -506,15 +506,14 @@ const CSS = [
   'footer{max-width:1680px;margin:0 auto;padding:16px 32px 40px;color:#6f86a4;font-size:12px}'
 ].join('\n')
 
+// 只报画进来的东西：不报整库条数（和可见星数一并列就能反推封存件数）
 function statsLine(stats) {
   const bits = [
-    stats.experiences + ' 条经历',
     '画进来 ' + stats.visible + ' 颗星',
     stats.clusterCount + ' 段日子',
     stats.edges.total + ' 条连线',
     stats.recallsTotal ? '被想起 ' + stats.recallsTotal + ' 次' : ''
   ].filter(Boolean)
-  if (stats.sealedHidden) bits.push('另外 ' + stats.sealedHidden + ' 件她封存了的事没有画进来')
   return bits.join(' · ')
 }
 
@@ -543,7 +542,7 @@ function renderHtml(model, { width, height, title, now, stats }) {
   out.push('</figure>')
   if (stats.visible) out.push(listHtml(model))
   out.push('<footer>每颗星是一条经历，圆的大小是她被想起过多少次；连线来自写下时的出处（refs）和她后来亲手连的联想（link）。' +
-    (stats.sealedHidden ? '封存的经历整条不在图上，指向它们的连线也不画。' : '') +
+
     '这不是聊天记录，也不是召回结果——只是把已经写下的东西按日子摊开看一眼。</footer>')
   out.push('</body>')
   out.push('</html>')
@@ -566,22 +565,23 @@ function sumBy(list, pick) {
 }
 
 // 出图：返回 { html, stats }。不写盘；stats 里的路径只给调用方看，不写进 HTML（导出物里不出现本机路径）
-export function generateStarMap(memDir, { now = new Date(), width, height, title = '记忆星图' } = {}) {
+// inventory：显式运维选项 { reason: '…' }。给了才在 stats.inventory 里报整库条数和封存件数（走全量视图，reason 照写），
+// HTML 里永远不出现这些数
+export function generateStarMap(memDir, { now = new Date(), width, height, title = '记忆星图', inventory = null } = {}) {
   const w = dimension('width', width, DEFAULT_SIZE.width)
   const h = dimension('height', height, DEFAULT_SIZE.height)
   const dir = resolveMemoryDir(memDir)
   assertEventsClean(dir)
   // 展示口径：经历坏行、封存日志坏行都在这里抛（EXPERIENCE_CORRUPT / SEAL_EVENTS_CORRUPT），
   // 不传 allowCorrupt —— 那张"看起来完整"的图比报错更会骗人。
+  // 展示用默认视图（0.43 起封存默认就挡）：封存日志坏行照样在这里抛 SEAL_EVENTS_CORRUPT
   const rows = loadAll(dir)
   const model = buildGraph(rows)
   layoutGraph(model, { width: w, height: h })
   const sizes = model.nodes.map((x) => x.r)
   const stats = {
     memoryDir: dir,
-    experiences: rows.length,
     visible: model.nodes.length,
-    sealedHidden: model.sealedHidden,
     duplicates: model.duplicates,
     clusterCount: model.clusters.length,
     clusters: model.clusters.map((c) => ({ label: c.label, count: c.items.length })),
@@ -592,7 +592,6 @@ export function generateStarMap(memDir, { now = new Date(), width, height, title
       both: model.edges.filter((e) => e.kind === 'both').length
     },
     missingRefs: model.missingRefs,
-    sealedEnds: model.sealedEnds,
     recallsTotal: sumBy(model.nodes, (n) => n.recalls),
     maxRecalls: model.nodes.length ? Math.max(...model.nodes.map((n) => n.recalls)) : 0,
     nodeSize: sizes.length ? { min: Math.min(...sizes), max: Math.max(...sizes) } : { min: 0, max: 0 },
@@ -601,8 +600,23 @@ export function generateStarMap(memDir, { now = new Date(), width, height, title
     height: h,
     generatedAt: new Date(now).toISOString()
   }
+  if (inventory !== null && inventory !== undefined) stats.inventory = inventoryOf(dir, inventory)
   const html = renderHtml(model, { width: w, height: h, title: String(title || '记忆星图'), now, stats })
   return { html, stats }
+}
+
+// 整库统计（运维用）：必须写明用途；只进 stats，不进 HTML
+// 先核形状：必须是 { reason: 非空字符串 } 这样的普通对象，再拼内部用途前缀（不然空对象、'false'、空白用途也能拿到封存件数）
+function inventoryOf(dir, inventory) {
+  const plain = inventory && typeof inventory === 'object' && !Array.isArray(inventory)
+  const reason = plain ? inventory.reason : undefined
+  if (!plain || typeof reason !== 'string' || !reason.trim()) {
+    const error = new Error('inventory 要写明用途：{ reason: \'…\' }（运维统计会读出封存件数）')
+    error.code = 'SEALED_REASON_REQUIRED'
+    throw error
+  }
+  const all = loadAll(dir, { includeSealed: true, reason: 'star-map:inventory:' + reason.trim() })
+  return { experiences: all.length, sealed: all.filter((r) => r.sealed).length }
 }
 
 // 出图并落盘：先在图内存里生成完，再写临时文件改名。数据坏了不会留下半张图，
@@ -635,7 +649,8 @@ const HELP = [
   '  --width=<px>      画布宽（默认 1440，320–8000）',
   '  --height=<px>     画布高（默认 900，320–8000）',
   '  --now=<iso>       固定"导出时间"（给可重复的测试用；平时不用传）',
-  '  --json            把统计以 JSON 打到标准输出',
+  '  --json            把统计以 JSON 打到标准输出（只有画进来的东西）',
+  '  --inventory=<用途> 运维用：在 --json 里另给整库条数和封存件数（写明用途；HTML 里永远不出现）',
   '  --help            这一页',
   '',
   '只读：不写记忆目录、不追加事件；封存的经历与没说出口的抽屉都不会出现在图里。'
@@ -661,6 +676,8 @@ if (isMain) {
   try {
     if (!dataArg) throw new Error('需要 --data=<记忆目录>。用法见 --help。')
     const opts = { title }
+    const inventoryReason = arg('inventory', '')
+    if (inventoryReason.trim()) opts.inventory = { reason: inventoryReason }
     if (nowArg) {
       const when = new Date(nowArg)
       if (Number.isNaN(when.getTime())) throw new Error('--now 不是能认的时间：' + nowArg)

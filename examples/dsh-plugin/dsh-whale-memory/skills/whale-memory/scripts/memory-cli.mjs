@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import * as exp from './core/lib/self-experience.js'
+import { hiddenAmong, notFoundMessage } from './core/lib/visibility.js'
 import { explainRecall } from './core/lib/recall-explain.js'
 import { recallDetail } from './core/lib/detail-recall.js'
 import { recallLocal } from './core/lib/local-recall.js'
@@ -106,13 +107,14 @@ function doDoctor() {
 
   add('数据目录', () => {
     if (!fs.existsSync(MEM_DIR)) return { ok: true, detail: '还没有数据（首次使用正常）：' + MEM_DIR }
-    const rows = exp.loadAll(MEM_DIR)
+    // 体检报的是库里的总条数（含封存的），走全量视图并写明用途
+    const rows = exp.loadAll(MEM_DIR, { includeSealed: true, reason: 'cli:doctor-count' })
     return { ok: true, detail: MEM_DIR + '，' + rows.length + ' 条经历' }
   })
 
   add('事件文件可解析', () => {
     if (!fs.existsSync(MEM_DIR)) return { ok: true, detail: '没有数据目录，跳过' }
-    const bad = [laterEvents, recallEvents, unfinishedEvents, sealEvents, linkEvents, chapterEvents, factKey].reduce((n, m) => n + m.readAll(MEM_DIR).bad, 0) + unsaid.badLines(MEM_DIR)
+    const bad = [laterEvents, recallEvents, unfinishedEvents, sealEvents, linkEvents, chapterEvents, factKey].reduce((n, m) => n + m.readAll(MEM_DIR, { includeSealed: true, reason: 'cli:doctor-bad-lines' }).bad, 0) + unsaid.badLines(MEM_DIR)
     return { ok: bad === 0, detail: bad === 0 ? '没有坏行' : '有 ' + bad + ' 行解析失败' }
   })
 
@@ -146,7 +148,8 @@ function doDoctor() {
       const hit = exp.recall(memDir, '灯塔', { limit: 1 })
       exp.setSealed(memDir, { id: echo.id, sealed: true })
       const sealedGone = exp.recall(memDir, '回想', { limit: 3 }).every((r) => r.id !== echo.id)
-      const sealedKept = Boolean(exp.currentView(memDir, echo.id))
+      // 封存默认就挡（点名也读不到）；明说用途才读得到，而且东西还在
+      const sealedKept = !exp.currentView(memDir, echo.id) && Boolean(exp.currentView(memDir, echo.id, { includeSealed: true, reason: 'cli:doctor-probe' }))
       const ok = view && view.later.length === 1 && view.later[0].feeling && view.unfinishedState && view.unfinishedState.choice === 'done' &&
         hit.length === 1 && (view.citedBy || []).some((c) => c.id === echo.id) &&
         past && past.later.length === 0 && !past.unfinishedState && sealedGone && sealedKept
@@ -156,7 +159,7 @@ function doDoctor() {
 
   add('出处完整', () => {
     if (!fs.existsSync(MEM_DIR)) return { ok: true, detail: '没有数据目录，跳过' }
-    const missing = exp.loadAll(MEM_DIR).flatMap((r) => (r.refsInfo || []).filter((x) => x.missing).map((x) => r.id + ' → ' + x.id))
+    const missing = exp.loadAll(MEM_DIR, { includeSealed: true, reason: 'cli:doctor-refs' }).flatMap((r) => (r.refsInfo || []).filter((x) => x.missing).map((x) => r.id + ' → ' + x.id))
     return { ok: missing.length === 0, detail: missing.length ? '有 ' + missing.length + ' 处出处指向找不到的经历（可能是只恢复了部分文件）：' + missing.slice(0, 5).join('，') : '每条回想引用的经历都在' }
   })
 
@@ -243,6 +246,9 @@ try {
     if (process.argv.some((a) => /^--(?:imagined|imagining)(?:=|$)/.test(a))) throw new Error(NOT_AN_EXPERIENCE)
     const text = arg('text')
     if (typeof text !== 'string' || !text.trim()) throw new Error('Missing --text (it cannot be blank)（缺少 --text（不能是空白））')
+    // 出处指向看不见的经历（封存着的，含用旧 id 指）：按「找不到」拒绝，不借回执把它的当前 id 交回去
+    const hiddenRef = hiddenAmong(MEM_DIR, arg('refs', '') || '')[0]
+    if (hiddenRef) throw new Error('refs points to an experience that does not exist: ' + hiddenRef + '. A look-back can only cite experiences already written.（出处里有找不到的经历：' + hiddenRef + '。回想只能引用已经写下的经历。）')
     const row = exp.addExperience(MEM_DIR, {
       text,
       scene: arg('scene', '') || '',
@@ -289,29 +295,31 @@ try {
     if (!['literal', 'hybrid', 'verified'].includes(ranker)) throw new Error('--ranker must be literal, hybrid or verified')
     if (context && ranker === 'literal') throw new Error('--context requires hybrid or verified')
     if (ranker === 'verified' && includeSealed) throw new Error('--sealed and --ranker verified cannot be combined')
-    const options = { limit: n, mark, mode, asOf, includeSealed, ranker, context }
+    // --sealed true 是她自己要翻：走全量视图，reason 写明是命令行点的
+    const options = { limit: n, mark, mode, asOf, includeSealed, ...(includeSealed ? { reason: 'cli:recall --sealed' } : {}), ranker, context }
     const explanation = arg('explain') === 'true' ? explainRecall(MEM_DIR, q, options) : null
-    const rows = explanation?.hits ?? (n === 0 ? [] : exp.recall(MEM_DIR, q, options))
+    // --limit 0 也要真的读一次：封存日志坏行这类错误照实报出去
+    const rows = explanation?.hits ?? (n === 0 ? (exp.loadAll(MEM_DIR, { asOf }), []) : exp.recall(MEM_DIR, q, options))
     out({ ok: true, ...(explanation ? { trace: explanation.trace } : {}), ...(asOf ? { asOf } : {}), items: rows.map((r) => ({
       id: r.id, day: r.day, weight: r.weight, ...(r.sealed ? { sealed: true } : {}),
-      ...(r.hybridEvidence ? { evidence: r.hybridEvidence } : {}), text: exp.renderTwoPart(r, { lang: LANG })
+      ...(r.hybridEvidence ? { evidence: r.hybridEvidence } : {}), text: exp.renderTwoPart(r, { lang: LANG, includeSealed })
     })) })
   } else if (cmd === 'read') {
     // --as-of 2026-11-15：翻回那天的自己；--id：只看这一条，并附上两段式全文
-    // 她封存了的默认不列；--sealed true 才列，--id 点名要看的那一条照给（带封存标记）
-    // 翻回那天时按那天的状态算：那时还没封存、现在封存着的（sealed.afterAsOf）在那时看得见，
-    // 列表里照给并带上 sealed（含 afterAsOf），不计进 sealedHidden——计数只说那一天封存着的件数
+    // 她现在封存着的默认不列，--id 点名也不给（0.43 起封存默认就挡，按「现在」算，翻回那天也一样）；
+    // --sealed true 才列（全量视图：带封存标记，翻回那天按那天的封存口径，那时还没封存的标 afterAsOf）
     const n = limitArg('limit', 8)
     const asOf = arg('as-of', '') || null
     const only = arg('id', '') || ''
     const includeSealed = String(arg('sealed', 'false')) === 'true'
-    const { rows, sealedHidden } = exp.readTimeline(MEM_DIR, { asOf, id: only, limit: n, includeSealed,
+    const { rows, sealedHidden } = exp.readTimeline(MEM_DIR, { asOf, id: only, limit: n, includeSealed, ...(includeSealed ? { reason: 'cli:read --sealed' } : {}),
       from: arg('from') ?? undefined, to: arg('to') ?? undefined })
     const feelingNow = (r) => { const l = [...(r.later || [])].reverse().find((x) => Array.isArray(x.feeling) && x.feeling.length); return l ? l.feeling : [] }
-    // 口径 A：翻回那天，正文照给；但封存理由（note）是她后来才写下的，不能混进那一天。
+    // 翻回那天（--as-of）的展示一律不带封存理由（契约 §2.3-2：CLI read --as-of 的视图不写 note），
+    // 不管那天是后来才封存、还是那时已经封存着
     const sealedInView = (r) => {
       if (!r.sealed) return undefined
-      if (asOf && r.sealed.afterAsOf) {
+      if (asOf) {
         const { note, ...rest } = r.sealed
         return rest
       }
@@ -333,13 +341,14 @@ try {
         later: (r.later || []).map((x) => x.thought),
         refs: r.then.refs || [], citedBy: (r.citedBy || []).map((x) => x.id),
         ...(sealedInView(r) ? { sealed: sealedInView(r) } : {}),
-        ...(only ? { view: exp.renderTwoPart(rowInView(r), { lang: LANG }) } : {})
+        ...(only ? { view: exp.renderTwoPart(rowInView(r), { lang: LANG, includeSealed }) } : {})
       }))
     }
     if (sealedHidden) res.sealedHidden = sealedHidden
     if (only && !rows.length) res.note = asOf ? '截至 ' + asOf + ' 还没有这条经历。' : '找不到这条经历：' + only
     // 旧 id 有几条记录共用、认不出归属的事件：原样留着，提醒人来核对
-    const pending = exp.pendingLegacyEvents(MEM_DIR)
+    // 默认视图：涉及看不见的经历的歧义组不报（候选 id 也不露）；--sealed true 才给完整清单
+    const pending = exp.pendingLegacyEvents(MEM_DIR, includeSealed ? { includeSealed: true, reason: 'cli:read --sealed' } : {})
     if (pending.length) res.pending = { note: '这些后记/想起记录挂在几条旧经历共用的旧 id 上，没有自动归给任何一条，请人工核对。', items: pending }
     out(res)
   } else if (cmd === 'changed') {
@@ -352,7 +361,7 @@ try {
     const id = arg('id')
     const thought = arg('thought')
     if (!id || typeof thought !== 'string' || !thought.trim()) throw new Error('Need --id and --thought (they cannot be blank)（需要 --id 与 --thought（不能是空白））')
-    const res = exp.reviseExperience(MEM_DIR, { id, thought, reason: arg('reason', '') || '', feeling: arg('feeling', '') || '' })
+    const res = hiddenAmong(MEM_DIR, [id]).length ? { ok: false, error: notFoundMessage(id) } : exp.reviseExperience(MEM_DIR, { id, thought, reason: arg('reason', '') || '', feeling: arg('feeling', '') || '' })
     out(res)
     if (!res.ok) process.exitCode = 1
   } else if (cmd === 'export') {
@@ -391,7 +400,8 @@ try {
     out({ ok: true, recap: rc, text: recapLib.renderRecap(rc) })
   } else if (cmd === 'link') {
     // 事后联想：她发现两件事有关，亲手连起来；必须说为什么
-    const res = exp.linkExperiences(MEM_DIR, { from: arg('from', '') || '', to: arg('to', '') || '', reason: arg('reason', '') || '' })
+    const linkHidden = hiddenAmong(MEM_DIR, [arg('from', '') || '', arg('to', '') || ''])[0]
+    const res = linkHidden ? { ok: false, error: notFoundMessage(linkHidden) } : exp.linkExperiences(MEM_DIR, { from: arg('from', '') || '', to: arg('to', '') || '', reason: arg('reason', '') || '' })
     out(res)
     if (!res.ok) process.exitCode = 1
   } else if (cmd === 'chapter') {
@@ -438,7 +448,8 @@ try {
     if (!res.ok) process.exitCode = 1
   } else if (cmd === 'book') {
     // 她的书：人能读的 Markdown 自传；封存的默认不收；--as-of 导出那时的她
-    const md = book.renderBook(MEM_DIR, { asOf: arg('as-of', '') || null, includeSealed: String(arg('sealed', 'false')) === 'true', title: arg('title', '') || undefined })
+    const bookSealed = String(arg('sealed', 'false')) === 'true'
+    const md = book.renderBook(MEM_DIR, { asOf: arg('as-of', '') || null, includeSealed: bookSealed, ...(bookSealed ? { reason: 'cli:book --sealed' } : {}), title: arg('title', '') || undefined })
     const file = arg('out', '') || ''
     if (file) {
       const target = path.resolve(file)
@@ -452,7 +463,8 @@ try {
     const chatRaw = arg('chat', '')
     if (chatProvided && !String(chatRaw || '').trim()) throw new Error('--chat cannot be empty（--chat 不能是空值）')
     const chat = String(chatRaw || '').trim() || 'local:owner'
-    const block = waking.buildWakingBlock(DATA, chat, { lang: LANG })
+    // 命令行是显式要看：读不出来照实报错
+    const block = waking.buildWakingBlock(DATA, chat, { lang: LANG, strict: true })
     out({ ok: true, block })
     // 打印成功即视为已展示；只想预览不占用今天的额度，加 --peek true
     if (block && String(arg('peek', 'false')) !== 'true') waking.consumeWaking(DATA, chat)
@@ -460,7 +472,7 @@ try {
     const q = arg('query', '') || ''
     const includeDiary = String(arg('diary', 'false')) === 'true'
     const n = limitArg('limit', 4)
-    const rows = n === 0 ? [] : mem.recall(MEM_DIR, q, { includeDiary, limit: n })
+    const rows = n === 0 ? (exp.loadAll(MEM_DIR), []) : mem.recall(MEM_DIR, q, { includeDiary, limit: n })
     out({ ok: true, block: mem.renderBlock(rows) })
   } else if (cmd === 'prompt') {
     const sub = SUB

@@ -36,7 +36,7 @@ claude mcp add whale-memory -- npx -y whale-memory-mcp
 | `memory_recall_local` | 读 | 实验工具。宿主设置 `WHALE_LOCAL_RECALL_PORT` 后才会列出，将最多五条可见候选发送给本机推理进程。返回相关记录与原文片段 |
 | `memory_recall_dual` | 读 | 主人模式且设置本机模型端口时可用。按层查原文，一般事件优先用已有核对路径，查空后用词面和向量补查。 |
 | `memory_attention` | 读 | 同一主人服务的入站消息与唤醒入口。传入递增回合号，返回本回合可展示的一段原文或空块。 |
-| `memory_read` | 读 | 按时间翻经历：当时写下的、后来的想法、没弄完的事。封存的默认不列，用 `id` 点名照给 |
+| `memory_read` | 读 | 按时间翻经历：当时写下的、后来的想法、没弄完的事。封存着的不给，用 `id` 点名也不给，也不报封存了几条（0.43 起；MCP 没有读取封存内容的选项，要看用命令行 `read --sealed true`） |
 | `memory_recap` | 读 | 这几天发生了什么（只列事实） |
 | `memory_chapters` | 读 | 人生章节，以及每章有几条经历 |
 | `memory_book` | 读 | 按章节排成的书（Markdown），封存的不收 |

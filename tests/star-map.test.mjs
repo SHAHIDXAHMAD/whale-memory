@@ -2,8 +2,8 @@
 // 坏行一律报错；零依赖、不联网；只读。
 //
 // 封存那条检查是**反证过的**：同一份数据解封之后，被藏起来的正文必须重新出现——
-// 否则"搜不到"可能只是因为这条记录根本没被读进来。把 tools/star-map.mjs 里
-// `if (row.sealed) { sealedHidden += 1; continue }` 这一行去掉/改成不跳过，本文件会红。
+// 否则"搜不到"可能只是因为这条记录根本没被读进来。0.43 起星图用默认视图生成，
+// 图上、页眉、--json 都不出现能反推封存件数的东西；整库统计只在 inventory 运维选项下给。
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import crypto from 'node:crypto'
@@ -52,7 +52,7 @@ test('0 条：空目录也出一张完整的图，不把「还没有」当失败
   const dir = tmpDir('whale-starmap-')
   t.after(() => safeRemove(dir))
   const { html, stats } = ok(dir)
-  assert.equal(stats.experiences, 0)
+  assert.equal('experiences' in stats, false, '不报整库条数（0.43 起）')
   assert.equal(stats.visible, 0)
   assert.equal(stats.clusterCount, 0)
   assert.equal(stats.edges.total, 0)
@@ -67,7 +67,7 @@ test('1 条：一颗星也能出图，有正文、没有连线', (t) => {
   t.after(() => safeRemove(dir))
   const row = exp.addExperience(dir, { text: '一个人把窗台擦干净，坐下看了会儿云' })
   const { html, stats } = ok(dir)
-  assert.equal(stats.experiences, 1)
+  assert.equal('experiences' in stats, false, '不报整库条数（0.43 起）')
   assert.equal(stats.visible, 1)
   assert.equal(stats.clusterCount, 1)
   assert.equal(stats.edges.total, 0)
@@ -82,16 +82,19 @@ test('200 条：评测语料铺出来的星图（194 颗星 + 6 件封存的不�
   const { dir, memoryDir } = fixture('corpus-v2.json')
   t.after(() => safeRemove(dir))
   const { html, stats } = ok(memoryDir, { title: '记忆星图 · 评测语料（200 条）' })
-  assert.equal(stats.experiences, 200, '语料就是 200 条')
-  assert.equal(stats.sealedHidden, 6, 'corpus-v2 封存了 6 条')
   assert.equal(stats.visible, 194, '看得见的 194 条')
-  assert.equal(stats.visible + stats.sealedHidden, stats.experiences)
+  for (const key of ['experiences', 'sealedHidden', 'sealedEnds', 'inventory']) assert.equal(key in stats, false, '默认 stats 不带能反推封存件数的 ' + key)
+  // 运维选项：明说用途才给整库统计（只进 stats，不进 HTML）
+  const ops = ok(memoryDir, { title: '记忆星图 · 评测语料（200 条）', inventory: { reason: 'test:ops' } })
+  assert.deepEqual(ops.stats.inventory, { experiences: 200, sealed: 6 }, '语料就是 200 条，封存了 6 条')
+  assert.equal(ops.html, html, 'inventory 不改 HTML')
   assert.ok(stats.clusterCount >= 5, '按章节/月份分成几段日子，实际 ' + stats.clusterCount)
   assert.ok(stats.edges.total > 0, '语料里有 refs 与 link，图上也该有连线')
   assert.equal(stats.nodes.length, stats.visible)
   assert.ok(bytesOf(html).length > 40000, '200 条的图不该是一张空壳')
   assert.ok(html.includes('aria-label="记忆星图：194 颗星'), 'SVG 的无障碍说明要跟着数据走')
-  assert.ok(html.includes('另外 6 件她封存了的事没有画进来'))
+  assert.ok(!/封存/.test(html), 'HTML 里不提封存（件数、说明都不出现）')
+  assert.ok(!html.includes('200 条经历'), '不把整库条数和可见星数并列')
   // 同一份数据再出一次：逐字节相同（不是随机撒点）
   assert.equal(ok(memoryDir, { title: '记忆星图 · 评测语料（200 条）' }).html, html)
 })
@@ -104,7 +107,7 @@ test('封存正文按字节搜不到；抽屉正文也搜不到；可见正文�
   const { html, stats } = ok(memoryDir)
   const bytes = bytesOf(html)
 
-  assert.equal(stats.sealedHidden, Object.keys(corpus.sealedMarkers).length)
+  assert.equal('sealedHidden' in stats, false)
 
   // 1) 封存记录的整段正文、想法、没弄完的事：一个字节都不许出现
   let checked = 0
@@ -141,7 +144,6 @@ test('封存过滤是活的：解封之后同一份数据里那颗星和连到�
   const res = exp.setSealed(memoryDir, { id: 'e07', sealed: false })
   assert.equal(res.ok, true)
   const after = ok(memoryDir)
-  assert.equal(after.stats.sealedHidden, before.stats.sealedHidden - 1)
   assert.equal(after.stats.visible, before.stats.visible + 1)
   assert.ok(has(bytesOf(after.html), sealedRow.text), '解封之后正文必须回来——否则"搜不到"证明不了过滤在起作用')
   // e27 的 refs 指向 e07：封着的时候这条线不画，解封后补回来
@@ -158,7 +160,7 @@ test('抽屉根本不在读路径上：把 unsaid 文件换成目录，出图照
     fs.mkdirSync(file) // 是目录：谁去 readFileSync 都会抛 EISDIR
   }
   const { html, stats } = ok(memoryDir)
-  assert.equal(stats.experiences, 200)
+  assert.equal(stats.visible, 194)
   assert.ok(html.includes('<svg'))
 })
 
@@ -267,19 +269,20 @@ test('正文里的尖括号与引号会被转义，不会变成标签', (t) => {
   assert.ok(html.includes('&amp; 一句话'))
 })
 
-test('全部封存时：一颗星都不画，只说有几件她封存了的事，正文一个字节也不出现', (t) => {
+test('全部封存时：一颗星都不画，空图文案和真的没东西时一样（不说有封存），正文一个字节也不出现', (t) => {
   const dir = tmpDir('whale-starmap-')
   t.after(() => safeRemove(dir))
   const a = exp.addExperience(dir, { text: '全部封存-甲-ONLY-SEALED-1' })
   const b = exp.addExperience(dir, { text: '全部封存-乙-ONLY-SEALED-2' })
   for (const row of [a, b]) assert.equal(exp.setSealed(dir, { id: row.id, sealed: true }).ok, true)
   const { html, stats } = ok(dir)
-  assert.equal(stats.experiences, 2)
   assert.equal(stats.visible, 0)
-  assert.equal(stats.sealedHidden, 2)
+  assert.equal('sealedHidden' in stats, false)
   const bytes = bytesOf(html)
   assert.ok(!has(bytes, 'ONLY-SEALED-1') && !has(bytes, 'ONLY-SEALED-2'))
-  assert.ok(html.includes('她封存了的事不画在图上'), '要说明为什么图上是空的')
+  assert.ok(html.includes('还没有可以画进星图的经历。'), '空图文案和真的一条都没有时相同')
+  assert.ok(!/封存/.test(html), '不能从空图文案或页脚看出有封存的')
+
 })
 
 test('重复 id 只画一颗星（事件不会挂到两条上）', (t) => {
@@ -289,7 +292,7 @@ test('重复 id 只画一颗星（事件不会挂到两条上）', (t) => {
   const row = exp.addExperience(mem, { text: '原件' })
   fs.appendFileSync(path.join(mem, 'self-experience.jsonl'), JSON.stringify({ ...row, then: { ...row.then, text: '同 id 的第二次导入' } }) + '\n', 'utf8')
   const { stats } = ok(mem)
-  assert.equal(stats.experiences, 2)
+  assert.equal(stats.visible + stats.duplicates, 2, '重复的那条也读进来了')
   assert.equal(stats.duplicates, 1)
   assert.equal(stats.visible, 1)
 })
@@ -389,7 +392,7 @@ test('buildGraph 是纯函数：封存与抽屉都在它之前就分开了', () 
   ]
   const graph = buildGraph(rows)
   assert.equal(graph.nodes.length, 2)
-  assert.equal(graph.sealedHidden, 1)
+  assert.equal('sealedHidden' in graph, false, '不计封存件数')
   assert.equal(graph.edges.length, 1)
   assert.deepEqual([graph.edges[0].a, graph.edges[0].b].sort(), ['a', 'b'])
 })

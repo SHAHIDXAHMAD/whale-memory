@@ -81,7 +81,7 @@ node adapters/cli/memory-cli.mjs unfinished --id <id> --state done
 ```sh
 node adapters/cli/memory-cli.mjs seal --id <某条 id> --note "不想再被提起"
 node adapters/cli/memory-cli.mjs recall --query "<那条里的词>"     # 想不起来了
-node adapters/cli/memory-cli.mjs read --id <那条 id>               # 点名还在，带封存标记
+node adapters/cli/memory-cli.mjs read --id <那条 id> --sealed true # 还在：明说要看才给，带封存标记（不加 --sealed true 点名也看不到）
 node adapters/cli/memory-cli.mjs chapter open --name "读灯塔的那些天"
 node adapters/cli/memory-cli.mjs book --out 她的书.md
 ```

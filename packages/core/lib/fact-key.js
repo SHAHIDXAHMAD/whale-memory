@@ -22,6 +22,7 @@ import path from 'node:path'
 import { withFileLock } from './file-lock.js'
 import { before, parseAsOf } from './as-of.js'
 import { createLog } from './event-log.js'
+import { readView } from './visibility.js'
 
 const FILE = 'fact-events.jsonl'
 export const KEY_LIMIT = 120
@@ -52,7 +53,10 @@ export function isValid(r) {
 const log = createLog(FILE, { valid: isValid })
 
 // { rows, bad }；文件不存在 = 还没有任何事实（不是坏了）；读不出来抛（不当成空）
-export const readAll = log.readAll
+// 0.43 起默认视图：带 expId、那条经历看不见的事实行不出现。原始事件日志（备份、计坏行）要 includeSealed: true + reason
+export function readAll(memDir, opts = {}) {
+  return readView(memDir, () => log.readAll(memDir), { includeSealed: opts.includeSealed, reason: opts.reason, kind: 'factLog' })
+}
 
 // 键必须是「对象.方面」：中间至少一个点，两边都不为空。
 // 不强制只有一个点——"她.喜欢.咖啡"这种更细的方面也让它过，读的时候第一个点前面当对象。
@@ -120,7 +124,7 @@ export function setFact(memDir, input = {}, opts = {}) {
   fs.mkdirSync(memDir, { recursive: true })
   return withFileLock(eventsFile(memDir) + '.lock', () => {
     // 锁里重读一遍再判断：坏行不清不楚，这时候往上叠只会让"现行是哪条"更说不清 → 整次拒绝
-    const { rows, bad } = readAll(memDir)
+    const { rows, bad } = log.readAll(memDir)
     if (bad > 0) {
       throw coded('事实文件有 ' + bad + ' 行无法解析：先修好再记新事实，不然说不清哪条才是现行的。（fact events are corrupt）', 'FACT_EVENTS_CORRUPT', { bad })
     }
@@ -174,14 +178,19 @@ export function derive(rows, { until = null } = {}) {
  * 读事实：{ all, current, byKey, bad }。
  * 坏行默认 fail closed（抛 FACT_EVENTS_CORRUPT）；allowCorrupt 只给备份/计数这类"不对外展示"的用途。
  * until：毫秒时间戳，或 `2026-11-15` 这样的日期（走 as-of 同一套解析）；看不懂就抛，不静默返回空。
+ * 默认视图（0.43 起）：带 expId、而那条经历现在封存着的事实不出现（all / current / byKey 都不含）；
+ * 取代关系照全量算（封存不会让被它取代的旧值重新生效）。封存日志有坏行时抛 SEAL_EVENTS_CORRUPT。
+ * 要看全量：{ includeSealed: true, reason: '…' }。
  */
-export function readFacts(memDir, { until = null, allowCorrupt = false } = {}) {
+export function readFacts(memDir, { until = null, allowCorrupt = false, includeSealed = false, reason } = {}) {
   const at = checkUntil(until)
-  const { rows, bad } = readAll(memDir)
-  if (bad > 0 && !allowCorrupt) {
-    throw coded('事实文件有 ' + bad + ' 行无法解析：读不出"现在哪条才算数"。（fact events are corrupt）', 'FACT_EVENTS_CORRUPT', { bad })
-  }
-  return { ...derive(rows, { until: at }), bad }
+  return readView(memDir, () => {
+    const { rows, bad } = log.readAll(memDir)
+    if (bad > 0 && !allowCorrupt) {
+      throw coded('事实文件有 ' + bad + ' 行无法解析：读不出"现在哪条才算数"。（fact events are corrupt）', 'FACT_EVENTS_CORRUPT', { bad })
+    }
+    return { ...derive(rows, { until: at }), bad }
+  }, { includeSealed, reason, kind: 'facts' })
 }
 
 /** 现行事实（每个 key 一条）。默认 fail closed。 */
@@ -190,9 +199,9 @@ export function currentFacts(memDir, opts = {}) {
 }
 
 /** 一个 key 的完整家谱（旧 → 新），用来"撤销"或解释为什么现在这么说 */
-export function historyOf(memDir, key, { until = null } = {}) {
+export function historyOf(memDir, key, { until = null, includeSealed = false, reason } = {}) {
   const target = checkKey(key)
-  return readFacts(memDir, { until }).all.filter((r) => r.key === target)
+  return readFacts(memDir, { until, includeSealed, reason }).all.filter((r) => r.key === target)
 }
 
 /**
@@ -200,10 +209,11 @@ export function historyOf(memDir, key, { until = null } = {}) {
  * **默认 fail closed**：这个函数的用途是"撤回前核对"，最不该在坏行时给一份残缺清单。
  * 只要计数、不要判断的用途传 { allowCorrupt: true }。
  */
-export function factsForExp(memDir, expId, { allowCorrupt = false } = {}) {
+export function factsForExp(memDir, expId, { allowCorrupt = false, includeSealed, reason } = {}) {
   const id = String(expId || '').trim()
+  // 先读（校验 reason、确认封存状态读得出来），再看 id：空 id 也不能绕过这两道
+  const { all, current } = readFacts(memDir, { allowCorrupt, includeSealed, reason })
   if (!id) return []
-  const { all, current } = readFacts(memDir, { allowCorrupt })
   const live = new Set(current.map((r) => r.id))
   return all.filter((r) => String(r.expId || '') === id).map((r) => ({ ...r, isCurrent: live.has(r.id) }))
 }

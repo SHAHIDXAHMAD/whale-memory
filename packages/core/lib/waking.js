@@ -2,6 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import * as exp from './self-experience.js'
+import { assertSealReadable } from './visibility.js'
 import { isPrivateScope } from './scope-key.js'
 
 function readJsonl(file) {
@@ -34,12 +35,17 @@ const WAKE = {
   en: { head: (d) => '[Waking up] Today is ' + d + '.', yesterday: 'Yesterday, in your own time:', none: 'You left no record of your own yesterday.', note: 'Before sleeping you left a line for today: ', unfinished: '- Still unfinished: ', tail: '(These are your own records, not something someone told you. Whether to keep thinking about them is up to you.)' }
 }
 
-export function buildWakingBlock(dataDir, chatKey, { now = new Date(), allowGroup = false, lang = 'zh' } = {}) {
+// strict：用户显式要看（CLI、MCP、本机服务）时传 true，封存日志坏行之类的读取错误照实抛出去。
+// 不传（自动醒来）：读不出来就保持空白——这是契约 §3.2-7 的明确例外（见 contract-v1-zh.md），
+// 但会把错误交给 onError(error)，上层据此知道「空」是因为坏行，不是没东西。
+export function buildWakingBlock(dataDir, chatKey, { now = new Date(), allowGroup = false, lang = 'zh', strict = false, onError = null } = {}) {
   const W = WAKE[lang === 'en' ? 'en' : 'zh']
   const key = String(chatKey || '').trim()
   if (!mayShow(key, allowGroup)) return ''
 
   const dir = path.join(dataDir, 'plugin-data', 'biomimetic-memory')
+  // 显式读取（strict）：在「今天已经醒来过」这类业务性提前返回之前，先确认封存状态读得出来
+  if (strict) assertSealReadable(dir)
   const today = dayStr(now)
   const flag = path.join(dir, 'waking-flags.json')
   let flags = {}
@@ -51,7 +57,11 @@ export function buildWakingBlock(dataDir, chatKey, { now = new Date(), allowGrou
   // 她封存了的经历不出现在醒来块里，昨天的、没弄完的都一样
   let loaded = []
   // 封存状态读不出来时宁可不展示：醒来块是自动放进去的，不能把该藏的经历带出来。
-  try { loaded = exp.loadAll(dir) } catch { return '' }
+  try { loaded = exp.loadAll(dir) } catch (error) {
+    if (strict) throw error
+    if (typeof onError === 'function') onError(error)
+    return ''
+  }
   const rows = loaded.filter((r) => !r.sealed).map((r) => ({
     day: r.day,
     text: r.then.text,

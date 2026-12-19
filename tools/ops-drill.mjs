@@ -30,6 +30,8 @@ const root = fileURLToPath(new URL('../', import.meta.url))
 const libUrl = (name) => pathToFileURL(path.join(root, 'packages', 'core', 'lib', name)).href
 
 const { addExperience, reviseExperience, setSealed, setUnfinishedState, linkExperiences, loadAll } = await import(libUrl('self-experience.js'))
+// 封存默认就挡（2026-12-19）：演练核的是数据齐不齐，一律显式读全量，不走默认视图。
+const FULL_VIEW = { includeSealed: true, reason: 'ops-drill:integrity' }
 const { eraseExperience } = await import(libUrl('erase.js'))
 const archive = await import(libUrl('archive.js'))
 const laterEvents = await import(libUrl('later-events.js'))
@@ -86,9 +88,10 @@ function countInTree(dir, text) {
 }
 
 function countsOf(mem) {
-  const list = (mod) => mod.readAll(mem).rows.length
+  // 演练核的是数据齐不齐：事件也按全量数（未完事项、联想的默认视图会挡封存经历上的那几行）
+  const list = (mod) => mod.readAll(mem, FULL_VIEW).rows.length
   return {
-    records: loadAll(mem).length,
+    records: loadAll(mem, FULL_VIEW).length,
     later: list(laterEvents),
     seal: list(sealEvents),
     recall: list(recallEvents),
@@ -158,7 +161,8 @@ function main() {
         scene: i % 3 === 0 ? '窗边' : '',
         feeling: ['平静'],
         thought: i % 4 === 0 ? '写下来就轻一点' : '',
-        unfinished: i === 3 ? '还没弄完的事' : '',
+        // ids[2] 后面会被封存：让它自己也带未完事项、也参与联想，演练才量得出事件有没有漏计
+        unfinished: i === 3 || i === 2 ? '还没弄完的事' : '',
         kind: '日常'
       })
       ids.push(row.id)
@@ -166,6 +170,8 @@ function main() {
     reviseExperience(mem, { id: ids[1], thought: '演练后记一' })
     reviseExperience(mem, { id: ids[5], thought: '演练后记二（这条经历后面会被撤回）' })
     reviseExperience(mem, { id: ids[9], thought: '演练后记三' })
+    setUnfinishedState(mem, { id: ids[2], choice: 'shelved' })
+    linkExperiences(mem, { from: ids[2], to: ids[7], reason: '演练：封存的那条也连着别的' })
     setSealed(mem, { id: ids[2], sealed: true, note: '演练封存' })
     setUnfinishedState(mem, { id: ids[3], choice: 'done' })
     linkExperiences(mem, { from: ids[4], to: ids[6], reason: '演练：这两件事有关' })
@@ -176,6 +182,7 @@ function main() {
     if (!hope.ok) throw new Error('想象抽屉写入失败：' + String(hope.error || ''))
     before = countsOf(mem)
     if (before.records !== 12) throw new Error('造出来不是 12 条：' + before.records)
+    if (before.unfinished !== 2 || before.links !== 2) throw new Error('封存那条的未完事项 / 联想没算进去：' + JSON.stringify({ unfinished: before.unfinished, links: before.links }))
     return '12 条经历 / 后记 ' + before.later + ' / 封存 ' + before.seal + ' / 结案 ' + before.unfinished +
       ' / 联想 ' + before.links + ' / 章节 ' + before.chapters + ' / 抽屉 ' + before.unsaid
   })
@@ -192,7 +199,7 @@ function main() {
     const post = addExperience(mem, { text: '备份之后写的一条（标记 ' + marker('post') + '），不该在恢复后出现。' })
     postId = post.id
     reviseExperience(mem, { id: ids[0], thought: '备份之后的后记，也不该在恢复后出现' })
-    const now = loadAll(mem).length
+    const now = loadAll(mem, FULL_VIEW).length
     if (now !== before.records + 1) throw new Error('写入之后条数不对：' + now)
     return '新写 1 条经历 + 1 条后记（现在 ' + now + ' 条）'
   })
@@ -201,15 +208,15 @@ function main() {
     erasedA = ids[5]
     const res = eraseExperience(mem, { id: erasedA, reason: '演练：模拟她本人要求撤回', actor: 'self' })
     if (!res.ok || !res.tombstone || res.alreadyGone) throw new Error('撤回没按预期完成：' + JSON.stringify({ ok: res.ok, tombstone: res.tombstone, alreadyGone: res.alreadyGone }))
-    if (loadAll(mem).length !== before.records) throw new Error('撤回后条数不对：' + loadAll(mem).length)
-    return '撤回 1 条（留墓碑；现在 ' + loadAll(mem).length + ' 条）'
+    if (loadAll(mem, FULL_VIEW).length !== before.records) throw new Error('撤回后条数不对：' + loadAll(mem, FULL_VIEW).length)
+    return '撤回 1 条（留墓碑；现在 ' + loadAll(mem, FULL_VIEW).length + ' 条）'
   })
 
   run('5. 从备份恢复（已撤回的不复活）', () => {
     const restored = archive.importArchive(backupInfo.dir, mem, { force: true })
     if (!restored.ok) throw new Error('恢复失败：' + JSON.stringify(restored))
     if (restored.skippedTombstoned !== 1) throw new Error('恢复时剔掉的已撤回记录数不对：' + restored.skippedTombstoned)
-    const rows = loadAll(mem)
+    const rows = loadAll(mem, FULL_VIEW)
     if (rows.length !== before.records - 1) throw new Error('恢复后条数不对：' + rows.length + '（期望 ' + (before.records - 1) + '）')
     if (rows.some((r) => r.id === erasedA)) throw new Error('已撤回的那条复活了')
     if (rows.some((r) => r.id === postId)) throw new Error('备份之后写的那条不该出现在恢复结果里')
@@ -220,6 +227,8 @@ function main() {
     const after = countsOf(mem)
     if (after.records !== before.records - 1) throw new Error('恢复后条数不对（countsOf）：' + after.records)
     if (after.seal !== before.seal || after.chapters !== before.chapters || after.unsaid !== before.unsaid) throw new Error('封存/章节/抽屉没恢复齐：' + JSON.stringify({ before, after }))
+    // 未完事项和联想（含封存那条自己的）按全量数，恢复前后要一样
+    if (after.unfinished !== before.unfinished || after.links !== before.links) throw new Error('未完事项/联想没恢复齐：' + JSON.stringify({ before, after }))
     if (!before.imagined || after.imagined !== before.imagined) throw new Error('想象抽屉没按字节原样恢复')
     // 恢复只剔「记录」不剔「事件」：指向已撤回记录的事件行还会留在盘上（loadAll 不展示，但字节在）。
     // 这是本轮演练量到的现状，写成 finding，不在本段偷偷改核心行为。
@@ -242,8 +251,8 @@ function main() {
     erasedB = ids[7]
     const res = eraseExperience(mem, { id: erasedB, reason: '演练：恢复之后再撤一条', actor: 'self' })
     if (!res.ok || !res.tombstone) throw new Error('第二次撤回失败：' + JSON.stringify({ ok: res.ok, tombstone: res.tombstone }))
-    if (loadAll(mem).length !== before.records - 2) throw new Error('第二次撤回后条数不对：' + loadAll(mem).length)
-    return '撤回 1 条（现在 ' + loadAll(mem).length + ' 条；墓碑 ' + tombstones.readAll(mem).rows.length + ' 条）'
+    if (loadAll(mem, FULL_VIEW).length !== before.records - 2) throw new Error('第二次撤回后条数不对：' + loadAll(mem, FULL_VIEW).length)
+    return '撤回 1 条（现在 ' + loadAll(mem, FULL_VIEW).length + ' 条；墓碑 ' + tombstones.readAll(mem).rows.length + ' 条）'
   })
 
   run('8. 再体检', () => {

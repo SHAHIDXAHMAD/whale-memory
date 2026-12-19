@@ -1,5 +1,6 @@
 import type { Experience, recall } from './self-experience.js'
-export type RecallOptions = NonNullable<Parameters<typeof recall>[2]>
+/** 只读视图：不支持全量读取（includeSealed 只能缺省或 false，传 true 会抛错） */
+export type RecallOptions = Omit<NonNullable<Parameters<typeof recall>[2]>, 'includeSealed' | 'reason'> & { includeSealed?: false }
 export interface RecallTrace {
   ranker: NonNullable<RecallOptions['ranker']>
   mode: NonNullable<RecallOptions['mode']>

@@ -145,7 +145,7 @@ function recallMatrix(dir, backend) {
   const out = []
   for (const q of QUERIES) for (const limit of [1, 3, 20]) for (const mode of ['strict', 'loose']) for (const gate of ['cover', 'legacy'])
     for (const includeSealed of [false, true]) for (const asOf of AS_OF) {
-      const opts = { limit, mode, gate, includeSealed, asOf, ...(backend ? { backend } : {}) }
+      const opts = { limit, mode, gate, includeSealed, ...(includeSealed ? { reason: 'test:recall-matrix' } : {}), asOf, ...(backend ? { backend } : {}) }
       out.push({ key: JSON.stringify([q, limit, mode, gate, includeSealed, asOf]), hits: recall(dir, q, opts) })
     }
   return out
@@ -191,8 +191,10 @@ sq('迁移前后：loadAll 逐条相等（含 asOf 与 allowCorrupt），召回 
 
   // 迁移后 file 后端照常（源文件没变）
   assert.deepEqual(loadAll(dir), beforeLoads[0])
-  // 夹具里每一类事件都真的进了结果（不然"相等"说明不了什么）
-  const rows = beforeLoads[0]
+  // 夹具里每一类事件都真的进了结果（不然"相等"说明不了什么）；0.43 起默认视图挡封存，夹具的丰富度按全量视图核
+  const fullView = { includeSealed: true, reason: 'test:fixture-richness' }
+  AS_OF.forEach((asOf) => assert.deepEqual(loadAll(dir, { asOf, backend: 'sqlite', ...fullView }), loadAll(dir, { asOf, ...fullView }), '全量视图 asOf=' + asOf))
+  const rows = loadAll(dir, fullView)
   assert.ok(rows.some((r) => r.later.length >= 2), '后记')
   assert.ok(rows.some((r) => r.sealed) && rows.some((r) => r.id === 'exp_f08' && !r.sealed), '封存与解封')
   assert.ok(rows.some((r) => r.recalls >= 2), '想起次数')
@@ -200,7 +202,7 @@ sq('迁移前后：loadAll 逐条相等（含 asOf 与 allowCorrupt），召回 
   assert.ok(rows.some((r) => (r.links || []).some((l) => l.sealed)), '联想（另一头封存）')
   assert.ok(rows.some((r) => (r.chapters || []).length >= 2), '章节重叠')
   assert.ok(rows.some((r) => (r.refsInfo || []).some((x) => x.sealed)), '出处指向封存')
-  assert.ok(beforeLoads[2].some((r) => r.sealed && r.sealed.afterAsOf), '后来才封存')
+  assert.ok(loadAll(dir, { asOf: AS_OF[2], ...fullView }).some((r) => r.sealed && r.sealed.afterAsOf), '后来才封存')
 })
 
 sq('currentView 也能选后端，结果相同', () => {
@@ -235,7 +237,10 @@ sq('后端 API 直接写：同样的记录与事件写进两个后端，loadAll 
     await b.close()
   }
   assert.deepEqual(loadAll(sqlDir, { backend: 'sqlite' }), loadAll(fileDir))
-  assert.ok(loadAll(fileDir).find((r) => r.id === 'exp_b').sealed)
+  const full = { includeSealed: true, reason: 'test:backend-compare' }
+  assert.deepEqual(loadAll(sqlDir, { backend: 'sqlite', ...full }), loadAll(fileDir, full))
+  assert.ok(loadAll(fileDir, full).find((r) => r.id === 'exp_b').sealed)
+  assert.equal(loadAll(fileDir).some((r) => r.id === 'exp_b'), false)
 })
 
 // ---------------------------------------------------------------- 同事务

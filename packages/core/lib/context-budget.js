@@ -1,7 +1,8 @@
 import { renderTwoPart } from './self-experience.js'
+import { sealedSwitch } from './visibility.js'
 
 export function renderHitsForContext(hits, { query = '', budgetChars, excerptChars = 1200, lang = 'zh', now = null, includeSealed = false } = {}) {
-  if (includeSealed) throw new Error('includeSealed is unavailable in context')
+  if (sealedSwitch(includeSealed)) throw new Error('includeSealed is unavailable in context')
   if (!Number.isSafeInteger(budgetChars) || budgetChars < 0) throw new RangeError('budgetChars must be a non-negative integer')
   if (!Number.isSafeInteger(excerptChars) || excerptChars < 80) throw new RangeError('excerptChars must be an integer >= 80')
   let text = ''

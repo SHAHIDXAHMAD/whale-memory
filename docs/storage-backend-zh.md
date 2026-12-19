@@ -106,7 +106,9 @@ recall(dir, '码头', { backend: 'sqlite', mark: true })                        
 
 ### 只写库（`dualWrite: false`）要小心
 
-这份记忆就只剩库里有，JSONL 里没有。**不要按「删库重迁」来恢复**：迁移只从 JSONL 重建，独写进去的行会一起消失。遇到 `STORAGE_STALE` 时，先把库里的东西导出来（`loadAll(dir, { backend: 'sqlite' })` 或 `exportMemory`），再决定删库重迁还是补一次迁移。备份也要对库做，不能只备份 JSONL。独写的行被撤回时仍会写墓碑（哈希取库里那一行 JSON）。
+这份记忆就只剩库里有，JSONL 里没有。**不要按「删库重迁」来恢复**：迁移只从 JSONL 重建，独写进去的行会一起消失。遇到 `STORAGE_STALE` 时，先把库里的东西导出来（`loadAll(dir, { backend: 'sqlite', includeSealed: true, reason: 'rescue' })` 或 `exportMemory(dir, { backend: 'sqlite' })`；0.43 起不带 `includeSealed` 的普通读取会漏掉封存的那些），再决定删库重迁还是补一次迁移。注意 `STORAGE_STALE` 时按 sqlite 读本身就会拒绝，这时只能先补一次迁移或直接备份库文件。
+
+**封存状态以你正在读的那个后端为准。** 两个后端各有一份封存事件：`setSealed(..., { backend: 'sqlite', dualWrite: false })` 只写进库，按 sqlite 读会挡住它，按 file 读（默认）、CLI、MCP、只认 JSONL 的事实读取都还看得见它，反过来也一样。库不承诺两个后端的封存状态一致：要么一直双写（默认），要么所有读取都走同一个后端。备份也要对库做，不能只备份 JSONL。独写的行被撤回时仍会写墓碑（哈希取库里那一行 JSON）。
 
 ### 进程中途被杀
 

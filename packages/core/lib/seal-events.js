@@ -15,7 +15,7 @@ export function eventsFile(memDir) {
 
 // 造一行封存事件，但**不落盘**（写路径切 sqlite 时两边存同一行，见 later-events.buildRow）
 export function buildRow({ id, action, note = '' } = {}) {
-  if (!String(id || '').trim()) throw new Error('id cannot be empty（id 不能为空）')
+  if (!validId(id)) throw new Error('id must be a non-empty string without surrounding spaces（id 要是前后没有空白的非空字符串）')
   if (!ACTIONS.has(action)) throw new Error('action must be seal / unseal（action 只能是 seal / unseal）')
   return makeRow({ id, action, note })
 }
@@ -50,15 +50,19 @@ function appendUnlocked(memDir, row) {
 }
 
 // 同一把锁里「重读当前状态 → 判断 → 追加」：已经封存的再封存、没封存的解封，都是空操作，不写第二条
-export function decide(memDir, { id, action, note = '', dryRun = false } = {}, opts = {}) {
+// keys：这条经历的完整身份（当前 id 与能安全认领的旧 id）；initial：记录行里自带的旧式封存标记（没有任何事件时的状态）。
+// 现在封不封存按这些键上**最后一次**动作重放，和读取端（visibility 的隐藏身份集合）同一口径；
+// 解封只需要在当前 id 上追加一条 unseal，它是最后一次动作，旧 id 上的封存和行内标记都被它盖过。
+export function decide(memDir, { id, action, note = '', dryRun = false, keys = null, initial = false } = {}, opts = {}) {
   if (typeof dryRun !== 'boolean') throw new Error('dryRun must be boolean')
-  if (!String(id || '').trim()) throw new Error('id cannot be empty（id 不能为空）')
+  if (!validId(id)) throw new Error('id must be a non-empty string without surrounding spaces（id 要是前后没有空白的非空字符串）')
   if (!ACTIONS.has(action)) throw new Error('action must be seal / unseal（action 只能是 seal / unseal）')
+  const own = new Set([String(id), ...(Array.isArray(keys) ? keys.filter(Boolean).map(String) : [])])
   const decideNow = () => {
     const all = readAll(memDir)
-    const rows = all.rows.filter((r) => r.id === String(id))
+    const rows = all.rows.filter((r) => own.has(r.id))
     const last = rows[rows.length - 1] || null
-    const sealedNow = Boolean(last && last.action === 'seal')
+    const sealedNow = last ? last.action === 'seal' : Boolean(initial)
     // 有坏行时状态不确定：不做"重复操作"的合并，直接按她的请求追加，
     // 让最后一次显式动作成为真正生效的那条。
     if (!all.bad && ((action === 'seal' && sealedNow) || (action === 'unseal' && !sealedNow))) return { row: last, noop: true }
@@ -96,9 +100,37 @@ export function readAll(memDir) {
   return { rows, bad }
 }
 
+// 规范的经历 id：非空字符串、前后没有空白。读（isValid）写（buildRow / decide / appendRow）共用这一条
+export function validId(id) {
+  return typeof id === 'string' && id.length > 0 && id === id.trim()
+}
+
 // 一行算不算合格的封存事件。文件和 SQLite 两个容器用同一条判据，坏行的口径才一致
+// id 必须是非空字符串、前后没有空白：数组、数字这类值能解析成 JSON，却对不上任何经历（读取方按字符串查），
+// 放过它就等于让这一行封存悄悄失效，所以算坏行（展示路径因此 fail closed）
 export function isValid(r) {
-  return Boolean(r && r.id && ACTIONS.has(r.action))
+  return Boolean(r && validId(r.id) && ACTIONS.has(r.action))
+}
+
+// 每个键上的最后一次动作（含解封），带它在日志里的序号：一条经历有当前 id 和旧 id 两个键时，
+// 按序号比谁更晚，才能正确重放（只看「哪些键现在封存着」会让旧 id 上的封存盖不掉）。strict 与 sealedFrom 相同
+export function lastActions({ rows, bad }, { until = null, strict = false } = {}) {
+  if (strict && bad > 0) {
+    const error = new Error('封存日志有 ' + bad + ' 行无法解析，封存状态不确定')
+    error.code = 'SEAL_EVENTS_CORRUPT'
+    error.bad = bad
+    throw error
+  }
+  const map = new Map()
+  rows.forEach((r, seq) => {
+    if (!before(r, until)) return
+    map.set(r.id, { action: r.action, seq, at: r.at, day: r.day, note: r.note || '' })
+  })
+  return map
+}
+
+export function lastActionsByExp(memDir, opts = {}) {
+  return lastActions(readAll(memDir), opts)
 }
 
 // 每个经历 id 现在是否封存着：只收最后一次是 seal 的；until 用于翻回那天（那时还没封存就不算）

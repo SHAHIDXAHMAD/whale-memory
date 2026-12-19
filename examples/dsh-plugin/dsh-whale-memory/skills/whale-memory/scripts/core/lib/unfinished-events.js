@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { withFileLock } from './file-lock.js'
 import { before } from './as-of.js'
+import { readView, sealedSwitch } from './visibility.js'
 
 const FILE = 'unfinished-events.jsonl'
 export const CHOICES = new Set(['done', 'shelved', 'reopen'])
@@ -56,7 +57,7 @@ export function decide(memDir, { id, choice, note = '' } = {}, opts = {}) {
   if (!CHOICES.has(choice)) throw new Error('choice must be done / shelved / reopen（choice 只能是 done / shelved / reopen）')
   fs.mkdirSync(memDir, { recursive: true })
   return withFileLock(eventsFile(memDir) + '.lock', () => {
-    const rows = readAll(memDir).rows.filter((r) => r.id === String(id))
+    const rows = readRaw(memDir).rows.filter((r) => r.id === String(id))
     const last = rows[rows.length - 1] || null
     if (last && last.choice === choice) return { row: last, noop: true }
     if (choice === 'reopen' && !last) return { row: null, noop: true }
@@ -64,7 +65,13 @@ export function decide(memDir, { id, choice, note = '' } = {}, opts = {}) {
   }, opts)
 }
 
-export function readAll(memDir) {
+// 默认视图（0.43 起）：属于现在封存着的经历的事件不出现；封存日志有坏行时抛 SEAL_EVENTS_CORRUPT。
+// 备份、计坏行、迁移这类要看全量的：{ includeSealed: true, reason: '…' }
+export function readAll(memDir, opts = {}) {
+  return readView(memDir, () => readRaw(memDir), { ...opts, kind: 'eventLog' })
+}
+
+function readRaw(memDir) {
   let raw = ''
   try {
     raw = fs.readFileSync(eventsFile(memDir), 'utf8')
@@ -96,14 +103,18 @@ export function isValid(r) {
 
 // 每个经历 id 的最新状态，附带完整的选择历史（渲染"中间放下过"要用）
 // until：按这一刻之前（含）的选择重放，「翻回那天的自己」用
-export function latestByExp(memDir, { until = null } = {}) {
-  return latestRows(readAll(memDir).rows, { until })
+// 默认视图同 readAll：封存着的经历不在表里
+export function latestByExp(memDir, { until = null, includeSealed = false, reason } = {}) {
+  return readView(memDir, () => latestRows(readRaw(memDir).rows, { until, includeSealed: true }), { includeSealed, reason, kind: 'eventMap' })
 }
 
-// 同上，但输入是已经读出来的行（不碰文件）：SQLite 后端走这里
-export function latestRows(rows, { until = null } = {}) {
+// 同上，但输入是已经读出来的行（不碰文件）：SQLite 后端走这里。
+// 输入应来自默认视图；带 sealed 标记的行直接丢掉（includeSealed: true 时不丢）
+export function latestRows(rows, { until = null, includeSealed } = {}) {
+  const keepSealed = sealedSwitch(includeSealed)
   const map = new Map()
   for (const r of rows) {
+    if (!keepSealed && r && r.sealed) continue
     if (!before(r, until)) continue
     const cur = map.get(r.id) || { id: r.id, at: '', day: '', choice: '', note: '', history: [] }
     cur.at = r.at
@@ -116,8 +127,8 @@ export function latestRows(rows, { until = null } = {}) {
   return map
 }
 
-export function countByExp(memDir) {
-  const { rows } = readAll(memDir)
+export function countByExp(memDir, opts = {}) {
+  const { rows } = readAll(memDir, opts)
   const map = new Map()
   for (const r of rows) map.set(r.id, (map.get(r.id) || 0) + 1)
   return map

@@ -326,7 +326,8 @@ export function migrate({ dataDir, apply = false, backupDir = '' }) {
 
       // 校验：按当前 id 比较完整字段、条数，以及**顺序**。
       const after = new Map()
-      for (const r of loadAll(dir, { allowSealCorrupt: true })) {
+      // 预期按全部记录算，校验也得按全部记录读（0.43 起默认视图挡封存的，那样封存记录的后记会被当成「丢了」）
+      for (const r of loadAll(dir, { allowSealCorrupt: true, includeSealed: true, reason: 'migration:verify-later' })) {
         after.set(String(r.id), (r.later || []).map(sigOf))
       }
       const diffs = []

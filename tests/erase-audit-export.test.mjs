@@ -216,7 +216,7 @@ test('擦除：写到一半失败时把改过的文件按原样放回，不留�
   assert.equal(readText(dir, 'later-events.jsonl'), beforeLater, '已经删过的事件文件也回滚')
   assert.equal(readText(dir, 'recall-events.jsonl'), beforeRecall)
   assert.equal(tombstones.readAll(dir).rows.length, 0, '没撤成就不许留墓碑')
-  assert.equal(exp.loadAll(dir).length, 3)
+  assert.equal(exp.loadAll(dir, { includeSealed: true, reason: 'test:erase-rollback' }).length, 3)
 })
 
 test('体检：墓碑坏行 / 已撤回的记录又出现，都必须报出来', (t) => {
@@ -344,7 +344,7 @@ test('导出：与同条件全量读逐条一致；封存默认带 sealed: true 
   assert.equal(exported.length, 4)
 
   // 与同条件全量读逐条一致：唯一差别是封存状态记成 true（理由不导出）
-  const seen = exp.loadAll(dir)
+  const seen = exp.loadAll(dir, { includeSealed: true, reason: 'test:export-compare' })
   const strip = (r) => { const { sealed, ...rest } = r; return rest }
   assert.deepEqual(exported.map(strip), seen.map(strip))
   assert.equal(exported.find((r) => r.id === a.id).sealed, true, '封存内容默认带 sealed: true')

@@ -53,14 +53,17 @@ test('事后联想：两头都看得见；另一头封存了的，连理由也�
   const dir = tmp(t); library(dir)
   const first = exp.currentView(dir, 'exp_first')
   assert.deepEqual(first.links.map((l) => [l.id, l.reason]), [['exp_key', '都是被人接住的感觉']])
-  const key = exp.currentView(dir, 'exp_key')
+  // 0.43 起默认视图：另一头封存了的联想整条去掉，不留占位
+  assert.deepEqual(exp.currentView(dir, 'exp_key').links.map((l) => l.id), ['exp_first'])
+  const key = exp.currentView(dir, 'exp_key', { includeSealed: true, reason: 'test:links-full-view' })
   assert.deepEqual(key.links.map((l) => l.id).sort(), ['exp_first', 'exp_hurt'])
   assert.equal(key.links.find((l) => l.id === 'exp_hurt').sealed, true)
   assert.equal(key.links.find((l) => l.id === 'exp_hurt').reason, undefined, '封存的另一头，原始 links 里也不能带理由')
   assert.equal(key.links.find((l) => l.id === 'exp_hurt').text, undefined, '封存的另一头，原始 links 里也不能带正文')
-  const text = exp.renderTwoPart(key)
+  const text = exp.renderTwoPart(key, { includeSealed: true })
   assert.match(text, /你后来把它和这些事连在一起：.*「第一天去灯塔书店上班」——都是被人接住的感觉/)
   assert.match(text, /（一件你封存了的事）/)
+  assert.doesNotMatch(exp.renderTwoPart(key), /一件你封存了的事/, '不带 includeSealed 渲染时不列连到封存那头的联想')
   assert.doesNotMatch(text, /同一个店长|批评/)
   assert.equal(exp.currentView(dir, 'exp_first', { asOf: at(11, 14, 23) }).links, undefined, '那时还没连')
 })
@@ -120,7 +123,8 @@ test('她的书：按章节分组、章节外按月份、时间顺序；封存�
   const dir = tmp(t); library(dir)
   const md = renderBook(dir, { now: new Date(2026, 10, 16, 21) })
   assert.match(md, /^# 她的自传/)
-  assert.match(md, /收了 3 件；有 1 件她封存了的事没有收进来/)
+  assert.match(md, /收了 3 件。/)
+  assert.doesNotMatch(md, /件她封存了的事/, '默认视图不透露封存了几件')
   assert.doesNotMatch(md, /被当众批评|同一个店长/)
   const sep = md.indexOf('## 2026-09'), shop = md.indexOf('## 灯塔书店的那个秋天')
   assert.ok(sep > 0 && shop > sep, '九月那节排在十一月的章节前面')
@@ -132,7 +136,7 @@ test('她的书：按章节分组、章节外按月份、时间顺序；封存�
   assert.match(md, /也在这段日子里：「灯塔书店的那个秋天」/)
   assert.equal((md.match(/店长把钥匙交给我/g) || []).length, 2, '正文一次 + 被联想提到一次，不因为属于两个章节印两遍')
 
-  const all = renderBook(dir, { includeSealed: true })
+  const all = renderBook(dir, { includeSealed: true, reason: 'test:book-full-view' })
   assert.match(all, /那天被当众批评/)
   assert.match(all, /这件事她封存了/)
 
@@ -160,7 +164,7 @@ for (const script of CLIS) {
     assert.equal(run(data, ['chapter', 'rename', '--id', opened.chapter.id, '--name', '入冬']).json.noop, false)
     const list = run(data, ['chapter', 'list']).json.chapters
     assert.deepEqual(list.map((c) => c.name), ['灯塔书店的那个秋天', '拿到钥匙的那周', '入冬'])
-    assert.equal(list.find((c) => c.id === 'ch_shop').experiences, 4, '11-02、11-10、封存的 11-12、今天新写的一条（章节没写结束日期）')
+    assert.equal(list.find((c) => c.id === 'ch_shop').experiences, 3, '11-02、11-10、今天新写的一条（章节没写结束日期）；0.43 起封存的 11-12 不算进默认条数')
     assert.equal(run(data, ['chapter', 'open', '--name', '', '--from', '2026-11-01']).code, 1)
 
     const md = run(data, ['book']).json.markdown

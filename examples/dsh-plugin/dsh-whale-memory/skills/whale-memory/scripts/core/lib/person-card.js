@@ -19,6 +19,7 @@ const BIDI = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 const NAME_BREAKERS = /[：:，,。.；;、｜|「」『』“”"'\n\r\t\u2028\u2029]/g;
 
 import { humanTime } from './time-sense.js';
+import { baseChatKey, isGroupScope, isPrivateScope } from './scope-key.js';
 
 /** 名字里的控制字符、零宽字符一律清掉。 */
 function cleanName(value) {
@@ -146,6 +147,7 @@ export function renderPersonCard(card, { now = Date.now(), minEvidence = 3 } = {
 /**
  * 从一堆人里挑「当前说话的人」那张卡。
  * - 同一 personId 可能有多个群的卡：先匹配 personId + 当前会话；私聊允许退回该人的任意一张
+ * - 是不是私聊 / 群聊用 scope-key 的 isPrivateScope / isGroupScope 判断，不另写前缀正则
  * - 默认**不按"话最多"退回别人**：群聊里那等于把别人的资料塞给在场的人
  * @param {Array} cards 人物卡数组
  * @param {{personId?: string, chatKey?: string}} speaker
@@ -163,7 +165,10 @@ export function pickPersonCard(cards, speaker = {}, { fallback = false } = {}) {
     }
     const exact = samePerson.find((c) => String(c.chatKey || '') === chat);
     if (exact) return exact;
-    if (/^(?:private)[_:-]/i.test(chat)) {
+    // 场合按 scope-key 的统一判断认：群聊（含 private:group_… / private_group_… 这类写法）一律不退回私聊卡；
+    // 只有认得出来的一对一私聊，才允许退回这个人的任意一张卡
+    // local: / local_ 开头的会话不扩大回退（和 0.42 一样，只有 private 前缀的一对一私聊才回退）
+    if (!isGroupScope(chat) && isPrivateScope(chat) && /^private[:_]/i.test(baseChatKey(chat))) {
       const anyChat = list.find((c) => String(c.personId || '') === id);
       if (anyChat) return anyChat;
     }

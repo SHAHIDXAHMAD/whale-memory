@@ -16,6 +16,7 @@ import { calendarEventQuery } from './recall-calendar.js'
 import { quantityConflict } from './event-quantity.js'
 import { eventClueMatcher, giftFollowUp, interpersonalConflict, otherRelative, plannedOnly, recipientFollowUp } from './event-clues.js'
 import { makeNamedTopicCheck } from './recall-topic-constraints.js'
+import { dropMarked, sealedSwitch } from './visibility.js'
 import { aliasTokensText, canonicalRecallText, directionConflict, explicitEvidenceAllows, familyAlias, knownTitledPeople, magnitude, makePassageVerifier, mentionedIn, namedPeople, stageConflict } from './verified-recall.js'
 
 // 小同义词表：只收「换个说法还是同一件事」的日常词，不做实体消歧。
@@ -361,7 +362,16 @@ function partsOf(row) {
 
 // An explicit follow-up can only refer to an event supported by the previous
 // topic. A new self-contained query keeps the usual ranking.
-export function topicFocus(rows, query, context, index) {
+// Input should come from the default view; ids of rows carrying a sealed mark are
+// never returned unless includeSealed is true.
+export function topicFocus(rows, query, context, index, { includeSealed } = {}) {
+  if (sealedSwitch(includeSealed)) return focusOf(rows, query, context, index)
+  // 打分之前先剔掉带封存标记的行（它们不该影响 BM25 和最高分门槛）；剔掉了就按剩下的行重建索引
+  const visible = dropMarked(rows)
+  return focusOf(visible, query, context, visible === rows ? index : undefined)
+}
+
+function focusOf(rows, query, context, index) {
   if (!context?.trim() || !/^\s*(?:[他她它](?!人|乡|国|处)|当时|后来|最后|那(?:天|回|时|封|盏|根|个|件|里)|换进去的)/u.test(query)) return null
   const corpusIndex = index ?? buildIndex(rows.map(r => Object.values(partsOf(r)).join(' ')))
   const scores = bm25Scores(corpusIndex, tokensOf(variantsOf(context).join(' ')))
@@ -453,7 +463,13 @@ function preferMoreClues(ranked, query) {
 
 const laterProposal = new RegExp(String.raw`[，,。！；;](?=[^，,。！？；;\n]*(?:明年|明天|下次|下个月|下周|打算|计划|到时候|[一二三四五六七八九十\d]+月(?:就|将|要)|${imaginedEvent.source}))`, 'u')
 
+// Input should come from the default view. Rows carrying a sealed mark (and pointers
+// to them) are dropped here as well, unless the caller passes includeSealed: true.
 export function hybridRank(options = {}) {
+  if (!sealedSwitch(options.includeSealed) && Array.isArray(options.rows)) {
+    const rows = dropMarked(options.rows)
+    if (rows !== options.rows) options = { ...options, rows }
+  }
   if (options.passageFallback && !options.verified && !options.onAudit && !options.context) {
     const calendar = calendarEventQuery(options.query)
     if (calendar && contentUnits(calendar.event).length >= 2) {
@@ -561,7 +577,7 @@ function rankHybridRows({ rows, query, context = '', limit = 3, minCover = HYBRI
   // “最后去了吗” has no destination of its own. Require the previous event
   // even on the direct path; a different record mentioning 去 cannot answer.
   const attendanceFocus = passageFallback && !verified && ctx && /^(?:最后|后来)去了吗[？?]?$/u.test(q.trim())
-    ? topicFocus(rows, q, ctx, index) : null
+    ? focusOf(rows, q, ctx, index) : null
   const scoreEvidence = passageFallback && !verified && ctx && minCover === HYBRID_MIN_COVER ? scoreFollowUp(q, ctx) : null
   const occurrence = (passageFallback || verified) ? occurrenceClues(q) : []
   const factualByRow = new Map()
@@ -709,7 +725,7 @@ function rankHybridRows({ rows, query, context = '', limit = 3, minCover = HYBRI
       for (const { i } of extra) pool.add(i)
     }
     const verify = checkPassages ? makePassageVerifier(topic ? [topic, readingStage(q)].filter(Boolean).join(' ') : gateText, { headKnown: known }) : null
-    const focus = checkPassages ? topicFocus(rows, q, ctx, index) : null
+    const focus = checkPassages ? focusOf(rows, q, ctx, index) : null
     const candidates = []
     if (checkPassages) ranked = []
     for (const i of pool) {

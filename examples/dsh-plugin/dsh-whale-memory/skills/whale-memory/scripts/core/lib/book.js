@@ -2,6 +2,7 @@
 // 按她起过名字的章节分组；没归进章节的按月份。每一条的「当时」是原样，「后来」按时间接在后面
 // 封存了的默认不收，只说收了几件、没收几件；asOf 导出"那时的她"写到那天为止的书
 import { loadAll } from './self-experience.js'
+import { wantsFullView } from './visibility.js'
 import * as chapterEvents from './chapter-events.js'
 import { parseAsOf, dayOf } from './as-of.js'
 
@@ -40,11 +41,14 @@ function entry(r) {
   return out
 }
 
-export function renderBook(dir, { asOf = null, includeSealed = false, title = '她的自传', now = new Date() } = {}) {
+// 默认视图（0.43 起）：现在封存着的不收（翻回那天也一样），也不说没收几件（件数本身就透露了存在）；
+// includeSealed: true + reason：全量视图（以前的行为：收进封存的正文并标出，翻回那天按当时的封存口径）
+export function renderBook(dir, { asOf = null, includeSealed, reason, title = '她的自传', now = new Date() } = {}) {
   const until = parseAsOf(asOf)
+  const full = wantsFullView({ includeSealed, reason })
   // 封存状态不确定时抛错，不返回空书：导出是显式动作，不能拿空文件覆盖上一次成功的书。
   // 自动展示（醒来块等）各自兜住错误、保持空白。
-  const rows = loadAll(dir, { asOf })
+  const rows = loadAll(dir, full ? { asOf, includeSealed: true, reason } : { asOf })
   // 翻回那天（asOf）的书：只按那天的封存状态过滤。那时还没封存、现在封存了的（sealed.afterAsOf）
   // 在那时是看得见的——照收进正文，只在那一条下面标「后来封存了」；
   // 也不说"现在封存了几件"（计数只说那一天封存着的件数），免得历史导出泄漏现在的封存状态。
@@ -70,10 +74,11 @@ export function renderBook(dir, { asOf = null, includeSealed = false, title = '�
       return next
     })
     : rows
-  const visible = bookRows.filter((r) => includeSealed || !sealedThen(r)).sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')))
+  const visible = bookRows.filter((r) => full || !sealedThen(r)).sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')))
   // 计的是"这本书里那个时刻"封存着的件数：现在的书就是现在的，翻回那天就是那天的；
   // 那时还没封存的不算进去（它已经照常收进书里了），所以 asOf 早于封存时这一句不出现。
-  const hidden = includeSealed ? 0 : bookRows.filter(sealedThen).length
+  // 默认视图里封存的已经在读的那一步挡掉了，这里数出来的总是 0；全量视图全收，也不计
+  const hidden = full ? 0 : bookRows.filter(sealedThen).length
   const chapters = chapterEvents.chapters(dir, { until })
 
   // 分节：章节会嵌套（"那个秋天"里有"拿到钥匙的那周"），每条放进它落入的最具体的那段——开始得最晚的那个；

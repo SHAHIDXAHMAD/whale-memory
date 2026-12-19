@@ -151,15 +151,15 @@ test('MCP：想通了醒来就不再提；封存后想起、翻读、书里都�
   assert.deepEqual((await c.call('memory_recall', { query: '下雨天 窗边 发呆', limit: 5, mode: 'loose' })).data.items.filter((x) => x.id === b.id), [])
   const list = (await c.call('memory_read', {})).data
   assert.ok(list.items.every((x) => x.id !== b.id))
-  assert.equal(list.sealedHidden, 1)
+  assert.equal('sealedHidden' in list, false, '默认不报封存了几条')
   assert.doesNotMatch((await c.call('memory_book', {})).data.markdown, /窗边发呆/)
   const named = (await c.call('memory_read', { id: b.id })).data
-  assert.ok(named.items[0].sealed, '点名的那一条照给，带封存标记')
+  assert.deepEqual(named.items, [], '0.43 起封存默认就挡：点名也不给')
   assert.equal((await c.call('memory_seal', { id: b.id, sealed: false })).data.ok, true)
   assert.ok((await c.call('memory_read', {})).data.items.some((x) => x.id === b.id))
 })
 
-test('MCP：翻回那天，那时还没封存的照给，sealedHidden 只数那天封存的', async (t) => {
+test('MCP：翻回那天也不给现在封存着的，也不报封存了几条', async (t) => {
   const data = tmp(t)
   const mem = path.join(data, 'plugin-data', 'biomimetic-memory')
   fs.mkdirSync(mem, { recursive: true })
@@ -172,13 +172,12 @@ test('MCP：翻回那天，那时还没封存的照给，sealedHidden 只数那�
 
   const now = (await c.call('memory_read', {})).data
   assert.deepEqual(now.items.filter((r) => r.id === 'exp_old'), [], '现在封存了：默认不列')
-  assert.equal(now.sealedHidden, 1)
+  assert.equal('sealedHidden' in now, false, '默认不报封存了几条')
 
+  // 0.43 起封存按现在算：翻回那天也不给现在封存着的，也不报件数
   const then = (await c.call('memory_read', { asOf: day })).data
-  const row = then.items.find((r) => r.id === 'exp_old')
-  assert.ok(row, '翻回那天它还没封存，照给')
-  assert.equal(row.sealed.afterAsOf, true, '标明是后来才封存的')
-  assert.equal(then.sealedHidden, undefined, 'sealedHidden 只计那一天封存的，不报现在的条数')
+  assert.equal(then.items.some((r) => r.id === 'exp_old'), false, '现在封存着，翻回那天也不给')
+  assert.equal('sealedHidden' in then, false)
 })
 
 test('MCP：联想、章节、回顾', async (t) => {

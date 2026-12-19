@@ -133,8 +133,8 @@ test('N3：file 后端 4 进程 × 200 次写——一条不丢、没有坏行�
   assert.equal(ids.length, 4 * ROUNDS, '每个进程都该写下 ' + ROUNDS + ' 条记录')
   for (const child of children) assert.deepEqual(child.failures, [], '子进程写入报错：' + child.tag)
 
-  // 一条不丢：loadAll 条数 = 期望
-  const rows = loadAll(dir)
+  // 一条不丢：loadAll 条数 = 期望（每条都封存过，所以走全量视图）
+  const rows = loadAll(dir, { includeSealed: true, reason: 'test:concurrent-integrity' })
   assert.equal(rows.length, 4 * ROUNDS, 'loadAll 条数不对：' + rows.length)
   // id 不重复
   assert.equal(new Set(rows.map((row) => row.id)).size, rows.length, 'id 有重复')

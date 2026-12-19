@@ -42,13 +42,13 @@ test('抽屉：留下的话 recall / 醒来块 / read / memory / recap / book �
   assert.match(left.id, /^unsaid_/)
 
   const surfaces = {
-    recall: JSON.stringify(exp.recall(dir, secret, { mode: 'loose', limit: 9, includeSealed: true })),
+    recall: JSON.stringify(exp.recall(dir, secret, { mode: 'loose', limit: 9, includeSealed: true, reason: 'test:drawer-isolation' })),
     read: JSON.stringify(exp.loadAll(dir)),
     view: exp.renderTwoPart(exp.currentView(dir, row.id)),
     waking: waking.buildWakingBlock(data, OWNER, { now: new Date(Date.now() + 86400000) }),
     memory: JSON.stringify(mem.recall(dir, secret, { includeDiary: true, mode: 'loose' })),
     recap: renderRecap(recap(dir, { days: 7 })),
-    book: renderBook(dir, { includeSealed: true })
+    book: renderBook(dir, { includeSealed: true, reason: 'test:drawer-isolation' })
   }
   for (const [name, text] of Object.entries(surfaces)) assert.ok(!text.includes(secret) && !text.includes('不想让他担心'), name + ' 不该看到抽屉')
 
@@ -164,7 +164,8 @@ test('恢复演练：备份 → 删掉原目录 → 恢复，then / 后记 / 想
   assert.equal(va.unfinishedState.choice, 'done')
   assert.equal(va.recalls, 1)
   assert.deepEqual(va.later.map((l) => l.feeling), [['释然']])
-  assert.ok(exp.currentView(memOf(data), b.id).sealed, '封存跟着回来')
+  assert.ok(exp.currentView(memOf(data), b.id, { includeSealed: true, reason: 'test:restore-check' }).sealed, '封存跟着回来')
+  assert.equal(exp.currentView(memOf(data), b.id), null, '默认视图照样挡着')
   assert.equal(exp.recall(memOf(data), '批评').length, 0)
   assert.equal(unsaid.listUnsaid(memOf(data), { chatKey: OWNER }).items.length, 1, '抽屉跟着回来')
 })
