@@ -19,7 +19,7 @@
 
 ### Changed — 英文 `memory_search` 的结尾说明改为只依据记录作答
 
-- 这些记录是唯一依据：问的事实、名字、数字或事件，记录里既没说、也推不出来，就说记录里没有，不要当成零或去猜；可以汇总、比较、计数、计算、组合记录里说的内容。中文不变。
+- 这些记录是唯一依据：问的事实、名字、数字或事件，记录里既没说、也推不出来，就说记录里没有，不要当成零或去猜；可以汇总、比较、计数、计算、组合记录里说的内容。英文 `memory_search` 的工具说明也同步更新。中文不变。
 - 英文原文：These records were found by wording and are listed by time. They are the only evidence: if the question asks for a fact, name, number, or event that the records neither state nor let you work out from what they state, say the records do not contain it rather than assuming zero or guessing. You may summarize, compare, count, calculate, and combine what the records state.
 - 这段说明计入 `maxChars`，比原来多约 310 个字符。同样的字数预算下，能放下的记录可能少一些。
 - 依据：英文 LongMemEval 开发集上按预注册选中；在没参与选择的 LoCoMo 第 5 类（208 题，问题把别人的事安到某人头上）上，deepseek-flash 作答的正确率从 82.2% 升到 93.5%，按题重抽样 95% 区间 [+7.9, +14.2] 个百分点；第 1–4 类（223 题）85.4% 不变，区间 [−2.2, +2.2]。
