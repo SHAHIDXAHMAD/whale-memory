@@ -17,13 +17,17 @@
 - 依据：英文 LongMemEval 开发集上，新默认比原默认（16000 字）多答对 18 题（共 252 题）；按题重抽样，95% 区间 [9, 26.5]。这是开发集上的数，还没在留出的题上确认。
 - 代价：英文默认交出的材料约翻倍，约 8000 token。中文不变，等中文端到端评测。
 
-### Changed
+### Changed — 英文 `memory_search` 的结尾说明改为只依据记录作答
 
-- The closing note in English `memory_search` results now makes clear that the records are the only evidence. If a fact cannot be found or inferred from the records, the reader should say the records do not contain it. Chinese results are unchanged.
+- 这些记录是唯一依据：问的事实、名字、数字或事件，记录里既没说、也推不出来，就说记录里没有，不要当成零或去猜；可以汇总、比较、计数、计算、组合记录里说的内容。中文不变。
+- 英文原文：These records were found by wording and are listed by time. They are the only evidence: if the question asks for a fact, name, number, or event that the records neither state nor let you work out from what they state, say the records do not contain it rather than assuming zero or guessing. You may summarize, compare, count, calculate, and combine what the records state.
+- 这段说明计入 `maxChars`，比原来多约 310 个字符。同样的字数预算下，能放下的记录可能少一些。
+- 依据：英文 LongMemEval 开发集上按预注册选中；在没参与选择的 LoCoMo 第 5 类（208 题，问题把别人的事安到某人头上）上，deepseek-flash 作答的正确率从 82.2% 升到 93.5%，按题重抽样 95% 区间 [+7.9, +14.2] 个百分点；第 1–4 类（223 题）85.4% 不变，区间 [−2.2, +2.2]。
 
-### Fixed
+### Fixed — MCP 的 `--lang zh-CN` 和 `WHALE_LANG=zh-CN` 现在用中文默认设置
 
-- The MCP server now recognizes language settings such as `zh-CN`, `zh_Hans`, and `en-US` in `--lang` and `WHALE_LANG`, regardless of case. Chinese settings now use the Chinese `memory_search` defaults, including the 16000-character budget.
+- 以前这两种写法会让 `memory_search` 用英文默认设置（top1whole、32000 字），现在跟 `zh` 一样用中文默认设置（v2、16000 字）。`en-US` 等同 `en`。
+- MCP 启动时依次取 `--lang`、`WHALE_LANG`、`LC_ALL`、`LANG`、系统语言里的第一个非空值。以 `zh` 开头按中文处理，以 `en` 开头按英文处理，不分大小写；其他值回落到英文。直接调用 MCP 工具处理函数时，配置里的 `lang` 缺失或无法识别则回落到中文。
 
 ## [0.43.1] - 2026-12-19
 
