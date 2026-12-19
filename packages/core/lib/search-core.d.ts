@@ -88,4 +88,5 @@ export function searchRows(rows: any[], query: string, options?: {
   maxChars?: number | null
   lang?: 'zh' | 'en'
   noteVariant?: 'A' | 'B'
+  packing?: 'v2' | 'top1whole'
 }): SearchRowsResult

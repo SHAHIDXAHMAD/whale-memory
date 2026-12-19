@@ -478,16 +478,17 @@ function makeWindow(keys, remaining, found = null) {
 function validateSearchArguments(rows, query, options) {
   if (!Array.isArray(rows) || typeof query !== 'string' || !query.trim() || codePoints(query) > 500 ||
     !options || typeof options !== 'object' || Array.isArray(options)) throw invalidArgument()
-  const { limit = 10, maxChars = 16000, lang = 'zh', noteVariant = 'B' } = options
+  const { limit = 10, maxChars = 16000, lang = 'zh', noteVariant = 'B', packing = 'v2' } = options
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 20) throw invalidArgument()
   if (maxChars !== null && (!Number.isSafeInteger(maxChars) || maxChars < 2000)) throw invalidArgument()
   if (lang !== 'zh' && lang !== 'en') throw invalidArgument()
   if (noteVariant !== 'A' && noteVariant !== 'B') throw invalidArgument()
-  return { limit, maxChars, lang, noteVariant }
+  if (packing !== 'v2' && packing !== 'top1whole') throw invalidArgument()
+  return { limit, maxChars, lang, noteVariant, packing }
 }
 
 export function searchRows(rows, query, options = {}) {
-  const { limit, maxChars, lang, noteVariant } = validateSearchArguments(rows, query, options)
+  const { limit, maxChars, lang, noteVariant, packing } = validateSearchArguments(rows, query, options)
   const rank = rankAll(rows, query)
   rank.coverOf = coverFor(rank.groups, query, rank.legacyQuery)
   if (!rank.ranking.length) return { status: 'none', text: EMPTY_RECALL_NOTE[lang], moreGroups: 0, items: [] }
@@ -551,18 +552,62 @@ export function searchRows(rows, query, options = {}) {
       selections.delete(candidate.index)
     }
     const deliveredCandidates = candidates.filter(candidate => selections.get(candidate.index)?.size)
+    const isSelected = (candidate, record) => selections.get(candidate.index)?.has(record.rowIndex) === true
+    // 第一轮结束时已经交出至少一个分片的问。第二轮只给它们配回复。
+    const firstPassQuestions = new Set()
+    for (const candidate of deliveredCandidates) {
+      for (const unit of units.get(candidate.index)) {
+        if (unit.kind === 'question' && unit.records.some(record => isSelected(candidate, record))) firstPassQuestions.add(unit)
+      }
+    }
     const blockedAnswers = new Set()
-    // 第二轮只补「已经至少交出一个分片的问」的直接回复。一个回复分片没整条交出，
+    // 第三轮对一个单位的处理：剩下的分片按顺序整条装，装不下就放弃这个单位剩下的部分。
+    // 问的分片没全交出就不装它的答；答装不下就停在这个问；无主回复、背景按单位单独装。
+    const packRest = (candidate, unit) => {
+      if (unit.kind === 'question') {
+        for (const record of unit.records) {
+          if (isSelected(candidate, record)) continue
+          if (!tryFull(candidate, record)) return
+        }
+        for (const answerTurn of unit.answers) for (const record of answerTurn) {
+          if (isSelected(candidate, record) || blockedAnswers.has(record.rowIndex)) continue
+          if (!tryFull(candidate, record)) return
+        }
+        return
+      }
+      for (const record of unit.records) {
+        if (isSelected(candidate, record)) continue
+        if (!tryFull(candidate, record)) return
+      }
+    }
+    if (packing === 'top1whole') {
+      // 头组轮：名次第一的组第一轮后有交付，就照第三轮的办法把它剩下的单位按文件序处理一遍。
+      const head = candidates[0]
+      if (selections.get(head.index)?.size) for (const unit of units.get(head.index)) packRest(head, unit)
+      // 用户轮：其余已交付的组按名次、组内按文件序，只补问和背景（都能打分），不碰答和无主回复。
+      for (const candidate of deliveredCandidates) {
+        if (candidate === head) continue
+        for (const unit of units.get(candidate.index)) {
+          if (unit.kind !== 'question' && unit.kind !== 'background') continue
+          for (const record of unit.records) {
+            if (isSelected(candidate, record)) continue
+            if (!tryFull(candidate, record)) break
+          }
+        }
+      }
+    }
+    // 第二轮只补第一轮已经交出分片的问的直接回复。一个回复分片没整条交出，
     // 无论节选是否成功，本问后面的回复分片都封存到省略集合，第三轮不再补。
     for (const candidate of deliveredCandidates) {
       for (const unit of units.get(candidate.index)) {
-        if (unit.kind !== 'question' || !unit.records.some(record => selections.get(candidate.index)?.has(record.rowIndex))) continue
+        if (!firstPassQuestions.has(unit)) continue
         let stopped = false
         for (const answerTurn of unit.answers) for (const record of answerTurn) {
           if (stopped) {
             blockedAnswers.add(record.rowIndex)
             continue
           }
+          if (isSelected(candidate, record)) continue
           if (tryFull(candidate, record)) continue
           stopped = true
           blockedAnswers.add(record.rowIndex)
@@ -571,37 +616,9 @@ export function searchRows(rows, query, options = {}) {
         }
       }
     }
-    // 第三轮按文件序处理剩余单位。问的分片没全交出就不装它的答；无主回复按轮单独装。
+    // 第三轮按名次、组内按文件序处理剩余单位。
     for (const candidate of deliveredCandidates) {
-      for (const unit of units.get(candidate.index)) {
-        if (unit.kind === 'question') {
-          let questionComplete = true
-          for (const record of unit.records) {
-            if (selections.get(candidate.index)?.has(record.rowIndex)) continue
-            if (!tryFull(candidate, record)) {
-              questionComplete = false
-              break
-            }
-          }
-          if (!questionComplete) continue
-          let stopped = false
-          for (const answerTurn of unit.answers) {
-            if (stopped) break
-            for (const record of answerTurn) {
-              if (selections.get(candidate.index)?.has(record.rowIndex) || blockedAnswers.has(record.rowIndex)) continue
-              if (!tryFull(candidate, record)) {
-                stopped = true
-                break
-              }
-            }
-          }
-        } else {
-          for (const record of unit.records) {
-            if (selections.get(candidate.index)?.has(record.rowIndex)) continue
-            if (!tryFull(candidate, record)) break
-          }
-        }
-      }
+      for (const unit of units.get(candidate.index)) packRest(candidate, unit)
     }
   }
   const result = delivered(rank, candidates, selections)
