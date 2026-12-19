@@ -849,10 +849,28 @@ test('LongMemEval 报告：S 集和 oracle 分别生成复现命令，空返回�
     delete partial.rankers.search[missing]
     const rendered = renderLongmemevalReport(partial, report, oracle)
     assert.deepEqual(rendered.match(/--rankers \S+/g), ['--rankers search', '--rankers hybrid,bm25'])
+    assert.match(rendered, /S 集.*使用 `search`。/)
+    assert.match(rendered, /oracle.*使用 `hybrid`、`bm25`。/)
+    assert.doesNotMatch(rendered, /四种排序/)
     for (const [name, key] of [['empty', 'emptyReturn'], ['first-wrong', 'firstWrong']]) {
       const block = rendered.split(`<!-- generated:${name} -->`)[1].split(`<!-- /generated:${name} -->`)[0]
       assert.equal(block.includes('| `search` |'), key !== missing, `缺 ${missing} 时检查 ${name} 表`)
     }
     assert.equal(renderLongmemevalReport(partial, rendered, oracle), rendered)
   }
+})
+
+test('LongMemEval 报告：分组、抽样和截取范围跟随各自的结果', () => {
+  const report = fs.readFileSync(path.join(root, 'docs/reports/longmemeval-zh.md'), 'utf8')
+  const result = JSON.parse(fs.readFileSync(path.join(root, 'docs/reports/longmemeval-s-results.json'), 'utf8'))
+  const oracle = JSON.parse(fs.readFileSync(path.join(root, 'docs/reports/longmemeval-oracle-results.json'), 'utf8'))
+  Object.assign(result.config, { split: 'dev', sample: 12, seed: 'seed a' })
+  result.questions.selected = 12
+  oracle.config.limit = 5
+  oracle.questions.selected = 5
+  const rendered = renderLongmemevalReport(result, report, oracle)
+  assert.match(rendered, /S 集的 `dev` 分组（抽样 12 题，实际选中 12 题）/)
+  assert.match(rendered, /oracle（取前 5 题，实际选中 5 题）/)
+  assert.match(rendered, /--split dev .*\r?\n +--sample 12 --seed 'seed a'/)
+  assert.match(rendered, /--limit 5 /)
 })

@@ -2,7 +2,11 @@
 
 ## 结论与范围
 
-主结果是四份冻结留出集 H1–H4。下表是四集合计：召回指标按各数据集正例数加权，拒答和错误率直接合并原始计数，不是四个百分比的简单平均。数值是 0 到 1 的比例；每格都带分母。`memory-dataset-v3-600.json` 被原项目调参看过，只作偏乐观的附表；`hard-multi-direction-30.json` 只作多方向难例附表。
+<!-- generated:overview -->
+本次评测使用 6 份数据，排序为 `bm25`、`literal`、`hybrid`。主表汇总 4 份冻结留出集（`memory-dataset-holdout-h1.json`、`memory-dataset-holdout-h2.json`、`memory-dataset-holdout-h3.json`、`memory-dataset-holdout-h4.json`）。召回指标按各数据集正例数加权，拒答和错误率直接合并原始计数。留出集以外的数据只在分数据集的表中列出。
+<!-- /generated:overview -->
+
+表中比例取值为 0 到 1，每格都带分母。
 
 <!-- generated:holdout-main -->
 | 排序 | recall_any@1 | recall_any@3 | recall_any@5 | recall_any@10 | recall_all@5 | ndcg_any@5 | 正例空返回率 | 首位错率 | 正确拒答率 | 误召回率 |
@@ -12,9 +16,9 @@
 | `hybrid` | 0.2773 (n=220) | 0.2818 (n=220) | 0.2818 (n=220) | 0.2818 (n=220) | 0.2364 (n=220) | 0.2575 (n=220) | 144/220 = 0.6545 | 15/76 = 0.1974 | 76/80 = 0.9500 | 4/80 = 0.0500 |
 <!-- /generated:holdout-main -->
 
-这些数只量事实召回，不量最终作答。`bm25` 对全部事实给出完整排序，没有空返回门禁，所以事实库非空时负例必然误召回；`literal` 和 `hybrid` 可以正确空返回，三种数不能当成完全相同的系统能力直接比较。
+这些数只量事实召回，不量最终作答。`bm25` 对全部事实给出完整排序，没有空返回门禁，所以事实库非空时负例必然误召回；`literal` 和 `hybrid` 可以正确空返回，比较不同排序时要考虑这一差异。
 
-完整机器可读结果在 [pa-mem-bench-results.json](pa-mem-bench-results.json)。没有根据这些留出集失败用例修改 core，也没有调参。
+完整机器可读结果在 [pa-mem-bench-results.json](pa-mem-bench-results.json)。正式全集评测未根据留出集失败用例修改 core 或调参。
 
 ## 每份数据总表
 
@@ -56,9 +60,9 @@
 | `hard-multi-direction-30.json` | 多方向难例附表 | 70 | 10 | 30 | 30 | 16 | 14 | 0 | 0 |
 <!-- /generated:scope -->
 
-H1 的 8 个 `digest_correction` 和 v3 的 15 个同类题要求先修改摘要、写回，再问后续问题；它们没有 `query` / `expectedFactIds`。v3 的 20 个 `boundary_and_security` 则是 Dreaming、跨会话写回、提示注入或净化协议，也没有这两个检索字段。本轮只接预置事实库的召回，没有实现这些写入/agent 协议，所以这些题是**未做**，不是 0 分，更没有当成“期望为空”的查询。工单希望这类题照常计分，但原始字段不足以定义本报告的检索指标；这里如实保留总数并单列，未悄悄剔除。
+`digest_correction` 要求先修改摘要、写回，再问后续问题。`boundary_and_security` 涉及 Dreaming、跨会话写回、提示注入或净化协议。缺少 `query` 或 `expectedFactIds` 的此类题只计入总数，按类别单列为**未做**。
 
-`staging_same_day` 的 20 题有 query，但金标是 `expectedStagingTexts` / `mustNotHitStaging`，不是事实 id。为照常计分，每题另建一个隔离临时库，写入全部 seedFacts 和该题 stagingNotes；便签获得只在本题使用、带独立命名空间的合成 id，并检查与事实 id 的碰撞。正例按原评测的 `includes` 文本规则逐项定位唯一便签，多个文本可分布在不同便签；找不到或一个文本匹配多张便签都会明确报错。后 8 个同会话负例期望空返回。每题结束就删库，不把便签带给下一题。合成 id 不写进结果 JSON，便签没有历史时间，state 中两个时间为 null。这量的是“把便签当普通经历写入后”的召回；本库没有当日便签和同会话去重专路，这是已知功能差距，也是每题独立临时库例外于普通数据集单库的原因。
+`staging_same_day` 题有 query，但金标是 `expectedStagingTexts` / `mustNotHitStaging`，不是事实 id。为照常计分，每题另建一个隔离临时库，写入全部 seedFacts 和该题 stagingNotes；便签获得只在本题使用、带独立命名空间的合成 id，并检查与事实 id 的碰撞。正例按原评测的 `includes` 文本规则逐项定位唯一便签，多个文本可分布在不同便签；找不到或一个文本匹配多张便签都会明确报错。同会话负例期望空返回。每题结束就删库，不把便签带给下一题。合成 id 不写进结果 JSON，便签没有历史时间，state 中两个时间为 null。这量的是“把便签当普通经历写入后”的召回；本库没有当日便签和同会话去重专路，这是已知功能差距，也是每题独立临时库例外于普通数据集单库的原因。
 
 普通 `update_and_correction` 检索题保留数据原始 `expectedFactIds`，不把金标概括改写成当前事实。`historical_recall` 要找的是已失效的旧事实；当前状态查询按原始金标找当前有效事实；`digest_correction` 是先写回纠偏再问后续问题的协议题，本轮未做。`mustNotRecall` 等额外约束没有算进本轮指标，本轮只按原始期望事实计算召回。本库不按 `validAt` / `invalidAt` 过滤，失效事实同样可被召回。更新类题总数按 `mode` 如下；`unspecified` 表示原数据没有标 mode。
 
@@ -91,7 +95,7 @@ H1 的 8 个 `digest_correction` 和 v3 的 15 个同类题要求先修改摘要
 
 ## 数据来源与版本
 
-数据只从工作区的 pa-mem-bench 参考副本读取，没有复制进 whale-memory，也不随仓库分发。下表来自结果 JSON，只记录文件名，不记录本机绝对路径。
+正式全集从工作区的 pa-mem-bench 参考副本读取，不随仓库分发。下表来自结果 JSON，只记录文件名，不记录本机绝对路径。
 
 <!-- generated:data -->
 | 数据集 | 字节数 | SHA-256 | 外部事实库 |
@@ -104,11 +108,11 @@ H1 的 8 个 `digest_correction` 和 v3 的 15 个同类题要求先修改摘要
 | `hard-multi-direction-30.json` | 8917 | `0a09042eef7e63ff70f185ad0170f902bcb2b526448d14d2c6366f05f1c93fe7` | `memory-dataset-v2-100.json`；引用 `eval/memory-dataset-v2-100.json`；解析=same-directory-fallback；SHA-256=`27bd7a627b6ccb1e6ca09da22474a8b91ba069e9d4cf9cb262c5d61940418e89` |
 <!-- /generated:data -->
 
-pa-mem-bench 使用 MIT 许可，声明见根目录 `THIRD_PARTY_NOTICES.md`。hard 文件的 `seedFactsRef` 是 `eval/memory-dataset-v2-100.json`，参考快照没有 `eval/` 目录；工具先试原相对路径，再只试同目录同名文件。本次实际采用的解析方式和事实库哈希见上表，没有改写参考数据。
+pa-mem-bench 使用 MIT 许可，声明见根目录 `THIRD_PARTY_NOTICES.md`。数据集若以 `seedFactsRef` 引用外部事实库，工具先试原相对路径，再试同目录同名文件。实际解析方式和事实库哈希见上表。
 
 ## 数据准备
 
-克隆 `Tobi1chi/pa-mem-bench`，把它的 `datasets/` 路径通过重复 `--data` 传给工具。下面假设克隆在 whale-memory 仓库同级的 `../pa-mem-bench/`；在当前工作区实测时对应路径是 `../ref/pa-mem-bench/`。不要把数据复制进本仓库。
+下面的命令将 `Tobi1chi/pa-mem-bench` 克隆到仓库同级目录，从 `../pa-mem-bench/datasets/` 读取输入文件。使用自备数据时，请按实际位置调整 `--data` 路径。不要把数据复制进本仓库。
 
 <!-- generated:reproduce -->
 ```sh
@@ -131,13 +135,15 @@ node tools/render-pa-mem-bench-report.mjs --check
 
 ## 建库与排序口径
 
+以下介绍工具支持的排序，本次使用的排序见开头。
+
 - 每份数据一个独立临时库，一次只处理一份。每条 `seedFact` 用公开 `addExperience` 写成一条经历，正文就是 `text`，经历 id 映射回事实 id；重复事实 id、重复经历 id、未知期望 id 都直接报错。
 - `validAt` 和 `invalidAt` 原样放进公开 `state`，因为写入口不接受历史时间。`invalidAt` 非空也照常写入。
 - 每份数据从 `2026-01-01T00:00:00.000Z` 开始，每条经历递增 1 ms；写完立即恢复原 `Date`。同分顺序稳定，后写入的同分经历优先，因此结果受事实输入顺序影响。
 - `bm25` 用 core 的 `buildIndex`、`bm25Scores`、`tokensOf`、`variantsOf`，对当前库全部事实排序；同分和零分按事实输入顺序。
 - `literal` 调公开 `recall` 但不传 `ranker`；`hybrid` 只传 `ranker: 'hybrid'`。两者 `limit` 都是事实数，没返回的事实等价于未召回。两条路都不调模型。
 - k 为 1、3、5、10，三项召回指标复用 LongMemEval 指标实现。正例另报空返回率；首位错只在正例且返回非空时计数。负例空返回算正确拒答，非空算误召回，两者分母相同。
-- `fusion` 是工单可选项，本轮未做。
+- `search` 按 `searchMemory` 的规则取行、筛行和投影，每条事实自成一组。评测使用按预算装填前的正分组名次。当日便签题与 `bm25` 使用相同的便签语料。
 
 ## 正例：按 category
 
@@ -371,7 +377,7 @@ RSS 是用例间采样峰值，不是逐指令峰值；`--max-old-space-size=153
 Node v24.21.0；平台 win32。数据集耗时包含各自读取、建库和清理；整次运行耗时还包含参数处理。
 <!-- /generated:runtime -->
 
-## 其它数据为什么没评
+## 其它数据为什么没评（仅适用于正式全集）
 
 - `memory-dataset-v1.json`、`memory-dataset-v2-100.json` 是开发集；工单指定主集和附表，未另跑。hard 只读取 v2 的事实库，不把 v2 的 100 题混入 hard 结果。
 - `memory-dataset-scenarios-s1/s2.json` 是多会话写入链路，cases 没有通用的 category、query、expectedFactIds，不能直接当预置库检索题。
@@ -382,6 +388,6 @@ Node v24.21.0；平台 win32。数据集耗时包含各自读取、建库和清�
 
 - 只量预置事实库召回，不做最终作答、写回纠偏、Dreaming、安全净化或 agent 工具调用评测。
 - 有效期只保存、不执行，更新题分数包含这一接入差距；当日便签也没有专门实现。
-- H1–H4 原项目说明公开后只能视为验证集；这里沿用“冻结留出集”名称，不声称是仍未公开的盲测。
-- v3 被调参看过，附表分数偏乐观；hard 只有 30 题，小样本不外推。
+- 原项目的冻结留出集公开后只能视为验证集。
+- 以下附表说明仅适用于正式全集。原项目调参时看过 v3，分数偏乐观。hard 只有 30 题，小样本不外推。
 - 单次实测不做统计显著性声明。不同 category 的 n 差异很大。

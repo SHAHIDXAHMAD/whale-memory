@@ -2,7 +2,12 @@
 
 ## 结论与范围
 
-本版在 LongMemEval S 版（2025-09 cleaned）和 oracle 上分别完整跑了四种排序，没有抽样，也没有调模型。主指标如下。数值是 0 到 1 的比例，不是百分比；括号内是该格的题目数。上一版使用真实写入时钟的结果已被本版取代，不再保留旧表。
+<!-- generated:overview -->
+- S 集（全部题目，实际选中 500 题）使用 `bm25`、`fusion`、`literal`、`hybrid`。
+- oracle（全部题目，实际选中 500 题）使用 `bm25`、`fusion`、`literal`、`hybrid`。
+<!-- /generated:overview -->
+
+下表是 S 集的会话召回指标。数值是 0 到 1 的比例，括号内是该格的题目数。评测不调用模型。
 
 <!-- generated:main -->
 | 排序 | recall_all@5 | ndcg_any@5 | recall_all@10 | ndcg_any@10 |
@@ -33,7 +38,7 @@
 
 ## 数据来源与版本
 
-数据只从工作目录的 `data/` 读取，没有复制进仓库，也不随仓库分发。JSONL 逐行流式读取，没有整读大 JSON。下表的文件名、字节数和哈希来自两次最终结果 JSON。
+正式全集从工作目录的 `data/` 读取，不随仓库分发。JSONL 逐行流式读取，没有整读大 JSON。下表的文件名、字节数和哈希来自两份结果 JSON。
 
 <!-- generated:data -->
 | 文件 | 说明 | 字节数 | SHA-256 |
@@ -45,6 +50,8 @@
 参考实现是工作区 `ref/longmemeval/` 中的官方 `run_retrieval.py`、`eval_utils.py`、`print_retrieval_metrics.py`。指标公式来自 MIT 许可的 LongMemEval，声明见根目录 `THIRD_PARTY_NOTICES.md`。
 
 ## 数据准备
+
+以下准备命令仅适用于正式全集。使用自备 JSONL 时，请按复现命令中的文件名放置数据。
 
 从 Hugging Face 的 `xiaowu0162/longmemeval-cleaned` 下载官方 cleaned 数据，数据集许可证为 MIT。官方文件是顶层大 JSON 数组；先用 `tools/longmemeval-to-jsonl.mjs` 流式转换成一行一题的 JSONL。工具会转义 U+2028、U+2029，避免 Node 按行读取时把一题切断。以下命令都在仓库根目录执行，输入和输出放在仓库同级的 `data/` 目录。
 
@@ -70,7 +77,9 @@ node tools/longmemeval-to-jsonl.mjs ../data/longmemeval_oracle.json ../data/orac
 - `--split dev|holdout|all` 按 `sha256(question_id)` 首位分组，`0–7` 为 dev，`8–f` 为 holdout。
 - DCG 第 1 位不折扣，第 i 位除以 `log2(i)`。理想 DCG 由全语料相关度降序得到；理想 DCG 为 0 时 NDCG 为 0。实现逐项对应官方 `evaluate_retrieval`。
 
-## 四种排序怎么跑
+## 排序方法
+
+以下介绍工具支持的排序。S 集和 oracle 各自使用的排序见开头。
 
 ### `bm25`
 
@@ -89,6 +98,10 @@ BM25 通道与 `context-vectors.js` 的 `corpusEmbedder` 通道分别排序，�
 `addExperience` 不接受顶层历史 `at`/`day`，所以 `haystack_dates` 原样写入公开字段 `state.at`；没有伪造核心行的历史日期。另设 `source: 'longmemeval'`。评测进程只在同步写临时库时替换时钟：每题从 `2026-01-01T00:00:00.000Z` 开始，每条经历递增 1 ms，随后立即恢复。这样经历 ID 的时间前缀不同，同分排序确定。对用写入时间决胜的同分候选，后写入的经历优先；递增时钟消除了真实写入时可能出现的毫秒级并列，因此同分结果受 haystack 输入顺序影响。建立 ID 到会话的映射前还检查重复，发现重复立即报错。`haystack_dates` 不参与排序。
 
 召回时，`literal` 完全不传 `ranker`；`hybrid` 只传 `ranker: 'hybrid'`。两者 `limit` 都设成该题写入的经历数，以便覆盖 k=50。返回经历按原顺序映射回会话 id，同会话多段命中只保留第一次；没返回的会话排在有效返回之后，等价于未召回。两条路都不调模型。
+
+### `search`
+
+每题另建一份启用 `isoDates` 和 `episode` 的库，每个会话一组。取行、筛行和投影与 `searchMemory` 一致。按预算装填前的组名次评测，只保留正分组，再按会话序号映射回原会话。
 
 ## 分题型结果
 
@@ -184,7 +197,7 @@ BM25 通道与 `context-vectors.js` 的 `corpusEmbedder` 通道分别排序，�
 ## 耗时、内存与通路检查
 
 <!-- generated:run-source -->
-S 集为单次运行结果，结果 JSON 没有 `aggregation` 字段。oracle 一次跑完。所有命令均使用 `--max-old-space-size=1536`。总耗时包含数据哈希、JSONL 读取、临时库写入与删除以及召回。RSS 是题间采样峰值，不是逐指令峰值。
+S 集为单次运行结果，结果 JSON 没有 `aggregation` 字段。oracle 一次跑完。下方复现命令使用 `--max-old-space-size=1536`。总耗时包含数据哈希、JSONL 读取、临时库写入与删除以及召回。RSS 是题间采样峰值，不是逐指令峰值。
 <!-- /generated:run-source -->
 
 <!-- generated:runtime -->

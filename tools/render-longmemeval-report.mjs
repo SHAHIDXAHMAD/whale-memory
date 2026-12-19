@@ -3,6 +3,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { codeList, shellArg } from './lib/report-format.mjs'
 
 const MAIN = ['recall_all@5', 'ndcg_any@5', 'recall_all@10', 'ndcg_any@10']
 const fixed = (value, digits = 4) => value === null || value === undefined ? 'N/A' : value.toFixed(digits)
@@ -151,24 +152,38 @@ function runSource(s, oracle) {
     ? 'S 集为分组合并结果：由互斥的 dev、holdout 两次运行合并覆盖全部题目。结果 JSON 的 `aggregation` 字段记录来源：计数相加，指标按各桶 n 加权，总耗时相加，RSS 取两次峰值的最大值。'
     : 'S 集为单次运行结果，结果 JSON 没有 `aggregation` 字段。'
   const oracleText = oracle.aggregation
-    ? 'oracle 也是分组合并结果，来源和合并规则见其结果 JSON 的 `aggregation` 字段。'
+    ? 'oracle 为分组合并结果，来源和合并规则见其结果 JSON 的 `aggregation` 字段。'
     : 'oracle 一次跑完。'
-  return `${sText}${oracleText}所有命令均使用 \`--max-old-space-size=1536\`。总耗时包含数据哈希、JSONL 读取、临时库写入与删除以及召回。RSS 是题间采样峰值，不是逐指令峰值。`
+  return `${sText}${oracleText}下方复现命令使用 \`--max-old-space-size=1536\`。总耗时包含数据哈希、JSONL 读取、临时库写入与删除以及召回。RSS 是题间采样峰值，不是逐指令峰值。`
+}
+
+function describeRun(name, result) {
+  const { split, limit, sample } = result.config
+  const group = split && split !== 'all' ? `的 \`${split}\` 分组` : ''
+  const selection = sample != null ? `抽样 ${sample} 题` : limit != null ? `取前 ${limit} 题` : '全部题目'
+  return `- ${name}${group}（${selection}，实际选中 ${result.questions.selected} 题）使用 ${codeList(rankersOf(result))}。`
 }
 
 function reproduceBlock(result, oracleResult) {
   const cont = ' ' + String.fromCharCode(92)
+  function command(run, name) {
+    const { split, limit, sample, seed } = run.config
+    const args = [
+      'node --max-old-space-size=1536 tools/eval-longmemeval.mjs',
+      '  --data ' + shellArg('../data/' + run.data.path),
+      '  --rankers ' + shellArg(rankersOf(run).join(','))
+    ]
+    if (split && split !== 'all') args.push('  --split ' + shellArg(split))
+    if (limit != null) args.push('  --limit ' + shellArg(limit))
+    if (sample != null) args.push('  --sample ' + shellArg(sample) + ' --seed ' + shellArg(seed))
+    args.push(`  --out docs/reports/longmemeval-${name}-results.json`)
+    return args.join(cont + '\n')
+  }
   return [
     '```sh',
-    'node --max-old-space-size=1536 tools/eval-longmemeval.mjs' + cont,
-    '  --data ../data/s.jsonl' + cont,
-    `  --rankers ${rankersOf(result).join(',')}` + cont,
-    '  --out docs/reports/longmemeval-s-results.json',
+    command(result, 's'),
     '',
-    'node --max-old-space-size=1536 tools/eval-longmemeval.mjs' + cont,
-    '  --data ../data/oracle.jsonl' + cont,
-    `  --rankers ${rankersOf(oracleResult).join(',')}` + cont,
-    '  --out docs/reports/longmemeval-oracle-results.json',
+    command(oracleResult, 'oracle'),
     '',
     'node tools/render-longmemeval-report.mjs',
     'node tools/render-longmemeval-report.mjs --check',
@@ -180,6 +195,7 @@ export function renderLongmemevalReport(result, markdown, oracleResult) {
   if (!oracleResult) throw new Error('渲染报告必须同时提供 S 集和 oracle 结果 JSON')
   let out = markdown
   for (const [name, table] of [
+    ['overview', [describeRun('S 集', result), describeRun('oracle', oracleResult)].join('\n')],
     ['main', mainTable(result)], ['scope', scopeTable(result, oracleResult)],
     ['data', dataTable(result, oracleResult)], ['by-type', byTypeTable(result)],
     ['empty', emptyTable(result)], ['first-wrong', firstWrongTable(result)],

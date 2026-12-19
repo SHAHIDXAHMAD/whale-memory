@@ -529,5 +529,22 @@ test('pa-mem-bench search 命令行与报告：search 跟 literal/hybrid 共用�
   result.datasets[0].rankers = { search: m }
   const onlySearch = renderPaMemBenchReport(result, rendered)
   assert.deepEqual(onlySearch.match(/--rankers \S+/g), ['--rankers search'])
+  assert.match(onlySearch, /本次评测使用 1 份数据，排序为 `search`。主表汇总 1 份冻结留出集（`memory-dataset-holdout-h1.json`）/)
+  assert.deepEqual(onlySearch.match(/--data \.\.\/\S+/g), ['--data ../pa-mem-bench/datasets/memory-dataset-holdout-h1.json'])
+  assert.doesNotMatch(onlySearch, /四份冻结留出集|四集合计|三种数|holdout-h[234]\.json/)
   assert.equal(renderPaMemBenchReport(result, onlySearch), onlySearch)
+})
+
+test('pa-mem-bench 报告：仅附表时不汇总留出集，复现命令按输入顺序列文件', () => {
+  const result = JSON.parse(fs.readFileSync(path.join(root, 'docs/reports/pa-mem-bench-results.json'), 'utf8'))
+  const template = fs.readFileSync(path.join(root, 'docs/reports/pa-mem-bench-zh.md'), 'utf8')
+  result.datasets = result.datasets.filter(dataset => dataset.role !== 'holdout').reverse()
+  const rendered = renderPaMemBenchReport(result, template)
+  assert.match(rendered, /本次评测使用 2 份数据/)
+  assert.match(rendered, /没有冻结留出集/)
+  assert.doesNotMatch(rendered, /主表汇总|holdout-h/)
+  assert.deepEqual(rendered.match(/--data \.\.\/\S+/g), [
+    '--data ../pa-mem-bench/datasets/hard-multi-direction-30.json',
+    '--data ../pa-mem-bench/datasets/memory-dataset-v3-600.json'
+  ])
 })
