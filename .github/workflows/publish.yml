@@ -43,12 +43,14 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
           registry-url: 'https://registry.npmjs.org'
+          # 发布作业不用依赖缓存：被投毒的缓存可能拿到 OIDC 令牌（setup-node 官方 OIDC 示例也这样关）
+          package-manager-cache: false
 
       # 发布前先过硬闸：语法、测试、封存外露 / then 不可变、类型声明；不过就不发
       - name: 发布前自检（测试 / check）
