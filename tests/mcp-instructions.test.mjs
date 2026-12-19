@@ -15,6 +15,18 @@ test('initialize 返回 instructions，且包含前提纠正规则', () => {
   assert.ok(text.includes('没有记录'))
 })
 
+test('instructions 的条数对得上，第 4 条说的是对方（用户），不是她', () => {
+  const handle = createServer(cfg)
+  const text = handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } }).result.instructions
+  const rules = text.split('\n').filter((line) => /^\d+\. /.test(line))
+  assert.equal(rules.length, 4)
+  assert.ok(text.includes('Four rules:') && text.includes('四条规矩'))
+  const fourth = rules[3]
+  assert.ok(fourth.includes('let them correct it'))
+  assert.ok(!/let her correct/.test(fourth))
+  assert.ok(fourth.includes('让对方自己纠正') && fourth.includes('顺着对方的前提'))
+})
+
 test('tools/list 里 recall 的描述写明空结果不代表同意', () => {
   const handle = createServer(cfg)
   const res = handle({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} })
