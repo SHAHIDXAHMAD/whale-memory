@@ -342,6 +342,17 @@ function recordFields(record, selection) {
   return [{ ...selection.field }]
 }
 
+function outputRecordOf(record, selection) {
+  const outputRecord = {
+    id: record.projected.meta.id,
+    when: record.projected.meta.when,
+    ...(selection.type !== 'full' ? { truncated: true } : {}),
+    fields: recordFields(record, selection)
+  }
+  Object.defineProperty(outputRecord, 'speaker', { value: record.projected.meta.speaker })
+  return outputRecord
+}
+
 function delivered(rank, candidates, selections) {
   const items = []
   let moreGroups = 0
@@ -365,14 +376,7 @@ function delivered(rank, candidates, selections) {
         continue
       }
       if (selection.type !== 'full') allFull = false
-      const outputRecord = {
-        id: record.projected.meta.id,
-        when: record.projected.meta.when,
-        ...(selection.type !== 'full' ? { truncated: true } : {}),
-        fields: recordFields(record, selection)
-      }
-      Object.defineProperty(outputRecord, 'speaker', { value: record.projected.meta.speaker })
-      outputRecords.push(outputRecord)
+      outputRecords.push(outputRecordOf(record, selection))
     }
     items.push({
       rank: candidate.rank,
@@ -399,36 +403,111 @@ function delivered(rank, candidates, selections) {
   return { items, moreGroups, complete, allFull }
 }
 
+// 渲染拆成下面几段。render 拼整段文字，createBudget 只数字数；两边用同一套函数，排版只有一份。
+function groupHeader(group, rankNumber, lang) {
+  const from = displayTime(group.fromWhen, lang)
+  const to = displayTime(group.toWhen, lang)
+  const interval = from === to ? from : `${from} ${lang === 'en' ? 'to' : '至'} ${to}`
+  return lang === 'en' ? `[Rank ${rankNumber} | ${interval}]` : `【第 ${rankNumber} 相关｜${interval}】`
+}
+
+function recordText(record, lang) {
+  const when = displayTime(parseTime(record.when), lang)
+  const lines = [lang === 'en' ? `- ${when} (${record.id})` : `- ${when}（${record.id}）`]
+  for (const field of record.fields) {
+    const label = labelFor(field, lang, record.speaker) + (record.truncated ? (lang === 'en' ? ' (excerpt)' : '（节选）') : '')
+    lines.push(lang === 'en' ? `  ${label}: ${field.text}` : `  ${label}：${field.text}`)
+  }
+  return lines.join('\n')
+}
+
+const omittedLine = (count, lang) => lang === 'en'
+  ? `(This group has ${count} more records not shown.)`
+  : `（这组还有 ${count} 条没放下）`
+
+const moreGroupsLine = (count, lang) => lang === 'en'
+  ? `(${count} more related groups not shown.)`
+  : `（另有 ${count} 组相关但没放下）`
+
 function render(rank, candidates, selections, lang, noteVariant) {
   const result = delivered(rank, candidates, selections)
   const blocks = [OPENING[lang]]
   if (!result.items.length) blocks.push(NONE_FIT[lang])
   else {
     for (const item of result.items) {
-      const group = rank.groups[item.groupIndex]
-      const from = displayTime(group.fromWhen, lang)
-      const to = displayTime(group.toWhen, lang)
-      const interval = from === to ? from : `${from} ${lang === 'en' ? 'to' : '至'} ${to}`
-      const lines = [lang === 'en' ? `[Rank ${item.rank} | ${interval}]` : `【第 ${item.rank} 相关｜${interval}】`]
-      for (const record of item.records) {
-        const when = displayTime(parseTime(record.when), lang)
-        lines.push(lang === 'en' ? `- ${when} (${record.id})` : `- ${when}（${record.id}）`)
-        for (const field of record.fields) {
-          const label = labelFor(field, lang, record.speaker) + (record.truncated ? (lang === 'en' ? ' (excerpt)' : '（节选）') : '')
-          lines.push(lang === 'en' ? `  ${label}: ${field.text}` : `  ${label}：${field.text}`)
-        }
-      }
-      if (item.omitted.length) lines.push(lang === 'en'
-        ? `(This group has ${item.omitted.length} more records not shown.)`
-        : `（这组还有 ${item.omitted.length} 条没放下）`)
+      const lines = [groupHeader(rank.groups[item.groupIndex], item.rank, lang)]
+      for (const record of item.records) lines.push(recordText(record, lang))
+      if (item.omitted.length) lines.push(omittedLine(item.omitted.length, lang))
       blocks.push(lines.join('\n'))
     }
-    if (result.moreGroups) blocks.push(lang === 'en'
-      ? `(${result.moreGroups} more related groups not shown.)`
-      : `（另有 ${result.moreGroups} 组相关但没放下）`)
+    if (result.moreGroups) blocks.push(moreGroupsLine(result.moreGroups, lang))
   }
   blocks.push(NOTES[lang][noteVariant])
   return blocks.join('\n\n')
+}
+
+// 装填时的字数账。以前每试放一条就整段 render 再数一遍，大库上是平方级（20 组 × 400 条、64000 字要四秒）。
+// 这里每组记「已选记录各自的字数 + 一个换行」之和，试放、撤下只改一组；算总长只走一遍候选组（最多 20 个）。
+// 算出来的总长跟 codePoints(render(...)) 相等；tests/search-budget.test.mjs 用改之前的输出哈希钉住结果。
+// 装填期间选择只经 put / drop 改；组里一条都不剩就从 selections 里删掉。
+function createBudget(rank, candidates, selections, lang, noteVariant) {
+  const fixed = codePoints(OPENING[lang]) + 2 + codePoints(NOTES[lang][noteVariant])
+  const noneFit = 2 + codePoints(NONE_FIT[lang])
+  const headers = new Map(candidates.map(candidate =>
+    [candidate.index, codePoints(groupHeader(rank.groups[candidate.index], candidate.rank, lang))]))
+  const fullLengths = new Map()
+  const lengths = new Map()
+  const sums = new Map()
+  const recordLength = (record, selection) => {
+    if (selection.type === 'full' && fullLengths.has(record.rowIndex)) return fullLengths.get(record.rowIndex)
+    const length = codePoints(recordText(outputRecordOf(record, selection), lang))
+    if (selection.type === 'full') fullLengths.set(record.rowIndex, length)
+    return length
+  }
+  const drop = (groupIndex, record) => {
+    const chosen = selections.get(groupIndex)
+    if (!chosen?.has(record.rowIndex)) return
+    const groupLengths = lengths.get(groupIndex)
+    sums.set(groupIndex, sums.get(groupIndex) - 1 - groupLengths.get(record.rowIndex))
+    groupLengths.delete(record.rowIndex)
+    chosen.delete(record.rowIndex)
+    if (!chosen.size) {
+      selections.delete(groupIndex)
+      lengths.delete(groupIndex)
+      sums.delete(groupIndex)
+    }
+  }
+  const put = (groupIndex, record, selection) => {
+    drop(groupIndex, record)
+    let chosen = selections.get(groupIndex)
+    if (!chosen) {
+      chosen = new Map()
+      selections.set(groupIndex, chosen)
+      lengths.set(groupIndex, new Map())
+      sums.set(groupIndex, 0)
+    }
+    const length = recordLength(record, selection)
+    chosen.set(record.rowIndex, selection)
+    lengths.get(groupIndex).set(record.rowIndex, length)
+    sums.set(groupIndex, sums.get(groupIndex) + 1 + length)
+  }
+  const length = () => {
+    let total = fixed
+    let shown = 0
+    for (const candidate of candidates) {
+      const chosen = selections.get(candidate.index)
+      if (!chosen?.size) continue
+      shown++
+      total += 2 + headers.get(candidate.index) + sums.get(candidate.index)
+      const omitted = rank.groups[candidate.index].records.length - chosen.size
+      if (omitted) total += 1 + codePoints(omittedLine(omitted, lang))
+    }
+    if (!shown) return fixed + noneFit
+    const more = candidates.length - shown
+    if (more) total += 2 + codePoints(moreGroupsLine(more, lang))
+    return total
+  }
+  return { put, drop, length }
 }
 
 const codePoints = text => [...text].length
@@ -511,33 +590,27 @@ export function searchRows(rows, query, options = {}) {
       selections.set(candidate.index, new Map(group.rowIndexes.map(rowIndex => [rowIndex, { type: 'full' }])))
     }
   } else {
-    const fits = () => codePoints(render(rank, candidates, selections, lang, noteVariant)) <= maxChars
+    const budget = createBudget(rank, candidates, selections, lang, noteVariant)
+    const fits = () => budget.length() <= maxChars
     const tryFull = (candidate, record) => {
-      let chosen = selections.get(candidate.index)
-      if (!chosen) {
-        chosen = new Map()
-        selections.set(candidate.index, chosen)
-      }
-      chosen.set(record.rowIndex, { type: 'full' })
+      budget.put(candidate.index, record, { type: 'full' })
       if (fits()) return true
-      chosen.delete(record.rowIndex)
-      if (!chosen.size) selections.delete(candidate.index)
+      budget.drop(candidate.index, record)
       return false
     }
     const tryExcerpt = (candidate, record, body) => {
-      const chosen = selections.get(candidate.index)
       const empty = { ...body, text: '' }
-      chosen.set(record.rowIndex, { type: 'excerpt', field: empty })
-      const remaining = maxChars - codePoints(render(rank, candidates, selections, lang, noteVariant))
+      budget.put(candidate.index, record, { type: 'excerpt', field: empty })
+      const remaining = maxChars - budget.length()
       const chars = [...body.text]
       const length = Math.min(remaining, chars.length)
       if (length < 200) {
-        chosen.delete(record.rowIndex)
+        budget.drop(candidate.index, record)
         return false
       }
-      chosen.set(record.rowIndex, { type: 'excerpt', field: { ...body, text: chars.slice(0, length).join('') } })
+      budget.put(candidate.index, record, { type: 'excerpt', field: { ...body, text: chars.slice(0, length).join('') } })
       if (fits()) return true
-      chosen.delete(record.rowIndex)
+      budget.drop(candidate.index, record)
       return false
     }
     const hasContent = () => [...selections.values()].some(chosen => chosen.size > 0)
@@ -551,15 +624,14 @@ export function searchRows(rows, query, options = {}) {
       if (!record) continue
       const found = anchoredField(record, new Set(rank.keys), rank.legacyQuery)
       if (!found) continue
-      const chosen = new Map([[record.rowIndex, { type: 'window', field: { ...found.field, text: '' } }]])
-      selections.set(candidate.index, chosen)
-      const remaining = maxChars - codePoints(render(rank, candidates, selections, lang, noteVariant))
+      budget.put(candidate.index, record, { type: 'window', field: { ...found.field, text: '' } })
+      const remaining = maxChars - budget.length()
       const field = makeWindow(new Set(rank.keys), remaining, found)
       if (field && fits()) {
-        chosen.set(record.rowIndex, { type: 'window', field })
+        budget.put(candidate.index, record, { type: 'window', field })
         if (fits()) continue
       }
-      selections.delete(candidate.index)
+      budget.drop(candidate.index, record)
     }
     const deliveredCandidates = candidates.filter(candidate => selections.get(candidate.index)?.size)
     const isSelected = (candidate, record) => selections.get(candidate.index)?.has(record.rowIndex) === true

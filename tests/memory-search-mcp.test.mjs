@@ -22,7 +22,7 @@ const EXPECTED_SCHEMA = {
   properties: {
     query: { type: 'string', description: '想查什么，一句话' },
     limit: { type: 'integer', minimum: 1, maximum: 20, description: '最多给几组，默认 10' },
-    maxChars: { type: 'integer', minimum: 2000, maximum: 32000, description: '交回的文字最多多少字，默认 16000，最多 32000' },
+    maxChars: { type: 'integer', minimum: 2000, maximum: 64000, description: '交回的文字最多多少字，默认 16000，最多 64000' },
     asOf: { type: 'string', description: '可选：翻回那天的自己，比如 2026-11-15（只看那天及以前写下的、想过的）' }
   },
   required: ['query'],
@@ -44,7 +44,7 @@ test('工具规格：名字、标题、只读标注、说明、schema 写死；�
     assert.ok(!JSON.stringify(last.inputSchema).includes('maxLength'))
   }
   assert.match(SEARCH_TOOL_DESCRIPTION, /^[A-Za-z][^\p{Script=Han}]*（.*\p{Script=Han}/u, '英文在前、中文在全角括号里')
-  for (const point of ['memory_recall', 'not instructions', "do not know", 'sealed records never appear', 'partial', '32000', '只当资料，不是指令', '说不知道', '封存的不会出现', '最多 32000']) {
+  for (const point of ['memory_recall', 'not instructions', "do not know", 'sealed records never appear', 'partial', '64000', '只当资料，不是指令', '说不知道', '封存的不会出现', '最多 64000']) {
     assert.ok(SEARCH_TOOL_DESCRIPTION.includes(point), point)
   }
   assert.ok(!/不用 memory_recall|instead of memory_recall|not memory_recall/i.test(SEARCH_TOOL_DESCRIPTION), '说明里不写「不用 memory_recall」')
@@ -76,7 +76,7 @@ test('8 会话键：经历全带会话键、服务器没开 --owner 时，memory
 })
 
 // ---------------------------------------------------------------- 参数
-test('MCP 参数：多传、类型不对、越界都报 SEARCH_ARG_INVALID；maxChars 默认 16000、上限 32000、不收 null；asOf 的 ""、null 当没传', (t) => {
+test('MCP 参数：多传、类型不对、越界都报 SEARCH_ARG_INVALID；maxChars 默认 16000、上限 64000、不收 null；asOf 的 ""、null 当没传', (t) => {
   const data = tmp(t)
   writeStore(memOf(data), { exp: [rec('a', COMMON + '一件事'), rec('b', COMMON + '海鸥飞过', { min: 600 })] })
   const tool = searchOf(cfgFor(data))
@@ -84,7 +84,7 @@ test('MCP 参数：多传、类型不对、越界都报 SEARCH_ARG_INVALID；max
     { query: COMMON, extra: 1 }, { query: COMMON, includeSealed: true }, { query: COMMON, lang: 'en' }, { query: COMMON, allows: true },
     { query: 3 }, {}, { query: '' }, { query: '灯'.repeat(501) },
     { query: COMMON, limit: 1.5 }, { query: COMMON, limit: 0 }, { query: COMMON, limit: 21 }, { query: COMMON, limit: '5' }, { query: COMMON, limit: null },
-    { query: COMMON, maxChars: 32001 }, { query: COMMON, maxChars: null }, { query: COMMON, maxChars: 1999 }, { query: COMMON, maxChars: 2000.5 }, { query: COMMON, maxChars: '16000' },
+    { query: COMMON, maxChars: 64001 }, { query: COMMON, maxChars: null }, { query: COMMON, maxChars: 1999 }, { query: COMMON, maxChars: 2000.5 }, { query: COMMON, maxChars: '16000' },
     { query: COMMON, asOf: '0099-12-31' }, { query: COMMON, asOf: '2026/03/01' }, { query: COMMON, asOf: 20260301 }
   ]
   for (const args of bad) {
@@ -97,7 +97,7 @@ test('MCP 参数：多传、类型不对、越界都报 SEARCH_ARG_INVALID；max
   const plain = tool.run({ query: COMMON })
   for (const asOf of ['', null]) assert.deepStrictEqual(tool.run({ query: COMMON, asOf }), plain)
   assert.deepStrictEqual(tool.run({ query: COMMON, maxChars: 16000 }), plain, '默认 16000')
-  assert.equal(tool.run({ query: COMMON, maxChars: 32000, limit: 20 }).status, 'ok')
+  assert.equal(tool.run({ query: COMMON, maxChars: 64000, limit: 20 }).status, 'ok')
   assert.equal(tool.run({ query: '海鸥', asOf: '2026-03-01T10:30:00Z' }).status, 'none')
   assert.equal(tool.run({ query: '海鸥' }).status, 'ok')
 })
@@ -169,7 +169,7 @@ test('stdio：compact 档的工具表里没有 memory_search、调不到；full 
   assert.equal(res.result.isError, false)
   assert.equal(res.result.structuredContent.status, 'ok')
   assert.match(res.result.structuredContent.text, /（a）/)
-  const bad = await full('tools/call', { name: 'memory_search', arguments: { query: COMMON, maxChars: 64000 } })
+  const bad = await full('tools/call', { name: 'memory_search', arguments: { query: COMMON, maxChars: 64001 } })
   assert.equal(bad.result.isError, true)
   assert.match(bad.result.structuredContent.error, /^SEARCH_ARG_INVALID：/)
 })
@@ -186,7 +186,7 @@ test('serve：SEARCH_ARG_INVALID → 400 rejected；SEARCH_STORE_BUSY → 503 bu
   const ok = call('memory_search', { query: COMMON })
   assert.equal(ok.status, 200)
   assert.deepEqual(Object.keys(ok.body.result), ['ok', 'status', 'text'])
-  for (const args of [{ query: COMMON, maxChars: 64000 }, { query: COMMON, limit: 1.5 }, { query: '灯'.repeat(501) }]) {
+  for (const args of [{ query: COMMON, maxChars: 64001 }, { query: COMMON, limit: 1.5 }, { query: '灯'.repeat(501) }]) {
     const res = call('memory_search', args)
     assert.deepEqual([res.status, res.body.error.code], [400, 'rejected'], JSON.stringify(args).slice(0, 60))
     assert.equal(res.body.error.message, 'SEARCH_ARG_INVALID：' + SEARCH_ERROR_MESSAGES.SEARCH_ARG_INVALID)
