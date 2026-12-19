@@ -36,7 +36,9 @@ LoCoMo 来源为 snap-research 的长篇多人对话数据。数据许可证是 
 
 ## 建库与证据口径
 
-- 每段对话独立处理；选择 `literal` 或 `hybrid` 时才创建临时隔离库，只选 `bm25` / `fusion` 时不写库。每个 `session_N` 是一篇文档，文档 id 为规范形式 `session_N`（N 是正的安全整数，不用前导零，数值不能重复）；会话按 N 的数值顺序排列。
+<!-- generated:store -->
+- 每段对话独立处理，`literal`、`hybrid` 需要临时隔离库。每个 `session_N` 是一篇文档，文档 id 为规范形式 `session_N`（N 是正的安全整数，不用前导零，数值不能重复）；会话按 N 的数值顺序排列。
+<!-- /generated:store -->
 - 正文包含**两个说话人**的全部轮次，不区分用户和助手。每轮写成 `speaker: text`，按原顺序用换行连接。`session_N_date_time` 原样写入公开字段 `state.at`，不作为写入时钟。
 - 公开写入口最多接收 2000 个 UTF-16 code unit。超过上限的会话复用 LongMemEval A1 的分段函数，优先在空白处分段，不切开代理对；召回后把经历 id 映射回会话，同一会话只保留第一次命中。空会话没有可写入的经历。
 - 每段对话的写入时钟从 `2026-01-01T00:00:00.000Z` 开始，每条经历递增 1 ms，写完立即恢复原来的 `Date`。这样同分排序可复现；对以写入时间决胜的同分项，后写入者优先，因此结果仍受会话输入顺序影响。
@@ -231,12 +233,14 @@ LoCoMo 来源为 snap-research 的长篇多人对话数据。数据许可证是 
 
 ## 排序方式
 
-下面是工具支持的全部四种排序；本次实际运行了哪几种，见开头那句和结果表。
+<!-- generated:methods -->
+本次运行的排序方式如下。
 
 - `bm25`：直接调用 core 的 `buildIndex`、`bm25Scores`、`tokensOf`、`variantsOf`，对当前段对话的全部会话排序；同分和零分按语料原顺序。
 - `fusion`：复用 LongMemEval 工具中的 core 排序组合。BM25 与 `corpusEmbedder` 的 PPMI 分布向量分别排序，正分候选按 `1 / (61 + rank)` 做 RRF，同分按语料原顺序。这里没有语义模型或外部请求。
 - `literal`：公开默认召回，只看实际返回顺序，不补入未召回文档。
 - `hybrid`：公开 `hybrid` 召回，只看实际返回顺序，不补入未召回文档。
+<!-- /generated:methods -->
 
 ## 耗时与内存
 

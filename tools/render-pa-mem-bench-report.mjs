@@ -175,6 +175,26 @@ function runtime(result) {
   return lines.join('\n') + `\n\nNode ${result.runtime.node}；平台 ${result.runtime.platform}。数据集耗时包含各自读取、建库和清理；整次运行耗时还包含参数处理。`
 }
 
+function reproduceBlock(result) {
+  const cont = ' ' + String.fromCharCode(92)
+  return [
+    '```sh',
+    'git clone https://github.com/Tobi1chi/pa-mem-bench.git ../pa-mem-bench',
+    'node --max-old-space-size=1536 tools/eval-pa-mem-bench.mjs' + cont,
+    '  --data ../pa-mem-bench/datasets/memory-dataset-holdout-h1.json' + cont,
+    '  --data ../pa-mem-bench/datasets/memory-dataset-holdout-h2.json' + cont,
+    '  --data ../pa-mem-bench/datasets/memory-dataset-holdout-h3.json' + cont,
+    '  --data ../pa-mem-bench/datasets/memory-dataset-holdout-h4.json' + cont,
+    '  --data ../pa-mem-bench/datasets/memory-dataset-v3-600.json' + cont,
+    '  --data ../pa-mem-bench/datasets/hard-multi-direction-30.json' + cont,
+    `  --rankers ${result.config.rankers.join(',')}` + cont,
+    '  --out docs/reports/pa-mem-bench-results.json',
+    'node tools/render-pa-mem-bench-report.mjs',
+    'node tools/render-pa-mem-bench-report.mjs --check',
+    '```'
+  ].join('\n')
+}
+
 export function renderPaMemBenchReport(result, markdown) {
   let out = markdown
   for (const [name, table] of [
@@ -182,7 +202,8 @@ export function renderPaMemBenchReport(result, markdown) {
     ['scope', scopeTable(result)], ['data', dataTable(result)],
     ['positive-by-category', positiveByCategory(result)], ['negative-by-category', negativeByCategory(result)],
     ['all-k', allK(result)], ['non-retrieval', nonRetrieval(result)],
-    ['update-modes', updateModes(result)], ['runtime', runtime(result)]
+    ['update-modes', updateModes(result)], ['runtime', runtime(result)],
+    ['reproduce', reproduceBlock(result)]
   ]) out = replaceBlock(out, name, table)
   return out
 }
@@ -197,7 +218,7 @@ if (invoked) {
   const rendered = renderPaMemBenchReport(result, original)
   if (process.argv.includes('--check')) {
     if (rendered !== original) {
-      console.error('报告表格与结果 JSON 不一致；运行 node tools/render-pa-mem-bench-report.mjs')
+      console.error('报告与结果 JSON 不一致；运行 node tools/render-pa-mem-bench-report.mjs')
       process.exitCode = 1
     }
   } else fs.writeFileSync(reportPath, rendered, 'utf8')

@@ -836,3 +836,23 @@ test('LongMemEval 报告：结果里有 search 时各表都带上它，声明了
   delete missing.rankers.search
   assert.throws(() => renderLongmemevalReport(missing, report, oracle), /缺少 config\.rankers 声明的排序结果：search/)
 })
+
+test('LongMemEval 报告：S 集和 oracle 分别生成复现命令，空返回和首位错按各自统计列渲染', () => {
+  const result = JSON.parse(fs.readFileSync(path.join(root, 'docs/reports/longmemeval-s-results.json'), 'utf8'))
+  const oracle = JSON.parse(fs.readFileSync(path.join(root, 'docs/reports/longmemeval-oracle-results.json'), 'utf8'))
+  const report = fs.readFileSync(path.join(root, 'docs/reports/longmemeval-zh.md'), 'utf8')
+  result.config.rankers = ['search']
+  result.rankers = { search: result.rankers.literal }
+  oracle.config.rankers = ['hybrid', 'bm25']
+  for (const missing of ['firstWrong', 'emptyReturn']) {
+    const partial = structuredClone(result)
+    delete partial.rankers.search[missing]
+    const rendered = renderLongmemevalReport(partial, report, oracle)
+    assert.deepEqual(rendered.match(/--rankers \S+/g), ['--rankers search', '--rankers hybrid,bm25'])
+    for (const [name, key] of [['empty', 'emptyReturn'], ['first-wrong', 'firstWrong']]) {
+      const block = rendered.split(`<!-- generated:${name} -->`)[1].split(`<!-- /generated:${name} -->`)[0]
+      assert.equal(block.includes('| `search` |'), key !== missing, `缺 ${missing} 时检查 ${name} 表`)
+    }
+    assert.equal(renderLongmemevalReport(partial, rendered, oracle), rendered)
+  }
+})

@@ -523,5 +523,11 @@ test('pa-mem-bench search 命令行与报告：search 跟 literal/hybrid 共用�
   const rendered = renderPaMemBenchReport(result, template)
   assert.match(rendered, /\| `search` \| 0\.5000 \(n=2\)/, '留出集合计表带上 search')
   assert.match(rendered, /\| `memory-dataset-holdout-h1\.json` \| `search` \|/)
+  assert.match(rendered, /--rankers bm25,literal,hybrid,search /)
   assert.equal(renderPaMemBenchReport(result, rendered), rendered)
+  result.config.rankers = ['search']
+  result.datasets[0].rankers = { search: m }
+  const onlySearch = renderPaMemBenchReport(result, rendered)
+  assert.deepEqual(onlySearch.match(/--rankers \S+/g), ['--rankers search'])
+  assert.equal(renderPaMemBenchReport(result, onlySearch), onlySearch)
 })

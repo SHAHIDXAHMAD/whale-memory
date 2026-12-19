@@ -110,6 +110,7 @@ pa-mem-bench 使用 MIT 许可，声明见根目录 `THIRD_PARTY_NOTICES.md`。h
 
 克隆 `Tobi1chi/pa-mem-bench`，把它的 `datasets/` 路径通过重复 `--data` 传给工具。下面假设克隆在 whale-memory 仓库同级的 `../pa-mem-bench/`；在当前工作区实测时对应路径是 `../ref/pa-mem-bench/`。不要把数据复制进本仓库。
 
+<!-- generated:reproduce -->
 ```sh
 git clone https://github.com/Tobi1chi/pa-mem-bench.git ../pa-mem-bench
 node --max-old-space-size=1536 tools/eval-pa-mem-bench.mjs \
@@ -124,6 +125,7 @@ node --max-old-space-size=1536 tools/eval-pa-mem-bench.mjs \
 node tools/render-pa-mem-bench-report.mjs
 node tools/render-pa-mem-bench-report.mjs --check
 ```
+<!-- /generated:reproduce -->
 
 `--data` 也可指向目录，此时只取第一层 `.json`，按文件名排序，仍逐份串行处理。`--json` 让 stdout 只含 JSON，进度走 stderr。输出路径若与任一输入或其外部事实库是同一文件、符号链接或硬链接，工具拒绝覆盖并非零退出。
 

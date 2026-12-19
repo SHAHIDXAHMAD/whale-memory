@@ -221,6 +221,7 @@ oracle 只用于检查通路，不代替 S 集结果。它的主表也直接从�
 
 ## 复现
 
+<!-- generated:reproduce -->
 ```sh
 node --max-old-space-size=1536 tools/eval-longmemeval.mjs \
   --data ../data/s.jsonl \
@@ -235,6 +236,7 @@ node --max-old-space-size=1536 tools/eval-longmemeval.mjs \
 node tools/render-longmemeval-report.mjs
 node tools/render-longmemeval-report.mjs --check
 ```
+<!-- /generated:reproduce -->
 
 `--limit N` 只评测目标分组里的前 N 题，输入 SHA-256 仍按完整文件计算。`--sample N --seed S` 先应用 `--split`，再按题型轮流抽样，某型耗尽后由剩余题型继续补足。抽样要扫两遍 JSONL：第一遍流式收集目标组题目元数据，第二遍只处理选中题；此外还有一次完整文件的原始字节哈希。加 `--json` 时 stdout 只有 JSON，进度写 stderr。
 

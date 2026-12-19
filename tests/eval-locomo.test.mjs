@@ -406,7 +406,7 @@ test('LoCoMo 报告：单排序和双排序都能生成并通过 --check，仅�
     const rendered = renderLocomoReport(result, savedReport)
     assert.equal(renderLocomoReport(result, rendered), rendered)
     if (selected.length === 1) assert.match(rendered, /否（仅完整排序，没有调用写接口或创建临时库）/)
-    else assert.match(rendered, /是（literal\/hybrid 需要临时库）/)
+    else assert.match(rendered, /是（literal 需要临时库）/)
     // 开头那句、耗时说明和复现命令都按本次实际运行的排序生成，不再写死四种
     const names = selected.map(ranker => '`' + ranker + '`').join('、')
     assert.ok(rendered.includes(`${selected.length === 1 ? '一' : '两'}种排序基线（${names}）`), '开头那句应写实际运行的排序')
@@ -437,7 +437,7 @@ test('LoCoMo 报告：单排序和双排序都能生成并通过 --check，仅�
   empty.rankers = { literal: empty.rankers.literal }
   empty.conversations.experiences = 0
   const emptyReport = renderLocomoReport(empty, savedReport)
-  assert.match(emptyReport, /否（选了 literal\/hybrid，但输入里没有可写入的经历）/)
+  assert.match(emptyReport, /否（选了 literal，但输入里没有可写入的经历）/)
   assert.ok(emptyReport.includes('这次没有建库'))
   const missing = structuredClone(savedResult)
   missing.config.rankers = ['bm25', 'fusion']
@@ -518,10 +518,20 @@ test('LoCoMo 报告：选了 search 时写库说明带上它，复现命令照�
   result.config.rankers = ['bm25', 'search']
   result.rankers = { bm25: result.rankers.bm25, search: structuredClone(result.rankers.literal) }
   const rendered = renderLocomoReport(result, savedReport)
-  assert.match(rendered, /是（literal\/hybrid\/search 需要临时库）/)
+  assert.match(rendered, /是（search 需要临时库）/)
   assert.ok(rendered.includes('--rankers bm25,search '))
+  assert.doesNotMatch(rendered, /全部四种排序|选择 `literal` 或 `hybrid` 时才/)
+  assert.match(rendered, /- `search`：每段对话单独建库/)
+  assert.doesNotMatch(rendered, /- `(literal|hybrid|fusion)`：/)
+  result.config.rankers = ['search']
+  const onlySearch = renderLocomoReport(result, rendered)
+  assert.match(onlySearch, /一种排序基线（`search`）/)
+  assert.match(onlySearch, /--rankers search /)
+  assert.match(onlySearch, /`search` 需要临时隔离库/)
+  assert.doesNotMatch(onlySearch, /- `bm25`：/)
+  result.config.rankers = ['bm25', 'search']
   assert.match(rendered, /\| `search` \|/)
   assert.equal(renderLocomoReport(result, rendered), rendered)
   result.conversations.experiences = 0
-  assert.match(renderLocomoReport(result, savedReport), /否（选了 literal\/hybrid\/search，但输入里没有可写入的经历）/)
+  assert.match(renderLocomoReport(result, savedReport), /否（选了 search，但输入里没有可写入的经历）/)
 })

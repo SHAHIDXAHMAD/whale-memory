@@ -51,24 +51,45 @@ function mainTable(result) {
 
 // 是否真的写过库，看实际写入的经历数，不从排序方式推断：空输入选了 literal 也没有建库
 const STORE_RANKERS = new Set(['literal', 'hybrid', 'search'])
-const needsStore = result => rankersOf(result).some(ranker => STORE_RANKERS.has(ranker))
-const wroteStore = result => needsStore(result) && Number(result.conversations?.experiences) > 0
-// 沿用旧说法「literal/hybrid」；选了 search 时把它也写上
-const storeRankers = result => rankersOf(result).includes('search') ? 'literal/hybrid/search' : 'literal/hybrid'
+const storeRankers = result => rankersOf(result).filter(ranker => STORE_RANKERS.has(ranker))
+const wroteStore = result => storeRankers(result).length > 0 && Number(result.conversations?.experiences) > 0
 
 function storeNote(result) {
-  if (wroteStore(result)) return `是（${storeRankers(result)} 需要临时库）`
-  if (needsStore(result)) return `否（选了 ${storeRankers(result)}，但输入里没有可写入的经历）`
+  const stores = storeRankers(result).join('/')
+  if (wroteStore(result)) return `是（${stores} 需要临时库）`
+  if (stores) return `否（选了 ${stores}，但输入里没有可写入的经历）`
   return '否（仅完整排序，没有调用写接口或创建临时库）'
 }
 
 // 开头那句、耗时说明、复现命令都按本次实际运行的排序生成，只跑部分排序时不会写成四种
-const COUNT_ZH = ['零', '一', '两', '三', '四']
+const COUNT_ZH = ['零', '一', '两', '三', '四', '五']
 
 function introBlock(result) {
   const rankers = rankersOf(result)
   const count = COUNT_ZH[rankers.length] ?? String(rankers.length)
   return `本报告记录当前代码在 LoCoMo ${result.conversations.selected} 段对话、输入里全部 ${result.questions.selected} 道题上的${count}种排序基线（${rankers.map(ranker => '`' + ranker + '`').join('、')}）。`
+}
+
+const METHODS = {
+  bm25: '直接调用 core 的 `buildIndex`、`bm25Scores`、`tokensOf`、`variantsOf`，对当前段对话的全部会话排序；同分和零分按语料原顺序。',
+  fusion: '复用 LongMemEval 工具中的 core 排序组合。BM25 与 `corpusEmbedder` 的 PPMI 分布向量分别排序，正分候选按 `1 / (61 + rank)` 做 RRF，同分按语料原顺序。这里没有语义模型或外部请求。',
+  literal: '公开默认召回，只看实际返回顺序，不补入未召回文档。',
+  hybrid: '公开 `hybrid` 召回，只看实际返回顺序，不补入未召回文档。',
+  search: '每段对话单独建库，开启 `isoDates` 和 `episode`，每个会话一组。按 `searchMemory` 装填前的组名次排序，只保留正分组，按会话序号对回会话。'
+}
+
+function methodsBlock(result) {
+  const lines = rankersOf(result).map(ranker => {
+    if (!Object.hasOwn(METHODS, ranker)) throw new Error(`缺少排序方式说明：${ranker}`)
+    return `- \`${ranker}\`：${METHODS[ranker]}`
+  })
+  return ['本次运行的排序方式如下。', '', ...lines].join('\n')
+}
+
+function storeBlock(result) {
+  const stores = storeRankers(result)
+  const rule = stores.length ? `${stores.map(ranker => '`' + ranker + '`').join('、')} 需要临时隔离库` : '本次排序无需建库'
+  return `- 每段对话独立处理，${rule}。` + '每个 `session_N` 是一篇文档，文档 id 为规范形式 `session_N`（N 是正的安全整数，不用前导零，数值不能重复）；会话按 N 的数值顺序排列。'
 }
 
 function runtimeNote(result) {
@@ -225,6 +246,7 @@ export function renderLocomoReport(result, markdown) {
     ['all-k', allKTable(result)], ['empty', emptyTable(result)],
     ['first-wrong', firstWrongTable(result)], ['adversarial-first', adversarialTable(result)],
     ['runtime', runtimeTable(result)],
+    ['store', storeBlock(result)], ['methods', methodsBlock(result)],
     ['intro', introBlock(result)], ['runtime-note', runtimeNote(result)], ['reproduce', reproduceBlock(result)]
   ]) out = replaceBlock(out, name, table)
   return out

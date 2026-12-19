@@ -25,9 +25,6 @@ function rankersOf(result) {
   return rankers
 }
 
-// 空返回和首位错只有会空手而归的排序才报（literal、hybrid、search）：看结果里有没有这一项
-const emptyRankersOf = result => rankersOf(result).filter(ranker => result.rankers[ranker].emptyReturn)
-
 function replaceBlock(markdown, name, table) {
   const begin = `<!-- generated:${name} -->`
   const end = `<!-- /generated:${name} -->`
@@ -71,8 +68,9 @@ function emptyTable(result) {
     '| 排序 | 非拒答空返回率（越低越好） | 拒答空返回率（越高越好） |',
     '| --- | ---: | ---: |'
   ]
-  for (const ranker of emptyRankersOf(result)) {
+  for (const ranker of rankersOf(result)) {
     const empty = result.rankers[ranker].emptyReturn
+    if (!empty) continue
     const cells = [empty.nonAbstention, empty.abstention].map(x => `${x.empty}/${x.n} = ${fixed(x.emptyRate)}`)
     lines.push(`| \`${ranker}\` | ${cells.join(' | ')} |`)
   }
@@ -84,8 +82,9 @@ function firstWrongTable(result) {
     '| 排序 | question_type | 非空返回 n | 首位错 | 首位错率 |',
     '| --- | --- | ---: | ---: | ---: |'
   ]
-  for (const ranker of emptyRankersOf(result)) {
+  for (const ranker of rankersOf(result)) {
     const first = result.rankers[ranker].firstWrong
+    if (!first) continue
     for (const [type, bucket] of Object.entries(first.byType || {})) {
       lines.push(`| \`${ranker}\` | ${type} | ${bucket.n} | ${bucket.wrong} | ${fixed(bucket.wrongRate)} |`)
     }
@@ -157,6 +156,26 @@ function runSource(s, oracle) {
   return `${sText}${oracleText}所有命令均使用 \`--max-old-space-size=1536\`。总耗时包含数据哈希、JSONL 读取、临时库写入与删除以及召回。RSS 是题间采样峰值，不是逐指令峰值。`
 }
 
+function reproduceBlock(result, oracleResult) {
+  const cont = ' ' + String.fromCharCode(92)
+  return [
+    '```sh',
+    'node --max-old-space-size=1536 tools/eval-longmemeval.mjs' + cont,
+    '  --data ../data/s.jsonl' + cont,
+    `  --rankers ${rankersOf(result).join(',')}` + cont,
+    '  --out docs/reports/longmemeval-s-results.json',
+    '',
+    'node --max-old-space-size=1536 tools/eval-longmemeval.mjs' + cont,
+    '  --data ../data/oracle.jsonl' + cont,
+    `  --rankers ${rankersOf(oracleResult).join(',')}` + cont,
+    '  --out docs/reports/longmemeval-oracle-results.json',
+    '',
+    'node tools/render-longmemeval-report.mjs',
+    'node tools/render-longmemeval-report.mjs --check',
+    '```'
+  ].join('\n')
+}
+
 export function renderLongmemevalReport(result, markdown, oracleResult) {
   if (!oracleResult) throw new Error('渲染报告必须同时提供 S 集和 oracle 结果 JSON')
   let out = markdown
@@ -166,7 +185,8 @@ export function renderLongmemevalReport(result, markdown, oracleResult) {
     ['empty', emptyTable(result)], ['first-wrong', firstWrongTable(result)],
     ['all-k', allKTable(result)], ['run-source', runSource(result, oracleResult)],
     ['runtime', runtimeTable(result, oracleResult)],
-    ['ranker-ms', rankerMsTable(result)], ['oracle-main', mainTable(oracleResult)]
+    ['ranker-ms', rankerMsTable(result)], ['oracle-main', mainTable(oracleResult)],
+    ['reproduce', reproduceBlock(result, oracleResult)]
   ]) out = replaceBlock(out, name, table)
   return out
 }
@@ -183,7 +203,7 @@ if (invoked) {
   const rendered = renderLongmemevalReport(result, original, oracle)
   if (process.argv.includes('--check')) {
     if (rendered !== original) {
-      console.error('报告表格与结果 JSON 不一致；运行 node tools/render-longmemeval-report.mjs')
+      console.error('报告与结果 JSON 不一致；运行 node tools/render-longmemeval-report.mjs')
       process.exitCode = 1
     }
   } else {
