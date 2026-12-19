@@ -6,8 +6,8 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { buildIndex } from '../packages/core/lib/hybrid-recall.js'
 import {
-  adaptStagingCase, addCaseResult, bm25Ranking, createCaseAccumulator, finalizeCaseAccumulator, insideByIdentity,
-  recallRanking, resolveSeedFactsFile, writeFactStore
+  adaptStagingCase, addCaseResult, bm25PositiveRanking, bm25Ranking, createCaseAccumulator, finalizeCaseAccumulator, insideByIdentity,
+  recallRanking, resolveSeedFactsFile, searchRanking, writeFactStore
 } from '../tools/eval-pa-mem-bench.mjs'
 import {
   readCases, readDatasetMetadata, readSeedFacts, streamDatasetArray, validateCase, validateFact
@@ -437,4 +437,91 @@ test('pa-mem-bench 外部事实库覆盖保护：--out 指向引用文件时拒�
   assert.notEqual(res.status, 0)
   assert.match(res.stderr, /--out 不能覆盖 --data/)
   assert.equal(fs.readFileSync(source, 'utf8'), original)
+})
+
+test('pa-mem-bench search：每条事实自成一组，名次对回事实下标；中文单字段事实上跟 bm25 只取正分一致', (t) => {
+  const dir = tmp(t, 'search-map')
+  const store = writeFactStore(facts, dir)
+  const index = buildIndex(facts.map(fact => fact.text))
+  assert.deepEqual(searchRanking('台灯', store), [1, 0], '同分以外按分数排，只含正分事实')
+  assert.deepEqual(searchRanking('薄荷', store), [2])
+  assert.deepEqual(searchRanking('火星飞船', store), [], '没有正分就是空排名，不像 bm25 那样补零分事实')
+  assert.deepEqual(bm25Ranking(index, '火星飞船'), [0, 1, 2, 3], 'bm25 原来的完整排序不变')
+  for (const query of ['蓝色台灯', '台灯', '薄荷', '火星飞船', '燕麦奶咖啡', '书桌 台灯 红色']) {
+    assert.deepEqual(searchRanking(query, store), bm25PositiveRanking(index, query), query)
+  }
+  assert.deepEqual(searchRanking('台灯', { memoryDir: path.join(dir, 'missing'), idToFact: new Map(), experiences: 0 }), [], '空库直接空排名')
+  const unknown = { ...store, idToFact: new Map([...store.idToFact].filter(([, index]) => index !== 1)) }
+  assert.throws(() => searchRanking('台灯', unknown), /未知经历 id/, '写库清单里没有的经历直接报错')
+})
+
+test('pa-mem-bench search 便签换库：search 和 bm25 用同一份换过的语料，基础库不沾便签', (t) => {
+  const testCase = {
+    id: '多便签', category: 'staging_same_day', mode: 'staging_same_day', query: '台灯在哪',
+    stagingNotes: [{ text: '窗台上种了一盆薄荷' }, { text: '蓝色台灯放在书桌' }, { text: '周六中午吃泰国菜' }],
+    expectedStagingTexts: ['台灯']
+  }
+  const adapted = adaptStagingCase(testCase, facts)
+  const store = writeFactStore(adapted.facts, tmp(t, 'search-staging'))
+  const ranking = searchRanking(testCase.query, store)
+  assert.deepEqual(ranking, bm25PositiveRanking(buildIndex(adapted.facts.map(fact => fact.text)), testCase.query))
+  assert.equal(adapted.corpusIds[ranking[0]], '__pa_mem_bench_staging__:1', '首位是匹配的便签，映射到合成 id')
+
+  const dir = tmp(t, 'search-staging-cli')
+  const input = path.join(dir, 'memory-dataset-v3-600.json')
+  writeDataset(input, {
+    seedFacts: [facts[2]],
+    cases: [
+      {
+        id: '便签正例', category: 'staging_same_day', mode: 'staging_same_day', split: 'blind',
+        stagingNotes: [{ sessionId: '上午', text: '今天中午决定周六下午去滨江美术馆看展' }],
+        sessionId: '下午', query: '周六下午去哪个美术馆', expectedStagingTexts: ['滨江美术馆']
+      },
+      { id: '便签不串题', category: 'negative_no_recall', query: '滨江美术馆', expectedFactIds: [], split: 'blind' }
+    ]
+  })
+  const run = rankers => {
+    const res = runEval(input, ['--rankers', rankers, '--json'])
+    assert.equal(res.status, 0, res.stderr)
+    const result = JSON.parse(res.stdout)
+    for (const m of Object.values(result.datasets[0].rankers)) delete m.recallMs
+    return result
+  }
+  const result = run('bm25,search')
+  const d = result.datasets[0]
+  assert.equal(d.scope.stagingAdapted, 1)
+  for (const m of [d.rankers.search, d.diagnostics.bm25PositiveOnly]) {
+    assert.equal(m.n, 1)
+    assert.equal(m['recall_any@1'], 1, '便签题能找到本题便签')
+    assert.deepEqual([m.correctRejection.n, m.correctRejection.correct], [1, 1], '下一题的基础库里没有上一题的便签')
+  }
+  assert.equal(d.rankers.bm25['recall_any@1'], 1)
+  assert.equal(d.rankers.bm25.correctRejection.correct, 0, 'bm25 原来的完整排序照旧总有返回')
+  assert.match(result.config.searchRule, /便签/)
+  assert.match(result.config.bm25PositiveOnlyRule, /分数 > 0/)
+  const plain = run('bm25')
+  assert.deepEqual(plain.datasets[0].rankers.bm25, d.rankers.bm25, '加 search 不改 bm25 的结果')
+  assert.ok(!('diagnostics' in plain.datasets[0]), '没选 search 不报诊断')
+  assert.ok(!('searchRule' in plain.config) && !('bm25PositiveOnlyRule' in plain.config))
+})
+
+test('pa-mem-bench search 命令行与报告：search 跟 literal/hybrid 共用一份库，报告表按 config.rankers 带上它', (t) => {
+  const dir = tmp(t, 'search-report')
+  const input = path.join(dir, 'memory-dataset-holdout-h1.json')
+  writeDataset(input)
+  const res = runEval(input, ['--rankers', 'bm25,literal,hybrid,search', '--json'])
+  assert.equal(res.status, 0, res.stderr)
+  const result = JSON.parse(res.stdout)
+  const m = result.datasets[0].rankers.search
+  assert.equal(m['recall_any@1'], 0.5, '蓝色台灯排第一；薄荷那题首位不是期望事实')
+  assert.equal(m['recall_any@5'], 0.5)
+  assert.equal(m.firstWrong.wrongRate, 0.5)
+  assert.equal(m.correctRejection.correct, 1, '火星飞船没有正分事实')
+  assert.equal(m.falseRecall.falseRecalled, 1)
+  assert.deepEqual(result.datasets[0].diagnostics.bm25PositiveOnly['recall_any@5'], m['recall_any@5'])
+  const template = fs.readFileSync(path.join(root, 'docs/reports/pa-mem-bench-zh.md'), 'utf8')
+  const rendered = renderPaMemBenchReport(result, template)
+  assert.match(rendered, /\| `search` \| 0\.5000 \(n=2\)/, '留出集合计表带上 search')
+  assert.match(rendered, /\| `memory-dataset-holdout-h1\.json` \| `search` \|/)
+  assert.equal(renderPaMemBenchReport(result, rendered), rendered)
 })

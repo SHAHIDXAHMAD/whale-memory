@@ -8,8 +8,9 @@ import { dcg, evaluateRetrieval, ndcgAny } from '../tools/lib/longmemeval-metric
 import { buildCorpus, experienceTexts, isAbstention } from '../tools/lib/longmemeval-corpus.mjs'
 import { renderLongmemevalReport } from '../tools/render-longmemeval-report.mjs'
 import {
-  bm25Ranking, fusionRanking, readJsonl, recallRanking, splitOf, writeQuestionStore
+  bm25Ranking, fusionRanking, readJsonl, recallRanking, searchRanking, splitOf, writeQuestionStore
 } from '../tools/eval-longmemeval.mjs'
+import { SEARCH_STORE_OPTIONS } from '../tools/lib/eval-search.mjs'
 import { safeRemove, tmpDir } from './_safety.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -728,4 +729,110 @@ test('LongMemEval 默认召回：长会话多段只算一次，literal 与 hybri
   const branches = oneQuestionResult(t, 'branches', synonym, 'literal,hybrid')
   assert.equal(branches.rankers.literal['recall_all@10'], 0)
   assert.equal(branches.rankers.hybrid['recall_all@10'], 1)
+})
+
+// search 臂：全部是虚构数据。会话 0 只有 assistant 轮（不写库但占 s000），会话 1 的 answer 会被改成 noans，
+// 会话 3 超过写入上限、拆成两条经历
+const searchQuestion = {
+  question_id: 'invented-search-map', question_type: 'multi-session', question: 'bicycle museum', answer: 'red', question_date: '2026-02-01',
+  haystack_dates: ['2024/01/01 (Mon) 10:00', '2024/01/02 (Tue) 10:00', '2024/01/03 (Wed) 10:00', '2024/01/04 (Thu) 10:00'],
+  haystack_session_ids: ['empty_0', 'museum_answer_1', 'plain_2', 'bike_answer_3'],
+  haystack_sessions: [
+    [{ role: 'assistant', content: 'Only the assistant spoke here about a bicycle.' }],
+    [{ role: 'user', content: 'I visited the museum on Sunday.', has_answer: false }],
+    [{ role: 'user', content: 'Nothing relevant here.' }],
+    [{ role: 'user', content: 'bicycle '.repeat(300).trim(), has_answer: true }, { role: 'assistant', content: 'ok' }, { role: 'user', content: 'red' }]
+  ],
+  answer_session_ids: ['bike_answer_3']
+}
+
+test('LongMemEval search：组按 episode 序号对回会话，空会话占号、多段只算一次、noans 会话照样对得上', (t) => {
+  const corpus = buildCorpus(searchQuestion)
+  assert.deepEqual(corpus.docs.map(doc => doc.id), ['empty_0', 'museum_noans_1', 'plain_2', 'bike_answer_3'])
+  const dir = tmpDir('whale-longmemeval-search-map-')
+  t.after(() => safeRemove(dir))
+  const store = writeQuestionStore(searchQuestion, corpus.docs, dir, SEARCH_STORE_OPTIONS)
+  const rows = fs.readFileSync(path.join(store.memoryDir, 'self-experience.jsonl'), 'utf8').trim().split('\n').map(JSON.parse)
+  assert.deepEqual(rows.map(row => row.then.state.episode), ['s001', 's002', 's003', 's003'], '会话 0 不写库但占 s000')
+  assert.equal(rows[0].then.state.at, '2024-01-02T10:00:00Z', 'search 的库开了 isoDates')
+  const rank = question => searchRanking({ ...searchQuestion, question }, corpus.docs, store)
+  assert.deepEqual(rank('museum'), [1], 's001 对回下标 1，不是组的先后，也不看改过名的 id')
+  assert.deepEqual(rank('bicycle'), [3], '两条经历同一组，只占一个名次')
+  assert.deepEqual(rank('bicycle museum'), [3, 1], '只含正分组，按分数排')
+  assert.deepEqual(rank('zzzz'), [], '没有正分组就是空排名，不补零分会话')
+})
+
+test('LongMemEval search：库没开 episode、写库清单对不上都直接报错，不悄悄算错', (t) => {
+  const corpus = buildCorpus(searchQuestion)
+  const plainDir = tmpDir('whale-longmemeval-search-plain-')
+  t.after(() => safeRemove(plainDir))
+  const plain = writeQuestionStore(searchQuestion, corpus.docs, plainDir)
+  assert.throws(() => searchRanking({ ...searchQuestion, question: 'museum' }, corpus.docs, plain), /会话序号/)
+  const dir = tmpDir('whale-longmemeval-search-mismatch-')
+  t.after(() => safeRemove(dir))
+  const store = writeQuestionStore(searchQuestion, corpus.docs, dir, SEARCH_STORE_OPTIONS)
+  const shifted = { ...store, idToDoc: new Map([...store.idToDoc].map(([id, doc]) => [id, doc === 1 ? 2 : doc])) }
+  assert.throws(() => searchRanking({ ...searchQuestion, question: 'museum' }, corpus.docs, shifted), /不属于这篇会话/)
+})
+
+test('LongMemEval search：空库返回空排名，命令行如实记空返回', (t) => {
+  const empty = {
+    ...inventedQuestion('search-empty-store', [{ id: 'x_answer_1', text: 'bicycle', answer: true }]),
+    haystack_sessions: [[{ role: 'assistant', content: 'bicycle', has_answer: true }]]
+  }
+  const corpus = buildCorpus(empty)
+  const dir = tmpDir('whale-longmemeval-search-empty-')
+  t.after(() => safeRemove(dir))
+  const store = writeQuestionStore(empty, corpus.docs, dir, SEARCH_STORE_OPTIONS)
+  assert.equal(store.experiences, 0)
+  assert.deepEqual(searchRanking(empty, corpus.docs, store), [])
+  const result = oneQuestionResult(t, 'search-empty', empty, 'search')
+  assert.deepEqual(result.rankers.search.emptyReturn.nonAbstention, { n: 1, empty: 1, emptyRate: 1 })
+  assert.equal(result.rankers.search.firstWrong.n, 0)
+})
+
+test('LongMemEval search 命令行：指标、空返回、首位错照现有口径；加 search 不改 literal 的结果', (t) => {
+  const dir = tmpDir('whale-longmemeval-search-cli-')
+  t.after(() => safeRemove(dir))
+  const input = path.join(dir, 'invented.jsonl')
+  writeJsonl(input, [...fixture, searchQuestion])
+  const run = rankers => {
+    const res = runEval(input, ['--rankers', rankers, '--json'])
+    assert.equal(res.status, 0, res.stderr)
+    const result = JSON.parse(res.stdout)
+    for (const ranker of Object.keys(result.rankers)) delete result.rankers[ranker].recallMs
+    return result
+  }
+  const both = run('literal,search')
+  assert.deepEqual(both.rankers.literal, run('literal').rankers.literal, 'search 另建库，literal 用的库和结果不变')
+  assert.match(both.config.searchRule, /isoDates、episode/)
+  const m = both.rankers.search
+  assert.equal(m.n, 3)
+  assert.equal(m['recall_all@1'], 1, '三道能答题的正确会话都排第一')
+  assert.equal(m['recall_any@50'], 1)
+  assert.deepEqual(m.emptyReturn, {
+    nonAbstention: { n: 4, empty: 1, emptyRate: 0.25 },
+    abstention: { n: 1, empty: 0, emptyRate: 0 }
+  }, '只有没有正确会话的那题空手；拒答题命中了 spaceship')
+  assert.equal(m.firstWrong.n, 3)
+  assert.equal(m.firstWrong.wrong, 0)
+  assert.ok(!('searchRule' in run('bm25').config), '没选 search 时 config 不多字段')
+})
+
+test('LongMemEval 报告：结果里有 search 时各表都带上它，声明了却没有结果就报错', () => {
+  const result = JSON.parse(fs.readFileSync(path.join(root, 'docs/reports/longmemeval-s-results.json'), 'utf8'))
+  const oracle = JSON.parse(fs.readFileSync(path.join(root, 'docs/reports/longmemeval-oracle-results.json'), 'utf8'))
+  const report = fs.readFileSync(path.join(root, 'docs/reports/longmemeval-zh.md'), 'utf8')
+  result.config.rankers = [...result.config.rankers, 'search']
+  result.rankers.search = structuredClone(result.rankers.literal)
+  result.rankers.search['recall_all@5'] = 0.987654321
+  const rendered = renderLongmemevalReport(result, report, oracle)
+  const block = name => rendered.slice(rendered.indexOf(`<!-- generated:${name} -->`), rendered.indexOf(`<!-- /generated:${name} -->`))
+  assert.ok(block('main').includes(`| \`search\` | 0.9877 (n=${result.rankers.search.n}) |`))
+  for (const name of ['by-type', 'empty', 'first-wrong', 'all-k', 'ranker-ms']) assert.match(block(name), /\| `search` \|/, `${name} 表带上 search`)
+  assert.doesNotMatch(block('empty'), /\| `bm25` \|/, '没有空返回统计的排序不进空返回表')
+  assert.equal(renderLongmemevalReport(result, rendered, oracle), rendered, '重复生成不漂移')
+  const missing = structuredClone(result)
+  delete missing.rankers.search
+  assert.throws(() => renderLongmemevalReport(missing, report, oracle), /缺少 config\.rankers 声明的排序结果：search/)
 })

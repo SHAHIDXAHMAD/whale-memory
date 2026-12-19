@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Added — 召回评测可以量主动查询档：`--rankers search`
+
+- `tools/eval-longmemeval.mjs`、`tools/eval-locomo.mjs`、`tools/eval-pa-mem-bench.mjs` 的 `--rankers` 多一个可选项 `search`：量主动查询档（`searchMemory` 背后的检索核心）在按预算装填之前的组名次，只含有分的组，按各工具现有的指标口径算召回。取行、筛行和投影跟 `searchMemory` 一样。不传 `--rankers` 时，跑哪几种、输出什么都跟以前一样。
+- LongMemEval、LoCoMo：search 每题（每段对话）另建一份按会话分组的库（开 `isoDates`、`episode`），一个会话一组，按会话序号对回会话；literal、hybrid 用的库不变。LoCoMo 的第 5 类照旧单列。
+- pa-mem-bench：事实不分组，search 跟 literal、hybrid 读同一份库；当日便签题跟 bm25 用同一份换过便签的语料。选了 search 时另报 bm25「只取正分」的诊断数（只留分数大于 0 的事实再截前 k），bm25 自己的结果不变。
+- 报告生成器认得 search：LongMemEval 的各表改成按结果里的 `config.rankers` 列排序，已发的报告不受影响。npm 包没有变化。
+
 ### Changed — `memory_search` 英文默认改成 top1whole 装法、32000 字
 
 - `searchMemory` 和 MCP 工具 `memory_search` 在英文（`lang: 'en'`）下换了默认装法（top1whole）：先放各段对话里跟问题对上的记录，再用剩下的预算优先把最相关的那段对话补全，然后补其余对话里用户说的话；字数不够时仍会省略一部分。`maxChars` 默认 32000；中文仍使用 v2 装法、默认 16000。显式传的 `maxChars` 照旧生效；想要更短的结果，请显式传 `maxChars`。

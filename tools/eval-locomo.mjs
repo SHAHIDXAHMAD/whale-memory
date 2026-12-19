@@ -12,8 +12,10 @@ import { experienceTexts } from './lib/longmemeval-corpus.mjs'
 import { evaluateRetrieval } from './lib/longmemeval-metrics.mjs'
 import { bm25Ranking, fusionRanking } from './eval-longmemeval.mjs'
 import { episodeNumber, locomoIsoDate } from './lib/eval-store-options.mjs'
+import { SEARCH_STORE_OPTIONS, episodeDocOf, searchDocRanking } from './lib/eval-search.mjs'
 
-const RANKERS = new Set(['bm25', 'fusion', 'literal', 'hybrid'])
+const RANKERS = new Set(['bm25', 'fusion', 'literal', 'hybrid', 'search'])
+const SEARCH_RULE = 'search 每段对话另建一份开了 isoDates、episode 的库；取行、筛行、投影照 searchMemory，用 rankAll 装填之前的组名次（只含正分组），组按 episode 序号（session_N 的 N）对回会话'
 export const LOCOMO_K = Object.freeze([1, 3, 5, 10])
 export const CATEGORY_NAMES = Object.freeze({ 1: '多跳', 2: '时间', 3: '开放域', 4: '单跳', 5: '对抗' })
 const FIXED_WRITE_AT = '2026-01-01T00:00:00.000Z'
@@ -25,7 +27,8 @@ function usage() {
   node tools/eval-locomo.mjs --data <json> [选项]
 
 选项：
-  --rankers bm25,fusion,literal,hybrid   逗号分隔，默认四种
+  --rankers bm25,fusion,literal,hybrid   逗号分隔，默认四种；另可选 search（主动查询档装填之前的组名次，
+                                         另建一份开了 isoDates、episode 的库）
   --out <json>                         同时写入 JSON 文件
   --json                               stdout 只输出 JSON（进度走 stderr）
   --help                               显示本说明`
@@ -48,7 +51,7 @@ export function parseArgs(argv) {
   if (out.help) return out
   if (!out.data) throw new Error(`必须给 --data\n${usage()}`)
   if (typeof out.rankers === 'string') out.rankers = [...new Set(out.rankers.split(',').map(x => x.trim()).filter(Boolean))]
-  if (!out.rankers.length || out.rankers.some(r => !RANKERS.has(r))) throw new Error('--rankers 只能含 bm25,fusion,literal,hybrid')
+  if (!out.rankers.length || out.rankers.some(r => !RANKERS.has(r))) throw new Error('--rankers 只能含 bm25,fusion,literal,hybrid,search')
   return out
 }
 
@@ -263,6 +266,9 @@ export function parseEvidence(evidence, docs) {
   return { correctDocs: [...new Set(correctDocs)], issues }
 }
 
+// 会话的 episode 序号用 session_N 的 N：写库和 search 对回会话用同一个取法
+const sessionNumberOf = doc => doc.number ?? Number(String(doc.id).slice(8))
+
 export function writeConversationStore(docs, dir, opts = {}) {
   const memoryDir = path.join(dir, 'memory')
   // 包括空会话在内，先验完所有日期和编号再写第一条；label 由调用方提供对话定位。
@@ -272,7 +278,7 @@ export function writeConversationStore(docs, dir, opts = {}) {
     return value
   }) : null
   const episodes = opts.episode ? docs.map((doc, index) => {
-    const value = episodeNumber(doc.number ?? Number(String(doc.id).slice(8)))
+    const value = episodeNumber(sessionNumberOf(doc))
     if (value === null) throw new Error(`${opts.label || '对话'} 会话下标 ${index} 会话编号无效`)
     return value
   }) : null
@@ -323,6 +329,13 @@ export function recallRanking(question, store, ranker) {
     }
   }
   return ranking
+}
+
+// search：store 必须用 SEARCH_STORE_OPTIONS 写（开 episode）。组按 episode 序号（session_N 的 N）对回会话下标
+export function searchRanking(question, docs, store) {
+  if (!store.experiences) return []
+  const episodeToDoc = new Map(docs.map((doc, index) => [episodeNumber(sessionNumberOf(doc)), index]))
+  return searchDocRanking(store.memoryDir, question, episodeDocOf(episodeToDoc, store.idToDoc))
 }
 
 function emptyMetrics() {
@@ -485,10 +498,16 @@ async function main() {
     turnCount += corpus.docs.reduce((sum, doc) => sum + doc.turnCount, 0)
     splitSessionCount += corpus.docs.filter(doc => experienceTexts(doc).length > 1).length
     const needsStore = args.rankers.some(r => r === 'literal' || r === 'hybrid')
-    const dir = needsStore ? fs.mkdtempSync(path.join(os.tmpdir(), 'whale-locomo-')) : null
+    const needsSearchStore = args.rankers.includes('search')
+    const dir = needsStore || needsSearchStore ? fs.mkdtempSync(path.join(os.tmpdir(), 'whale-locomo-')) : null
     try {
-      const store = needsStore ? writeConversationStore(corpus.docs, dir, { label: `conversation ${conversationIndex + 1}` }) : null
+      const label = `conversation ${conversationIndex + 1}`
+      const store = needsStore ? writeConversationStore(corpus.docs, dir, { label }) : null
+      // search 另写一份开了 isoDates、episode 的库；literal/hybrid 仍用上面那份，结果不受影响
+      const searchStore = needsSearchStore ? writeConversationStore(corpus.docs, path.join(dir, 'search'), { ...SEARCH_STORE_OPTIONS, label }) : null
+      // 两份库切分相同、经历条数相同，只记一次
       if (store) experienceCount += store.experiences
+      else if (searchStore) experienceCount += searchStore.experiences
       for (const [questionIndex, question] of conversation.qa.entries()) {
         questionCount++
         const category = question.category
@@ -500,7 +519,8 @@ async function main() {
           const rankerStarted = performance.now()
           const ranking = ranker === 'bm25' ? bm25Ranking(corpus.docs, question.question)
             : ranker === 'fusion' ? await fusionRanking(corpus.docs, question.question)
-              : recallRanking(question.question, store, ranker)
+              : ranker === 'search' ? searchRanking(question.question, corpus.docs, searchStore)
+                : recallRanking(question.question, store, ranker)
           rankerMs[ranker] += performance.now() - rankerStarted
           const accumulator = accumulators[ranker]
           if (category === 5) {
@@ -552,7 +572,8 @@ async function main() {
       categoryNames: CATEGORY_NAMES,
       writeClock: FIXED_WRITE_AT,
       writeClockRule: '每段对话从 writeClock 开始，每写入一条经历递增 1 ms；写入后立即恢复原 Date',
-      sampling: null
+      sampling: null,
+      ...(args.rankers.includes('search') ? { searchRule: SEARCH_RULE } : {})
     },
     conversations: {
       selected: conversationCount,

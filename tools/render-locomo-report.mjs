@@ -50,12 +50,15 @@ function mainTable(result) {
 }
 
 // 是否真的写过库，看实际写入的经历数，不从排序方式推断：空输入选了 literal 也没有建库
-const needsStore = result => rankersOf(result).some(ranker => ranker === 'literal' || ranker === 'hybrid')
+const STORE_RANKERS = new Set(['literal', 'hybrid', 'search'])
+const needsStore = result => rankersOf(result).some(ranker => STORE_RANKERS.has(ranker))
 const wroteStore = result => needsStore(result) && Number(result.conversations?.experiences) > 0
+// 沿用旧说法「literal/hybrid」；选了 search 时把它也写上
+const storeRankers = result => rankersOf(result).includes('search') ? 'literal/hybrid/search' : 'literal/hybrid'
 
 function storeNote(result) {
-  if (wroteStore(result)) return '是（literal/hybrid 需要临时库）'
-  if (needsStore(result)) return '否（选了 literal/hybrid，但输入里没有可写入的经历）'
+  if (wroteStore(result)) return `是（${storeRankers(result)} 需要临时库）`
+  if (needsStore(result)) return `否（选了 ${storeRankers(result)}，但输入里没有可写入的经历）`
   return '否（仅完整排序，没有调用写接口或创建临时库）'
 }
 

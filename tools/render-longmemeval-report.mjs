@@ -5,11 +5,28 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const MAIN = ['recall_all@5', 'ndcg_any@5', 'recall_all@10', 'ndcg_any@10']
-const RANKERS = ['bm25', 'fusion', 'literal', 'hybrid']
 const fixed = (value, digits = 4) => value === null || value === undefined ? 'N/A' : value.toFixed(digits)
 const seconds = value => fixed(value / 1000, 3)
 const bytes = value => value.toLocaleString('en-US')
 const mib = value => fixed(value / 1048576, 1)
+
+// 排序名单和先后照结果 JSON 的 config.rankers；声明了却没有结果就报错
+function rankersOf(result) {
+  const rankers = result?.config?.rankers
+  if (!Array.isArray(rankers) || !rankers.length) throw new Error('结果 JSON 的 config.rankers 必须是非空数组')
+  const seen = new Set()
+  for (const ranker of rankers) {
+    if (typeof ranker !== 'string' || !ranker || seen.has(ranker)) throw new Error('结果 JSON 的 config.rankers 含有空值或重复项')
+    seen.add(ranker)
+    if (!result.rankers || !result.rankers[ranker] || typeof result.rankers[ranker] !== 'object') {
+      throw new Error(`结果 JSON 缺少 config.rankers 声明的排序结果：${ranker}`)
+    }
+  }
+  return rankers
+}
+
+// 空返回和首位错只有会空手而归的排序才报（literal、hybrid、search）：看结果里有没有这一项
+const emptyRankersOf = result => rankersOf(result).filter(ranker => result.rankers[ranker].emptyReturn)
 
 function replaceBlock(markdown, name, table) {
   const begin = `<!-- generated:${name} -->`
@@ -27,7 +44,7 @@ function mainTable(result) {
     '| 排序 | recall_all@5 | ndcg_any@5 | recall_all@10 | ndcg_any@10 |',
     '| --- | ---: | ---: | ---: | ---: |'
   ]
-  for (const ranker of RANKERS) {
+  for (const ranker of rankersOf(result)) {
     const m = result.rankers[ranker]
     lines.push(`| \`${ranker}\` | ${MAIN.map(key => `${fixed(m[key])} (n=${m.n})`).join(' | ')} |`)
   }
@@ -39,7 +56,7 @@ function byTypeTable(result) {
     '| 排序 | question_type | n | recall_all@5 | ndcg_any@5 | recall_all@10 | ndcg_any@10 |',
     '| --- | --- | ---: | ---: | ---: | ---: | ---: |'
   ]
-  for (const ranker of RANKERS) {
+  for (const ranker of rankersOf(result)) {
     const m = result.rankers[ranker]
     for (const [type, bucket] of Object.entries(m.byType)) {
       lines.push(`| \`${ranker}\` | ${type} | ${bucket.n} | ${MAIN.map(key => `${fixed(bucket[key])} (n=${bucket.n})`).join(' | ')} |`)
@@ -54,7 +71,7 @@ function emptyTable(result) {
     '| 排序 | 非拒答空返回率（越低越好） | 拒答空返回率（越高越好） |',
     '| --- | ---: | ---: |'
   ]
-  for (const ranker of ['literal', 'hybrid']) {
+  for (const ranker of emptyRankersOf(result)) {
     const empty = result.rankers[ranker].emptyReturn
     const cells = [empty.nonAbstention, empty.abstention].map(x => `${x.empty}/${x.n} = ${fixed(x.emptyRate)}`)
     lines.push(`| \`${ranker}\` | ${cells.join(' | ')} |`)
@@ -67,7 +84,7 @@ function firstWrongTable(result) {
     '| 排序 | question_type | 非空返回 n | 首位错 | 首位错率 |',
     '| --- | --- | ---: | ---: | ---: |'
   ]
-  for (const ranker of ['literal', 'hybrid']) {
+  for (const ranker of emptyRankersOf(result)) {
     const first = result.rankers[ranker].firstWrong
     for (const [type, bucket] of Object.entries(first.byType || {})) {
       lines.push(`| \`${ranker}\` | ${type} | ${bucket.n} | ${bucket.wrong} | ${fixed(bucket.wrongRate)} |`)
@@ -82,7 +99,7 @@ function allKTable(result) {
     '| 排序 | 指标 | @1 | @3 | @5 | @10 | @30 | @50 |',
     '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |'
   ]
-  for (const ranker of RANKERS) {
+  for (const ranker of rankersOf(result)) {
     for (const metric of ['recall_any', 'recall_all', 'ndcg_any']) {
       const values = [1, 3, 5, 10, 30, 50].map(k => fixed(result.rankers[ranker][`${metric}@${k}`]))
       lines.push(`| \`${ranker}\` | ${metric} | ${values.join(' | ')} |`)
@@ -127,7 +144,7 @@ function runtimeTable(s, oracle) {
 
 function rankerMsTable(result) {
   return ['| 排序 | 排序函数累计耗时（秒） |', '| --- | ---: |',
-    ...RANKERS.map(ranker => `| \`${ranker}\` | ${seconds(result.rankers[ranker].recallMs)} |`)].join('\n')
+    ...rankersOf(result).map(ranker => `| \`${ranker}\` | ${seconds(result.rankers[ranker].recallMs)} |`)].join('\n')
 }
 
 function runSource(s, oracle) {

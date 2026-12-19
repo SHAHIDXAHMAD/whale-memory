@@ -6,10 +6,11 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
   LOCOMO_K, buildCorpus, metricAtK, parseEvidence, readLocomo,
-  recallRanking, validateConversation, writeConversationStore
+  recallRanking, searchRanking, validateConversation, writeConversationStore
 } from '../tools/eval-locomo.mjs'
 import { renderLocomoReport } from '../tools/render-locomo-report.mjs'
 import { bm25Ranking } from '../tools/eval-longmemeval.mjs'
+import { SEARCH_STORE_OPTIONS } from '../tools/lib/eval-search.mjs'
 import { safeRemove, tmpDir } from './_safety.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -442,4 +443,85 @@ test('LoCoMo 报告：单排序和双排序都能生成并通过 --check，仅�
   missing.config.rankers = ['bm25', 'fusion']
   missing.rankers = { bm25: missing.rankers.bm25 }
   assert.throws(() => renderLocomoReport(missing, savedReport), /缺少 config\.rankers 声明的排序结果：fusion/)
+})
+
+test('LoCoMo search：组按 session_N 的 N 对回会话下标，编号不连续、长会话多段只算一次、空库空排名', (t) => {
+  const conversation = {
+    sample_id: 'invented-search', qa: [],
+    conversation: {
+      speaker_a: 'Alice', speaker_b: 'Bob',
+      session_10_date_time: '1:05 pm on 2 March, 2024', session_10: [{ speaker: 'Bob', dia_id: 'D10:1', text: 'bicycle '.repeat(300).trim() }],
+      session_7_date_time: '12:05 pm on 1 March, 2024', session_7: [{ speaker: 'Alice', dia_id: 'D7:1', text: 'We visited the quiet museum.' }],
+      session_1_date_time: '12:05 am on 29 February, 2024', session_1: [{ speaker: 'Alice', dia_id: 'D1:1', text: 'I planted basil.' }]
+    }
+  }
+  const docs = buildCorpus(conversation).docs
+  assert.deepEqual(docs.map(doc => doc.id), ['session_1', 'session_7', 'session_10'])
+  const dir = tmpDir('whale-locomo-search-map-')
+  t.after(() => safeRemove(dir))
+  const store = writeConversationStore(docs, dir, { ...SEARCH_STORE_OPTIONS, label: 'conversation 1' })
+  const rows = fs.readFileSync(path.join(store.memoryDir, 'self-experience.jsonl'), 'utf8').trim().split('\n').map(JSON.parse)
+  assert.deepEqual(rows.map(row => row.then.state.episode), ['s001', 's007', 's010', 's010'])
+  assert.deepEqual(searchRanking('museum', docs, store), [1], 's007 对回下标 1，不是 7')
+  assert.deepEqual(searchRanking('bicycle', docs, store), [2], '一篇会话拆成两条经历也只占一个名次')
+  assert.deepEqual(searchRanking('basil museum bicycle', docs, store), [2, 0, 1])
+  assert.deepEqual(searchRanking('dragon', docs, store), [])
+
+  const emptyDocs = buildCorpus({ ...conversation, conversation: {
+    speaker_a: 'Alice', speaker_b: 'Bob', session_1_date_time: '12:05 am on 29 February, 2024', session_1: []
+  } }).docs
+  const emptyDir = tmpDir('whale-locomo-search-empty-')
+  t.after(() => safeRemove(emptyDir))
+  const emptyStore = writeConversationStore(emptyDocs, emptyDir, { ...SEARCH_STORE_OPTIONS, label: 'conversation 2' })
+  assert.equal(emptyStore.experiences, 0)
+  assert.deepEqual(searchRanking('museum', emptyDocs, emptyStore), [])
+
+  const plainDir = tmpDir('whale-locomo-search-plain-')
+  t.after(() => safeRemove(plainDir))
+  const plain = writeConversationStore(docs, plainDir, { label: 'conversation 1' })
+  assert.throws(() => searchRanking('museum', docs, plain), /会话序号/, '库没开 episode 就报错，不悄悄按经历排')
+})
+
+test('LoCoMo search 命令行：第 5 类单列，证据会话口径不变；只选 search 也记写入经历数，加 search 不改 literal', (t) => {
+  const dir = tmpDir('whale-locomo-search-cli-')
+  t.after(() => safeRemove(dir))
+  const input = path.join(dir, 'invented.json')
+  writeFixture(input)
+  const run = rankers => {
+    const res = runEval(input, ['--rankers', rankers, '--json'])
+    assert.equal(res.status, 0, res.stderr)
+    const result = JSON.parse(res.stdout)
+    for (const ranker of Object.keys(result.rankers)) delete result.rankers[ranker].recallMs
+    return result
+  }
+  const result = run('bm25,search')
+  assert.equal(result.conversations.experiences, 4, '只选 search 时经历数来自 search 的库')
+  assert.match(result.config.searchRule, /session_N 的 N/)
+  const m = result.rankers.search
+  assert.equal(m.n, 6)
+  close(m['recall_any@5'], 5 / 6)
+  close(m['recall_all@10'], 5 / 6)
+  assert.deepEqual(m.emptyReturn.adversarial, { n: 2, empty: 2, rate: 1 }, '两道对抗题都没有正分会话')
+  assert.deepEqual(m.adversarialFirstEvidence, { n: 0, hit: 0, rate: null })
+  assert.equal(m.emptyReturn.answerable.n, 9)
+  assert.equal(m.emptyReturn.answerable.empty, 3)
+  assert.equal(m.firstWrong.n, 6)
+  const both = run('literal,search')
+  assert.deepEqual(both.rankers.literal, run('literal').rankers.literal, 'search 另建库，literal 的结果不变')
+  assert.deepEqual(both.rankers.search, m)
+})
+
+test('LoCoMo 报告：选了 search 时写库说明带上它，复现命令照实际排序', () => {
+  const savedResult = JSON.parse(fs.readFileSync(path.join(root, 'docs/reports/locomo-results.json'), 'utf8'))
+  const savedReport = fs.readFileSync(path.join(root, 'docs/reports/locomo-zh.md'), 'utf8')
+  const result = structuredClone(savedResult)
+  result.config.rankers = ['bm25', 'search']
+  result.rankers = { bm25: result.rankers.bm25, search: structuredClone(result.rankers.literal) }
+  const rendered = renderLocomoReport(result, savedReport)
+  assert.match(rendered, /是（literal\/hybrid\/search 需要临时库）/)
+  assert.ok(rendered.includes('--rankers bm25,search '))
+  assert.match(rendered, /\| `search` \|/)
+  assert.equal(renderLocomoReport(result, rendered), rendered)
+  result.conversations.experiences = 0
+  assert.match(renderLocomoReport(result, savedReport), /否（选了 literal\/hybrid\/search，但输入里没有可写入的经历）/)
 })

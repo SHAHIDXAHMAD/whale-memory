@@ -9,17 +9,23 @@ import * as exp from '../packages/core/lib/self-experience.js'
 import { buildIndex, bm25Scores, tokensOf, variantsOf } from '../packages/core/lib/hybrid-recall.js'
 import { evaluateRetrieval } from './lib/longmemeval-metrics.mjs'
 import { isStagingCase, nonRetrievalReason, readCases, readDatasetMetadata, readSeedFacts } from './lib/pa-mem-bench-data.mjs'
+import { searchDocRanking, singleRowDocOf } from './lib/eval-search.mjs'
 
 export const PA_MEM_BENCH_K = Object.freeze([1, 3, 5, 10])
 export const FIXED_WRITE_AT = '2026-01-01T00:00:00.000Z'
-const RANKERS = new Set(['bm25', 'literal', 'hybrid'])
+const RANKERS = new Set(['bm25', 'literal', 'hybrid', 'search'])
+// 要写事实库的排序。search 跟 literal/hybrid 读同一份库（事实没有日期和 episode，不用另建）
+const STORE_RANKERS = new Set(['literal', 'hybrid', 'search'])
+const SEARCH_RULE = '取行、筛行、投影照 searchMemory，用 rankAll 装填之前的组名次（只含正分组）；事实没有 episode，每条经历自成一组，按写库清单对回事实；当日便签题跟 bm25 用同一份换过的语料'
+const BM25_POSITIVE_ONLY_RULE = 'diagnostics.bm25PositiveOnly 只在选了 search 时报：bm25 同一份索引和分数，只取分数 > 0 的事实再截前 k；只作报告，bm25 自己的结果不变'
 
 function usage() {
   return `用法：
   node tools/eval-pa-mem-bench.mjs --data <json或目录> [--data <json> ...] [选项]
 
 选项：
-  --rankers bm25,literal,hybrid   逗号分隔，默认三种
+  --rankers bm25,literal,hybrid   逗号分隔，默认三种；另可选 search（主动查询档装填之前的组名次），
+                                  选了 search 时另报 bm25「只取正分」的诊断数
   --out <json>                   同时写入结果 JSON
   --json                         stdout 只输出 JSON（进度走 stderr）
   --help                         显示本说明
@@ -44,7 +50,7 @@ function parseArgs(argv) {
   if (out.help) return out
   if (!out.data.length) throw new Error(`必须至少给一个 --data\n${usage()}`)
   if (typeof out.rankers === 'string') out.rankers = [...new Set(out.rankers.split(',').map(x => x.trim()).filter(Boolean))]
-  if (!out.rankers.length || out.rankers.some(ranker => !RANKERS.has(ranker))) throw new Error('--rankers 只能含 bm25,literal,hybrid')
+  if (!out.rankers.length || out.rankers.some(ranker => !RANKERS.has(ranker))) throw new Error('--rankers 只能含 bm25,literal,hybrid,search')
   return out
 }
 
@@ -198,6 +204,18 @@ function stableOrder(scores) {
 
 export function bm25Ranking(index, query) {
   return stableOrder(bm25Scores(index, tokensOf(variantsOf(query).join(' '))))
+}
+
+// 诊断：跟 bm25Ranking 同一份分数和顺序，只留分数 > 0 的事实，再交给指标截前 k
+export function bm25PositiveRanking(index, query) {
+  const scores = bm25Scores(index, tokensOf(variantsOf(query).join(' ')))
+  return stableOrder(scores).filter(i => scores[i] > 0)
+}
+
+// search：跟 literal/hybrid 读同一份库；事实没有 episode，每条经历自成一组，按写库清单对回事实下标
+export function searchRanking(query, store) {
+  if (!store.experiences) return []
+  return searchDocRanking(store.memoryDir, query, singleRowDocOf(store.idToFact))
 }
 
 export function recallRanking(query, store, ranker) {
@@ -379,11 +397,14 @@ async function evaluateDataset(file, args, allInputs, started) {
   let stagingAdapted = 0
   let cases = 0
   let peakRss = process.memoryUsage().rss
-  const needsStore = args.rankers.some(ranker => ranker === 'literal' || ranker === 'hybrid')
+  const needsStore = args.rankers.some(ranker => STORE_RANKERS.has(ranker))
+  // bm25「只取正分」诊断跟 search 一起报，所以选了 search 也要建 bm25 索引
+  const positiveOnly = args.rankers.includes('search') ? createCaseAccumulator() : null
+  const needsIndex = args.rankers.includes('bm25') || positiveOnly !== null
   const dir = needsStore ? fs.mkdtempSync(path.join(process.cwd(), '.whale-pa-mem-bench-')) : null
   try {
     const store = needsStore ? writeFactStore(facts, dir) : null
-    const index = args.rankers.includes('bm25') ? buildIndex(facts.map(fact => fact.text)) : null
+    const index = needsIndex ? buildIndex(facts.map(fact => fact.text)) : null
     for await (const testCase of readCases(file, new Set(factIds))) {
       cases++
       increment(categories, testCase.category)
@@ -405,14 +426,18 @@ async function evaluateDataset(file, args, allInputs, started) {
       const stagingDir = staging && needsStore ? fs.mkdtempSync(path.join(process.cwd(), '.whale-pa-mem-bench-staging-')) : null
       try {
         // 便签只在本题库可见，避免上一题的当日内容污染下一题；基础库仍是一题集一个。
+        // search 读的 activeStore 和 bm25 用的 activeIndex 是同一份换过的语料（adapted.facts）。
         const activeStore = stagingDir ? writeFactStore(adapted.facts, stagingDir) : store
-        const activeIndex = staging && args.rankers.includes('bm25') ? buildIndex(adapted.facts.map(fact => fact.text)) : index
+        const activeIndex = staging && needsIndex ? buildIndex(adapted.facts.map(fact => fact.text)) : index
         for (const ranker of args.rankers) {
           const rankerStarted = performance.now()
-          const ranking = ranker === 'bm25' ? bm25Ranking(activeIndex, adapted.testCase.query) : recallRanking(adapted.testCase.query, activeStore, ranker)
+          const ranking = ranker === 'bm25' ? bm25Ranking(activeIndex, adapted.testCase.query)
+            : ranker === 'search' ? searchRanking(adapted.testCase.query, activeStore)
+              : recallRanking(adapted.testCase.query, activeStore, ranker)
           rankerMs[ranker] += performance.now() - rankerStarted
           addCaseResult(accumulators[ranker], adapted.testCase, ranking, adapted.corpusIds)
         }
+        if (positiveOnly) addCaseResult(positiveOnly, adapted.testCase, bm25PositiveRanking(activeIndex, adapted.testCase.query), adapted.corpusIds)
       } finally {
         if (stagingDir) fs.rmSync(stagingDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
       }
@@ -444,6 +469,7 @@ async function evaluateDataset(file, args, allInputs, started) {
     rankers: Object.fromEntries(args.rankers.map(ranker => [ranker, {
       ...finalizeCaseAccumulator(accumulators[ranker]), recallMs: Math.round(rankerMs[ranker])
     }])),
+    ...(positiveOnly ? { diagnostics: { bm25PositiveOnly: finalizeCaseAccumulator(positiveOnly) } } : {}),
     runtime: { totalMs: Math.round(performance.now() - datasetStarted), peakRssBytes: peakRss }
   }
 }
@@ -479,7 +505,8 @@ async function main() {
       invalidFacts: 'invalidAt 非空的事实照常写入；validAt 与 invalidAt 只放 state，不做有效期过滤',
       seedFactsReferenceRule: '先解析数据目录内的 seedFactsRef；原路径不存在时只尝试同目录同名文件',
       nonRetrievalCases: '保留在 cases 和分类总数中；没有 query+expectedFactIds 的写入/Dreaming/安全协议不伪造检索题，单列 nonRetrievalUnsupported',
-      stagingCases: '每题独立临时库写入该题 stagingNotes；expectedStagingTexts 逐项 includes 匹配唯一便签并映射到独立命名空间的合成 id，找不到或有歧义时报错，mustNotHitStaging=true 的期望为空'
+      stagingCases: '每题独立临时库写入该题 stagingNotes；expectedStagingTexts 逐项 includes 匹配唯一便签并映射到独立命名空间的合成 id，找不到或有歧义时报错，mustNotHitStaging=true 的期望为空',
+      ...(args.rankers.includes('search') ? { searchRule: SEARCH_RULE, bm25PositiveOnlyRule: BM25_POSITIVE_ONLY_RULE } : {})
     },
     datasets,
     runtime: {
@@ -499,11 +526,13 @@ async function main() {
   else {
     for (const dataset of datasets) {
       console.log(`${dataset.data.path}：事实 ${dataset.scope.seedFacts}，正例 ${dataset.scope.positive}，负例 ${dataset.scope.negative}`)
+      const number = value => value === null ? 'N/A' : value.toFixed(6)
       for (const ranker of args.rankers) {
         const metrics = dataset.rankers[ranker]
-        const number = value => value === null ? 'N/A' : value.toFixed(6)
         console.log(`  ${ranker.padEnd(7)} recall_any@5=${number(metrics['recall_any@5'])} 正确拒答率=${number(metrics.correctRejection.correctRejectionRate)}`)
       }
+      const diagnostic = dataset.diagnostics?.bm25PositiveOnly
+      if (diagnostic) console.log(`  诊断：bm25 只取正分 recall_any@5=${number(diagnostic['recall_any@5'])} 正确拒答率=${number(diagnostic.correctRejection.correctRejectionRate)}`)
     }
     console.log(`总用时 ${(result.runtime.totalMs / 1000).toFixed(1)} 秒，采样 RSS 峰值 ${(peakRss / 1048576).toFixed(1)} MiB`)
   }

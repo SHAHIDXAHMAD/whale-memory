@@ -15,18 +15,23 @@ import { buildCorpus, experienceTexts, isAbstention } from './lib/longmemeval-co
 import { beforeImaginedLabel } from '../packages/core/lib/event-evidence.js'
 import { LONGMEMEVAL_K, addMetrics, createMetricAccumulator, evaluateRetrieval, finalizeMetrics } from './lib/longmemeval-metrics.mjs'
 import { episodeNumber, longmemevalIsoDate } from './lib/eval-store-options.mjs'
+import { SEARCH_STORE_OPTIONS, episodeDocOf, searchDocRanking } from './lib/eval-search.mjs'
 
-const RANKERS = new Set(['bm25', 'fusion', 'literal', 'hybrid'])
+const RANKERS = new Set(['bm25', 'fusion', 'literal', 'hybrid', 'search'])
+// 只返回正分结果、会空手而归的排序：另报空返回和首位错
+const EMPTY_RANKERS = new Set(['literal', 'hybrid', 'search'])
 const SPLITS = new Set(['dev', 'holdout', 'all'])
 const MAIN_KEYS = ['recall_all@5', 'ndcg_any@5', 'recall_all@10', 'ndcg_any@10']
 const FIXED_WRITE_AT = '2026-01-01T00:00:00.000Z'
+const SEARCH_RULE = 'search 每题另建一份开了 isoDates、episode 的库；取行、筛行、投影照 searchMemory，用 rankAll 装填之前的组名次（只含正分组），组按 episode 序号对回会话下标'
 
 function usage() {
   return `用法：
   node tools/eval-longmemeval.mjs --data <jsonl> [选项]
 
 选项：
-  --rankers bm25,fusion,literal,hybrid   逗号分隔，默认四种
+  --rankers bm25,fusion,literal,hybrid   逗号分隔，默认四种；另可选 search（主动查询档装填之前的组名次，
+                                         另建一份开了 isoDates、episode 的库）
   --limit N                            只评测目标分组里的前 N 题；输入 SHA-256 仍按完整文件计算
   --sample N --seed S                  先按 split 过滤，再按 question_type 轮流抽 N 题，seed 默认 1217
   --split dev|holdout|all               sha256(question_id) 首位 0–7 / 8–f / 全部，默认 all
@@ -55,7 +60,7 @@ function parseArgs(argv) {
   if (!out.data) throw new Error(`必须给 --data\n${usage()}`)
   if (!SPLITS.has(out.split)) throw new Error('--split 只能是 dev、holdout 或 all')
   if (typeof out.rankers === 'string') out.rankers = [...new Set(out.rankers.split(',').map(x => x.trim()).filter(Boolean))]
-  if (!out.rankers.length || out.rankers.some(r => !RANKERS.has(r))) throw new Error('--rankers 只能含 bm25,fusion,literal,hybrid')
+  if (!out.rankers.length || out.rankers.some(r => !RANKERS.has(r))) throw new Error('--rankers 只能含 bm25,fusion,literal,hybrid,search')
   for (const key of ['limit', 'sample']) {
     if (out[key] === undefined) continue
     const n = Number(out[key])
@@ -338,6 +343,14 @@ export function recallRanking(question, docs, store, ranker) {
   return ranking
 }
 
+// search：store 必须用 SEARCH_STORE_OPTIONS 写（开 episode）。组按 episode 序号对回会话下标，
+// 序号就是 haystack 下标（空会话也占号），不靠会被改成 noans 的会话 id
+export function searchRanking(question, docs, store) {
+  if (!store.experiences) return []
+  const episodeToDoc = new Map(docs.map((_, index) => [episodeNumber(index), index]))
+  return searchDocRanking(store.memoryDir, question.question, episodeDocOf(episodeToDoc, store.idToDoc))
+}
+
 function emptyReturnStats() {
   return { nonAbstention: { n: 0, empty: 0 }, abstention: { n: 0, empty: 0 } }
 }
@@ -411,16 +424,20 @@ async function main() {
     if (abstention) excludedAbstention++
     else if (!corpus.correctDocs.length) excludedNoCorrect++
     const needsStore = args.rankers.some(r => r === 'literal' || r === 'hybrid')
-    const dir = needsStore ? fs.mkdtempSync(path.join(os.tmpdir(), 'whale-longmemeval-')) : null
+    const needsSearchStore = args.rankers.includes('search')
+    const dir = needsStore || needsSearchStore ? fs.mkdtempSync(path.join(os.tmpdir(), 'whale-longmemeval-')) : null
     try {
       const store = needsStore ? writeQuestionStore(question, corpus.docs, dir) : null
+      // search 另写一份开了 isoDates、episode 的库；literal/hybrid 仍用上面那份，结果不受影响
+      const searchStore = needsSearchStore ? writeQuestionStore(question, corpus.docs, path.join(dir, 'search'), SEARCH_STORE_OPTIONS) : null
       for (const ranker of args.rankers) {
         const rankerStarted = performance.now()
         const ranking = ranker === 'bm25' ? bm25Ranking(corpus.docs, question.question)
           : ranker === 'fusion' ? await fusionRanking(corpus.docs, question.question)
-            : recallRanking(question, corpus.docs, store, ranker)
+            : ranker === 'search' ? searchRanking(question, corpus.docs, searchStore)
+              : recallRanking(question, corpus.docs, store, ranker)
         rankerMs[ranker] += performance.now() - rankerStarted
-        if (ranker === 'literal' || ranker === 'hybrid') {
+        if (EMPTY_RANKERS.has(ranker)) {
           const bucket = abstention ? emptyReturns[ranker].abstention : emptyReturns[ranker].nonAbstention
           bucket.n++
           if (!ranking.length) bucket.empty++
@@ -463,7 +480,8 @@ async function main() {
       splitRule: 'sha256(question_id) 第一个十六进制字符：0–7=dev，8–f=holdout',
       writeClock: FIXED_WRITE_AT,
       writeClockRule: '每题从 writeClock 开始，每写入一条经历递增 1 ms；写入后立即恢复原 Date',
-      sampling: args.sample !== undefined ? '先按 split 过滤，再按 question_type 分组；各组以 sha256(seed, question_id, lineNumber) 排序并轮流取题，某型耗尽后由剩余题型继续补足' : null
+      sampling: args.sample !== undefined ? '先按 split 过滤，再按 question_type 分组；各组以 sha256(seed, question_id, lineNumber) 排序并轮流取题，某型耗尽后由剩余题型继续补足' : null,
+      ...(args.rankers.includes('search') ? { searchRule: SEARCH_RULE } : {})
     },
     questions: {
       selected: processed,
@@ -475,7 +493,7 @@ async function main() {
     },
     rankers: Object.fromEntries(args.rankers.map(ranker => [ranker, {
       ...finalizeMetrics(accumulators[ranker]),
-      ...(ranker === 'literal' || ranker === 'hybrid' ? {
+      ...(EMPTY_RANKERS.has(ranker) ? {
         emptyReturn: finalizeEmptyReturn(emptyReturns[ranker]),
         firstWrong: finalizeFirstWrong(firstWrong[ranker])
       } : {}),
