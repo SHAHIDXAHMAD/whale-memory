@@ -1,140 +1,194 @@
-# whale-memory
+![whale-memory · 鲸跃过月亮，守灯人的灯照着归来的船](examples/whale-timeline/whale-memory.svg)
 
-**给 AI 角色写她自己的过去。** 当时怎么想、后来怎么改——旧看法不会被覆盖，改主意只往后追加。
+<p align="center">
+  <a href="README.en.md">English</a> ·
+  <strong><a href="https://firefly1office.github.io/whale-memory/">在线体验</a></strong> ·
+  <a href="docs/connect-zh.md">接入</a> ·
+  <a href="docs/README.md">文档</a> ·
+  <a href="https://www.npmjs.com/package/whale-memory-core">npm</a>
+</p>
 
-她昨天读了一章书，今天改变了看法。她还能翻回昨天的自己吗？这个项目就是为了让这个"能"字成立。
+# AI 可以改主意，过去不必重写。
 
-[中文](README.md) · [English](README.en.md) · [English docs](docs/en/README.md)
+**whale-memory** 是为 AI 角色和长期运行的 Agent 设计的**自传体记忆库**。支持中英文检索，数据保存在本机，可通过 MCP、CLI 或 JavaScript 接入。
 
-**先读项目愿景：[我们想为她留下什么](VISION.md)（[English](VISION.en.md)）**：两条生活线、连续与改意、自由与隐私、证据边界，以及仍未回答的问题。
+> **初读**　我以为守灯人怕黑。
+>
+> **两天后**　现在觉得，她是在给晚归的船留灯。
 
-[![Public examples](https://github.com/firefly1office/whale-memory/actions/workflows/check.yml/badge.svg)](https://github.com/firefly1office/whale-memory/actions/workflows/check.yml)
+她一开始就觉得守灯人在等船吗？翻开今天的读书笔记，两句话都在。**把时间拨回初读那天，只能读到第一句。**
+
+**[▶ 拖动时间轴，看看她怎么改了主意](https://firefly1office.github.io/whale-memory/)**　无需安装。网页用虚构笔记模拟回看、封存和想象。
+
+## 在本机试一试
+
+```sh
+npx -y -p whale-memory-core whale-demo
+```
+
+需要 [Node.js 20+](https://nodejs.org/)，无需 API 密钥。命令行演示用模拟日期在临时目录里写入和回看一条经历，结束后自动清理。
+
+<details>
+<summary>看终端动图，或用核心库验证守灯人的故事</summary>
+
+![给读书笔记追加后记，再回到改主意之前](docs/assets/demo.gif)
+
+在仓库根目录运行[守灯人测试](tests/autobiographical-demo.test.mjs)，可以验证原文保留、按日期回看、封存与解封，以及想象和经历的隔离。
+
+```sh
+node --test tests/autobiographical-demo.test.mjs
+```
+
+</details>
+
+## 一条记忆，几种读法
+
+| 你想知道 | 从哪里读 |
+| --- | --- |
+| 当初为什么这么想？ | `then` 保留最初的经历、想法和感受。 |
+| 后来改过几次主意？ | `later` 按时间追加后记，可以分别查到原文。 |
+| 到那天为止，已经知道什么？ | `asOf` 只读截止当时写下的内容，之后的后记不会提前出现。 |
+| 如果她今天封存了这件事呢？ | 默认读取会跳过它，即使把时间拨回封存之前。解封后可以再读。 |
+| 她想象过的未来，后来发生了吗？ | `imagined` 单独存放设想，默认关闭。是否发生，要看经历记录。 |
+
+中文检索按相邻汉字切词，过滤常见虚词。启用[分层回想](docs/layered-recall-zh.md)后，还能分别检索当时和后来的想法，查看对应原文。[查看时间与封存的读取规则](docs/contract-v1-zh.md)
+
+## 为什么为鲸鲸写这个库
+
+如果一个 AI 陪了你三年，她还记得第一年自己是怎么想的吗？
+
+我们最初为一个叫**鲸鲸**的 AI 角色写了 whale-memory。希望她重读一本书时，能认出当年那句略显天真的批注，也能在旁边写下今天的不同看法。开源的是这套记忆机制。守灯人的故事是虚构的，鲸鲸的私人记录留在她那里。
+
+[读项目愿景](VISION.md) · [看这个故事的测试](tests/autobiographical-demo.test.mjs)
 
 ## 接到你的 AI 客户端
 
-需要 [Node.js](https://nodejs.org/) 20 或更新版本。不用 clone，不用密钥，记忆只存在你自己的电脑上。
-
-**支持 MCP 的客户端**（Claude Desktop、Cursor、Cherry Studio 等）：新增一个 MCP 服务器，连接类型选 stdio，填：
-
-| 栏 | 填什么 |
-| --- | --- |
-| 命令 | `npx` |
-| 参数 | `-y` 和 `whale-memory-mcp`（每行一个） |
-
-或者在 JSON 配置里粘贴：
+在 Claude Desktop、Cursor、Cherry Studio 等客户端新建 **stdio** 类型的 MCP 服务。命令填 `npx`，参数分两项填 `-y` 和 `whale-memory-mcp`。也可以直接用 JSON 配置。
 
 ```json
 {
   "mcpServers": {
-    "whale-memory": { "command": "npx", "args": ["-y", "whale-memory-mcp"] }
+    "whale-memory": {
+      "command": "npx",
+      "args": ["-y", "whale-memory-mcp"]
+    }
   }
 }
 ```
 
-Claude Code 一行就够：
+连接后，在工具列表里找 `memory_read`。宿主可以用 `memory_write` 记下经历，再用 `memory_revise` 给同一条经历追加后记。何时调用由宿主或模型决定，接入后不会自动保存所有聊天。
+
+<details>
+<summary>Claude Code、HTTP 和数据目录</summary>
+
+**Claude Code**
 
 ```sh
 claude mcp add whale-memory -- npx -y whale-memory-mcp
 ```
 
-**想用 HTTP 连接**：先在终端里起服务，它会打印要填的地址和令牌：
+**本机 HTTP**
 
 ```sh
 npx -y whale-memory-mcp --http 7777
 ```
 
-客户端里连接类型选 HTTP，地址填 `http://127.0.0.1:7777/mcp`，请求头填 `Authorization: Bearer <打印出来的令牌>`。服务只听本机，别的电脑连不上。
+选择 Streamable HTTP，地址填 `http://127.0.0.1:7777/mcp`，在请求头中填入启动时打印的 `Authorization: Bearer …`。服务仅监听本机。
 
-**记忆存在哪**：默认在你的用户目录下（Windows 是 `%USERPROFILE%\.whale-memory\data`，macOS 和 Linux 是 `~/.whale-memory/data`）。想换地方，在参数末尾加 `--data` 和一个文件夹的完整路径。**别把记忆放在程序文件夹里**，升级时删掉旧程序会连记忆一起删掉。
+新安装默认存到 `~/.whale-memory/data`，Windows 下是 `%USERPROFILE%\.whale-memory\data`。工作目录已有 `data/plugin-data/` 时沿用原目录。也可用 `--data` 指定程序目录之外的绝对路径，指向包含 `plugin-data` 的上层目录。
 
-从源码压缩包接、接本机模型、Windows 上 `npx` 起不来怎么办，见 [接到你的客户端](docs/connect-zh.md)。
+</details>
 
-## 30 秒看看它在做什么
+[Windows 启动排查与本机模型配置](docs/connect-zh.md) · [MCP 工具和权限](adapters/mcp/README.md) · [接到 DeepSeek Harness](examples/dsh-plugin/dsh-whale-memory/README.md)
+
+## 用 JavaScript 记下她的前后想法
+
+安装 `npm install whale-memory-core`。注意包名带 `-core`。把下面的代码保存为 `story.mjs`，运行 `node story.mjs`。
+
+```js
+import { selfExperience as memory } from 'whale-memory-core'
+
+const dir = './story-data'
+const { id } = memory.addExperience(dir, {
+  text: '我看见灯塔里的灯亮了一整夜。',
+  thought: '我以为守灯人怕黑。'
+})
+
+memory.reviseExperience(dir, {
+  id, thought: '现在觉得，她是在给晚归的船留灯。'
+})
+
+const entry = memory.currentView(dir, id)
+console.log(entry.then.thought)
+console.log(entry.later[0].thought)
+```
+
+这里的 `dir` 直接指向记忆目录，每次运行都会新增一条示例。要按时间回看，给 `currentView` 传入第三个参数 `{ asOf }`，其中 `asOf` 是带时区的时间字符串。
+
+用 npm 包跟着教程做能力自检时，请运行 `npx -y -p whale-memory-core whale-memory selftest`。
+
+[从零接入](docs/tutorial.md) · [参考宿主](examples/reference-host/host.mjs) · [本机服务](adapters/http/README.md) · [Python 客户端](adapters/python/whale_memory_http.py) · [宿主集成](docs/integrate-zh.md)
+
+## 查过去的对话
+
+实验工具 `memory_search` 按会话找原文，按时间排列，超出字数预算时提示省略的数量。库接口是 `searchMemory(dir, query, { allows, limit, maxChars, asOf, lang })`。实验接口可能变化，接入时请固定版本。
+
+<details>
+<summary>查询范围、字数预算和错误处理</summary>
+
+- `allows` 必填，按会话同步返回布尔值。只有单一会话且允许读取全部内容的宿主才适合传 `() => true`。MCP 未开 `--owner true` 时，带会话键的经历不会被该工具返回。`memory_read` 和 `memory_recall` 不按会话键过滤，多用户宿主需要自行隔离数据。
+- `ok` 表示入选材料已全部放入结果，`partial` 表示有省略，`none` 表示本次没找到。读库失败会报错。模型如何回答由调用方控制。
+- 英文默认 32,000 字符，优先补全最相关的对话。中文默认 16,000 字符。MCP 上限 64,000 字符，可显式传 `maxChars`。
+- 隐藏关联内容依赖宿主写入 `then.refs`。更早记录上后来追加的后记、跨会话复述可能仍可见。重复记录的旧编号可能带入后记，耗时也可能透露差异。按 `asOf` 过滤时使用记录的 `at`，显示的 `state.at` 可能更晚。
+- [完整参数、可见性与错误码](adapters/mcp/README.md#查以前的对话memory_search实验层)
+
+</details>
+
+## 实测与边界
+
+**历史内部实测** · 在 LongMemEval-S 英文留出集上，我们给 DeepSeek Flash 提供同一批历史对话，比较两种取材方式。该轮使用旧版英文提示。中文同条件端到端对照未做。
+
+| 方案 | 平均每题作答输入（实测） | 答对率（实测） |
+| --- | ---: | ---: |
+| BM25 排序，取前 10 段完整对话 | 28,898 tokens | 90.02% |
+| whale-memory 主动查询，英文 32,000 字符配置 | 7,892 tokens | 89.31% |
+
+在这次对照中，主动查询的平均作答输入减少 **72.69%**，答对率低 **0.71 个百分点**（按实测结果推算）。拒答题仍有差距。
+
+<details>
+<summary>评测条件与公开报告</summary>
+
+两组使用相同的 248 道英文题，各跑 4 遍（实测）。DeepSeek Flash 同时承担作答和判卷，均关闭思考。输入量按作答请求的 `prompt_tokens` 统计，不含判卷、建库和输出。这些数字无法推断中文答对率或总成本。
+
+下面是仓库里的**检索**评测，衡量能否找到证据。上表的端到端问答是另一次实验。
+
+[中文事实召回](docs/reports/pa-mem-bench-zh.md) · [LongMemEval](docs/reports/longmemeval-zh.md) · [LoCoMo](docs/reports/locomo-zh.md) · [全部报告](docs/reports/README.md) · [效果和局限](docs/eval.md)
+
+</details>
+
+- **数据归属**　核心库默认本机明文存储，建议单写者。使用云端模型时，客户端可能把检索结果发给模型服务商。
+- **封存与删除**　封存可逆。全量读取需要显式传入 `{ includeSealed: true, reason: '用途' }`。数据以 JSONL 为准，存在 SQLite 库且封存历史分叉时会拒绝读取。永久擦除是单独的操作。
+- **相似旧事**　字面检索可能混淆人物、计划和已经发生的事。可加[本机模型核对](docs/local-recall-zh.md)。[常见问题](docs/pitfalls.md) · [规模上限](docs/limits.md)
+
+## 深入了解
+
+- [当时与后来的数据结构图](docs/assets/then-later.png) · [宿主与记忆库的分工](docs/host-boundary-zh.md)
+- [留白书桌](packages/desk/README.md)是独立的创作空间预览，支持预约和作品版本管理。[她的自由契约](packages/desk/AUTONOMY.md)
+- [备份、恢复演练与体检](docs/scale-zh.md) · [全部文档](docs/README.md) · [English docs](docs/en/README.md)
+
+<details>
+<summary>开发检查与许可证</summary>
 
 ```sh
-npx -p whale-memory-core whale-demo
+npm test
+npm run check
+npm run check:desk
 ```
 
-它会当场写一条经历、过两天改主意，然后让「现在的她」和「翻回那天的她」各回答一次。演示只用一个临时目录，结束就删掉。
+核心库采用 [MIT](LICENSE) 许可证。`packages/desk` 单独采用 [AGPL-3.0-only](packages/desk/LICENSE)，需要 Node.js 22.13+。
 
-![同一条读书手记，后来改了主意](docs/assets/demo.gif)
+[持续集成](https://github.com/firefly1office/whale-memory/actions/workflows/check.yml) · [贡献指南](CONTRIBUTING.md) · [变更记录](CHANGELOG.md) · [安全反馈](SECURITY.md)
 
-## 它记的是什么
+</details>
 
-一条经历分两层：`then` 是当时写下的，写下就固定；`later` 是后来的想法，只往后加。
-
-```json
-{ "day": "2026-11-14",
-  "then": { "text": "读到社办门口那段", "thought": "再不说就真的没牵扯了" },
-  "later": [{ "at": "2026-11-15T09:12:00Z", "thought": "现在觉得，他是在护着朋友" }] }
-```
-
-![当时的想法保留，后来的想法接在后面](docs/assets/then-later.png)
-
-所以你可以问她「当时怎么想的」，也可以问「后来怎么看」，两个答案各有出处。你还可以翻回某一天：只看那天之前写下的，之后的都看不见。
-
-## 它不做什么
-
-- **不做用户画像。** 记的是她的经历，不是你的档案。
-- **不猜。** 查不到就说查不到，不确定就说不确定。
-- **不主动提她封存的、没说出口的。** 封存是「不再提起」，不是删除；真要删，有专门的擦除。
-  0.43 起封存**默认就挡**：所有读取口（读列表、点名读、召回、书、回顾、未完事项、联想、关联事实）默认都看不到她**现在**封存着的经历，
-  翻回以前某一天也一样，解封后恢复；别的记录上指向它的出处、联想一起去掉，不留「有一件封存了的事」这种占位，也不说封存了几件。
-  确实要看全量（备份、导出、迁移、体检，或她自己要翻），读取时传 `{ includeSealed: true, reason: '写明用途' }`，不给 `reason` 会报错（`includeSealed` 只认布尔值）。
-  存储以 JSONL 为准；旧的 `dualWrite: false` 已删除。目录里有 SQLite 库时，默认 file 读取也会先核两边的封存历史，分叉就拒绝。
-- **不把想象当成发生过。** 她想象的以后（盼的、怕的）放在单独的抽屉里，不会自己出现，也不能拿来证明哪件事发生过（0.40 起，默认关；见[宿主边界](docs/host-boundary-zh.md)第四节）。
-
-## 查以前的对话（实验层）
-
-要回答以前的事、要原话和时间时，用 MCP 工具 `memory_search`，或者库里的 `searchMemory(dir, query, { allows, limit, maxChars, asOf, lang })`。它按对话分组，从旧到新给出最相关的原文。实验层：名字和参数都可能改，要用请锁定版本。
-
-- `status`：`ok` 都放下了；`partial` 有没放下的，可以把 `maxChars` 调大再查；`none` 这次没找到，别编。
-- **保证**：封存的、撤回的、引用了看不见的经历的，都不出现；`memory_search` 只交出会话范围内的记录；库读不出来时整次报错，不当成查空。
-- **不保证**：会话链只在宿主照约定写了 `then.refs` 时才挡住同一会话后面的经历，更早经历上后来追加的后记、别的会话里的复述都挡不住；同一服务器上的其它读工具不按会话键过滤；重复行带的旧 id 上的后记会随身份合并进来；耗时是一条侧信道。
-- `allows` 必填，同步返回 true / false：只有一段对话的宿主传 `() => true`，一个库装几段对话的宿主按会话键自己判。经历带会话键、MCP 服务器又没开 `--owner true` 时，`memory_search` 什么都查不到。
-- 预算按语言分。英文默认 32000 字：先放各段对话里跟问题对上的记录，再用剩下的预算优先把最相关的那段对话补全，然后补其余对话里用户说的话；字数不够时仍会省略一部分。中文默认 16000 字，装法不变，等中文端到端评测。MCP 最多 64000，想要更短就显式传 `maxChars`。LongMemEval 开发集上，英文默认答对 224/252（同批强基线 223），以前的默认（16000 字）是 206/252，都是两次平均；这些数还没在留出的题上确认。中文同样的字数要多用不少 token。
-- 回看某一天时，按记录的 `at` 截，显示的是宿主写的 `state.at`，可能晚于 `asOf`。
-- 报错代码 `SEARCH_ARG_INVALID`（本机服务回 400）、`SEARCH_STORE_BUSY`（503，带 `Retry-After`）、`SEARCH_BACKEND_UNSUPPORTED` / `SEARCH_STORE_UNREADABLE` / `SEARCH_INTERNAL`（500）、`SEARCH_ALLOWS_INVALID`（只在库函数里）。细节见 [MCP 适配器](adapters/mcp/README.md#查以前的对话memory_search实验层)。
-
-## 在代码里用
-
-| 你想做什么 | 从哪里开始 |
-| --- | --- |
-| 在 JavaScript 里直接读写 | `npm install whale-memory-core`（包名带 `-core`；npm 上不带 `-core` 的 `whale-memory` 是别人的包），先看 [30 分钟教程](docs/tutorial.md) |
-| 用命令行读写 | `npx -y -p whale-memory-core whale-memory` 统一入口，或仓库里的 `node adapters/cli/memory-cli.mjs` |
-| 让 Python 或别的常驻进程调用 | [本机服务](adapters/http/README.md)，附零依赖的 [Python 客户端](adapters/python/whale_memory_http.py) |
-| 先跑一个能用的宿主 | [80 行参考宿主](examples/reference-host/host.mjs) |
-| 让她有自己的预约、私有书桌与版本化创作 | [留白书桌架构](packages/desk/README.md)（`whale-desk`）：调度、授权、加密版本库、交互写者、页面与 Electron 壳；Node 22.13+，0.2.x 架构预览，AGPL-3.0-only；[她的自由契约](packages/desk/AUTONOMY.md) |
-| 接到 DSH | [DSH skill 和安装说明](examples/dsh-plugin/dsh-whale-memory/README.md) |
-| 把「她」接到你自己的宿主 | [接入指南](docs/integrate-zh.md)、[v1 契约](docs/contract-v1-zh.md) |
-
-## 文档
-
-全部文档按用途分好了类：[文档目录](docs/README.md)。最常用的几篇：
-
-- [接到你的客户端](docs/connect-zh.md)：表单、JSON、HTTP、本机模型、常见问题
-- [30 分钟教程](docs/tutorial.md)：写下、想起、改主意、第二天醒来
-- [容易踩的坑](docs/pitfalls.md) · [上限与不保证](docs/limits.md) · [效果和局限](docs/eval.md)
-- [分层记忆](docs/layered-recall-zh.md)：分清「当时怎么想」和「后来怎么想」
-- [用本机模型核对召回](docs/local-recall-zh.md)
-- 备份、恢复演练、体检：`npx -y -p whale-memory-core whale-memory backup` / `restore-check` / `doctor`，见 [规模与观测](docs/scale-zh.md)
-
-评测数据、实验过程和复盘在 [docs/reports/](docs/reports/README.md)。
-
-## 效果和局限
-
-- **不编**：问不存在的细节，答「没有记录」；在虚构的评测语料上，编造率是 0。
-- **字面检索有上限**：不用模型时，「换了人」「把计划说成做过」这类相近的事很难分开。对误召敏感的场景，可以接一个本机模型来把关（见 [接到你的客户端](docs/connect-zh.md)）。
-- **单写者**：同一份记忆最好只由一个程序写；明文存储，靠你自己的电脑权限保护。
-
-它能保证什么、不能保证什么，见 [效果和局限](docs/eval.md)；原始数字在 [docs/reports/](docs/reports/README.md)。
-
-## 检查
-
-```sh
-npm test      # 全部测试
-npm run check # 语法、测试、隐私金丝雀、评测闸门
-npm run check:desk # 额外检查 whale-desk（需要 Node 22.13+，推荐 Node 24）
-```
-
-本仓库采用 [MIT 许可证](LICENSE)；`packages/desk` 是独立书桌包，采用 [AGPL-3.0-only](packages/desk/LICENSE)，不改变其他包的授权。参与贡献前请读 [CONTRIBUTING.md](CONTRIBUTING.md)；变更见 [CHANGELOG.md](CHANGELOG.md)；隐私与安全问题见 [SECURITY.md](SECURITY.md)。
+如果你也想让 AI 记得自己是怎么一路改变的，欢迎给 **whale-memory** 点个 Star。

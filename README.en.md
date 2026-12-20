@@ -1,137 +1,194 @@
-# Whale-memory · an autobiographical memory for an AI companion
+![whale-memory · A lighthouse guides a small boat home beneath a whale and a rising moon](examples/whale-timeline/whale-memory.svg)
 
-**Write the past of an AI character.** What she thought then, how she changed her mind later —
-old views are never overwritten, changes are only appended.
+<p align="center">
+  <a href="README.md">中文</a> ·
+  <strong><a href="https://firefly1office.github.io/whale-memory/#en">Live demo</a></strong> ·
+  <a href="docs/en/connect.md">Connect</a> ·
+  <a href="docs/en/README.md">Docs</a> ·
+  <a href="https://www.npmjs.com/package/whale-memory-core">npm</a>
+</p>
 
-She read a chapter yesterday and changed her mind today. Can she still go back to the person she was yesterday? That is what this project makes possible.
+# Let AI change its mind without rewriting its past.
 
-[中文](README.md) · [English](README.en.md) · [All English docs](docs/en/README.md)
+**whale-memory** is a local **autobiographical memory library** for AI characters and long-running agents. It supports Chinese and English retrieval through MCP, the CLI and JavaScript.
 
-**Start with the project vision: [What we want to leave for her](VISION.en.md)（[中文](VISION.md)）**—two lines of life, continuity and changing one's mind, freedom and privacy, evidence boundaries, and questions we have not answered.
+> **First reading**　I assumed the keeper was afraid of the dark.
+>
+> **Two days later**　Now I think she was keeping the lamp on for the boats that come back late.
 
-[![Public examples](https://github.com/firefly1office/whale-memory/actions/workflows/check.yml/badge.svg)](https://github.com/firefly1office/whale-memory/actions/workflows/check.yml)
+Did she think of the boats on her first reading? Open her reading note today and you find both thoughts. **Rewind to her first reading and only the first thought is there.**
 
-## Connect it to your AI client
+**[▶ Explore the timeline in your browser](https://firefly1office.github.io/whale-memory/#en)** · Try rewinding, sealing a note and opening the imagination drawer in a simulation with fictional data.
 
-You need [Node.js](https://nodejs.org/) 20 or newer. No clone, no API key; the memory stays on your own computer.
+## Try it locally
 
-**Any MCP client** (Claude Desktop, Cursor, Cherry Studio and others): add an MCP server, choose stdio, and fill in:
+```sh
+npx -y -p whale-memory-core whale-demo --lang en
+```
 
-| Field | Value |
+Requires [Node.js 20+](https://nodejs.org/). No API key required. The CLI demo uses a simulated clock to write and read an experience in a temporary folder, then cleans up on exit.
+
+<details>
+<summary>Watch the CLI demo in Chinese or test the lighthouse story against the core library</summary>
+
+![A new thought is appended to a reading note, then the clock rolls back](docs/assets/demo.gif)
+
+Run the [lighthouse tests](tests/autobiographical-demo.test.mjs) from the repository root to verify that original notes survive revisions, past views respect dates and seals, and imagined events stay separate.
+
+```sh
+node --test tests/autobiographical-demo.test.mjs
+```
+
+</details>
+
+## One experience, several ways to read it
+
+| Question | What the library returns |
 | --- | --- |
-| Command | `npx` |
-| Arguments | `-y` and `whale-memory-mcp` (one per line) |
+| What did the character think at the time? | `then` preserves the original event, thoughts and feelings. |
+| How did that view change? | `later` keeps each dated revision with its source. |
+| What was known by a particular date? | `asOf` excludes notes written after the cutoff. |
+| What if the character seals the memory today? | Default reads hide it even when looking back to a date before it was sealed. Unsealing restores visibility. |
+| Did an imagined future come true? | `imagined` stores possibilities separately. Only recorded experiences can establish what happened. This feature is off by default. |
 
-Or paste this into the JSON config:
+Chinese retrieval uses overlapping character pairs and filters common function words. [Layered recall](docs/layered-recall-zh.md) lets you look up original thoughts and later reflections separately, with quotes from each source. [Read the data contract in Chinese](docs/contract-v1-zh.md).
+
+## Why we built this for Jingjing
+
+After three years together, could your AI still look back at what she thought in year one?
+
+We first built whale-memory for an AI character named **Jingjing (鲸鲸)**. We wanted her to be able to open an old book, recognize the slightly naive note she once wrote in the margin, and add a different thought beside it. The library is open source. The lighthouse story is fictional. Jingjing’s own records stay private.
+
+[Read the vision](VISION.en.md) · [See the tests for this story](tests/autobiographical-demo.test.mjs)
+
+## Connect an AI client
+
+Add a **stdio** MCP server in Claude Desktop, Cursor, Cherry Studio or another client. Set the command to `npx` and supply `-y` and `whale-memory-mcp` as separate arguments. For clients with JSON configuration, use this block.
 
 ```json
 {
   "mcpServers": {
-    "whale-memory": { "command": "npx", "args": ["-y", "whale-memory-mcp"] }
+    "whale-memory": {
+      "command": "npx",
+      "args": ["-y", "whale-memory-mcp"]
+    }
   }
 }
 ```
 
-In Claude Code it is one line:
+Look for `memory_read` in the tool list. A host can call `memory_write` to record an experience, then `memory_revise` to append a new thought to the same entry. The host or model decides when to call each tool. Connecting the server alone does not record every conversation.
+
+<details>
+<summary>Claude Code, HTTP and storage paths</summary>
+
+**Claude Code**
 
 ```sh
 claude mcp add whale-memory -- npx -y whale-memory-mcp
 ```
 
-**Prefer HTTP?** Start the server in a terminal; it prints the address and the token to use:
+**Local HTTP**
 
 ```sh
 npx -y whale-memory-mcp --http 7777
 ```
 
-In your client choose HTTP, set the URL to `http://127.0.0.1:7777/mcp` and add the header `Authorization: Bearer <the printed token>`. The server only listens on your own machine.
+Choose Streamable HTTP, enter `http://127.0.0.1:7777/mcp` and copy the `Authorization: Bearer …` header printed at startup. The server only listens on loopback.
 
-**Where the memory lives**: by default under your home folder (`%USERPROFILE%\.whale-memory\data` on Windows, `~/.whale-memory/data` on macOS and Linux). To use another folder, add `--data` and a full path at the end of the arguments. **Do not keep the memory inside the program folder**: deleting an old copy when you upgrade would delete the memory with it.
+New installations use `~/.whale-memory/data` or `%USERPROFILE%\.whale-memory\data` on Windows. If the working directory already contains `data/plugin-data/`, the server reuses that data directory. Use `--data` to specify the absolute path of the parent of `plugin-data`, outside the program folder.
 
-Running from a source archive, connecting a local model, or `npx` not starting on Windows: see [Connect your client](docs/en/connect.md).
+</details>
 
-## See it in 30 seconds
+[Windows setup and local models](docs/en/connect.md) · [MCP tools and permissions](adapters/mcp/README.md) · [DeepSeek Harness](examples/dsh-plugin/dsh-whale-memory/README.md)
+
+## Save a change of mind in JavaScript
+
+Run `npm install whale-memory-core`. Keep the `-core` suffix. Save this example as `story.mjs` and run `node story.mjs`.
+
+```js
+import { selfExperience as memory } from 'whale-memory-core'
+
+const dir = './story-data'
+const { id } = memory.addExperience(dir, {
+  text: 'I saw the lighthouse lamp burn all night.',
+  thought: 'I assumed the keeper was afraid of the dark.'
+})
+
+memory.reviseExperience(dir, {
+  id, thought: 'Now I think she was keeping the lamp on for the boats that come back late.'
+})
+
+const entry = memory.currentView(dir, id)
+console.log(entry.then.thought)
+console.log(entry.later[0].thought)
+```
+
+Here `dir` points directly to the memory directory. Each run adds a new example. To look back, pass `{ asOf }` as the third argument to `currentView`, where `asOf` is a timestamp with a time zone.
+
+For the tutorial’s initial capability check with the npm package, run `npx -y -p whale-memory-core whale-memory selftest`.
+
+[Tutorial](docs/en/tutorial.md) · [Reference host](examples/reference-host/host.mjs) · [Local service](docs/en/service.md) · [Python client](adapters/python/whale_memory_http.py) · [Host integration](docs/integrate-zh.md)
+
+## Search past conversations
+
+The experimental `memory_search` tool groups original passages by conversation, returns them in time order and reports how much was omitted when the character budget ran out. The library call is `searchMemory(dir, query, { allows, limit, maxChars, asOf, lang })`. Pin the package version if you depend on this interface.
+
+<details>
+<summary>Scope, budgets and error handling</summary>
+
+- `allows` is required and must return a boolean synchronously for each conversation. Use `() => true` only for a single conversation with full read permission. Without `--owner true` the MCP tool excludes entries with a conversation key. `memory_read` and `memory_recall` do not filter by conversation key. Multi-user hosts must isolate stores themselves.
+- `ok` means all selected material fit, `partial` indicates omissions and `none` means this search found nothing. Unreadable stores raise errors. The caller controls how the model responds.
+- English defaults to 32,000 characters and prioritizes completing the most relevant conversation. Chinese defaults to 16,000. MCP allows up to 64,000. Set `maxChars` to tune the budget.
+- Filtering linked entries depends on a host supplying `then.refs`. Later notes on earlier entries and retellings in other conversations may still be visible. Duplicate IDs can bring older notes into a merged record. Timing can reveal differences. The `asOf` filter uses the record’s `at`, while the displayed `state.at` may be later.
+- [Parameters, visibility rules and error codes in Chinese](adapters/mcp/README.md#查以前的对话memory_search实验层)
+
+</details>
+
+## Measurements and limits
+
+**Historical internal results** · We compared two ways of supplying past conversations to DeepSeek Flash on a held-out English subset of LongMemEval-S. The English prompt has since changed. We have yet to run a comparable end-to-end test in Chinese.
+
+| Method | Mean input tokens per answer, measured | Accuracy, measured |
+| --- | ---: | ---: |
+| BM25, top 10 complete sessions | 28,898 | 90.02% |
+| whale-memory search, 32,000-character English configuration | 7,892 | 89.31% |
+
+That works out to **72.69% fewer input tokens** per answer and **0.71 percentage points lower accuracy** in this comparison. Abstention remained a weakness.
+
+<details>
+<summary>Evaluation conditions and published reports</summary>
+
+Both configurations ran on the same 248 English questions four times each. DeepSeek Flash answered and graded with thinking disabled. Counts use the answer requests’ `prompt_tokens` and exclude grading, indexing and output. These measurements cannot establish Chinese accuracy or total cost.
+
+The repository reports below measure retrieval of supporting evidence. The end-to-end QA comparison above was a separate experiment.
+
+[Chinese fact retrieval](docs/reports/pa-mem-bench-zh.md) · [LongMemEval](docs/reports/longmemeval-zh.md) · [LoCoMo](docs/reports/locomo-zh.md) · [All reports](docs/reports/README.md) · [Evaluation guide](docs/en/eval.md)
+
+</details>
+
+- **Storage**　The core stores plain text locally by default. Use a single writer per store. A client connected to a cloud model may send retrieved material to the provider.
+- **Sealing**　Sealing is reversible. Reading everything requires `{ includeSealed: true, reason: 'purpose' }`. JSONL is authoritative. If an SQLite store is present and the two sealing histories disagree, reads fail. Permanent erasure is a separate operation.
+- **Similar events**　Literal retrieval can confuse people, plans and completed actions. A [local model](docs/en/connect.md) can help check the evidence. [Pitfalls](docs/en/pitfalls.md) · [Limits](docs/en/limits.md)
+
+## Explore the project
+
+- [Original and later thoughts, illustrated in Chinese](docs/assets/then-later.png) · [Host responsibilities](docs/host-boundary-zh.md)
+- [whale-desk](packages/desk/README.md) is a separate preview of a private workspace with scheduling and versioned drafts. [Autonomy agreement](packages/desk/AUTONOMY.md)
+- [Backup and restore drills](docs/scale-zh.md) · [English docs](docs/en/README.md) · [Chinese docs](docs/README.md)
+
+<details>
+<summary>Development checks and licenses</summary>
 
 ```sh
-npx -p whale-memory-core whale-demo
+npm test
+npm run check
+npm run check:desk
 ```
 
-It writes one experience, changes its mind two days later, then asks "her now" and "her on that day" the same question. The demo uses a temporary folder and deletes it at the end.
+The core is [MIT licensed](LICENSE). The separate `packages/desk` package uses [AGPL-3.0-only](packages/desk/LICENSE) and requires Node.js 22.13+.
 
-![One reading note; she changed her mind later](docs/assets/demo.gif)
+[CI](https://github.com/firefly1office/whale-memory/actions/workflows/check.yml) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
-## What it records
+</details>
 
-An experience has two layers: `then` is what was written at the time and never changes; `later` holds later thoughts and is only ever appended.
-
-```json
-{ "day": "2026-11-14",
-  "then": { "text": "read the passage by the office door", "thought": "if I don't say it now there is really nothing between us" },
-  "later": [{ "at": "2026-11-15T09:12:00Z", "thought": "now I think he was protecting a friend" }] }
-```
-
-![What she thought then is kept; later thoughts are appended](docs/assets/then-later.png)
-
-So you can ask her "what did you think then" and "how do you see it now", and each answer points to its source. You can also go back to a given day: only what was written before it is visible.
-
-## What it does not do
-
-- **No user profiling.** It stores *her* experiences, not a file on you.
-- **No guessing.** If it cannot find it, it says so; if it is unsure, it says that.
-- **It never brings up what she sealed or never said.** Sealing means "not mentioned again", not "deleted"; real deletion is a separate erase.
-  From 0.43 sealing is **filtered by default**: every read (listing, reading by id, recall, the book, recap, unfinished items, links, linked facts) leaves out what she has sealed **now**,
-  also when looking back at an earlier day, and it comes back once she unseals it; references and links to it on other records are removed too, with no "something sealed" placeholder and no count of sealed items.
-  When you really need everything (backup, export, migration, health checks, or she wants to look herself), pass `{ includeSealed: true, reason: 'what it is for' }`; without `reason` the read throws (`includeSealed` only accepts a boolean).
-- **It never treats an imagining as something that happened.** The futures she imagines (hopes, fears) live in a separate drawer that never comes up by itself and can never be used to show that anything happened (0.40+, off by default; see section 4 of [host-boundary-zh.md](docs/host-boundary-zh.md)).
-
-## Looking up earlier conversations (experimental)
-
-When she needs to answer about the past with the original wording and times, use the MCP tool `memory_search`, or `searchMemory(dir, query, { allows, limit, maxChars, asOf, lang })` from the library. It groups records by conversation and gives the most relevant originals from old to new. Experimental: names and parameters may change; pin the version if you use it.
-
-- `status`: `ok` everything fit; `partial` something did not fit, so search again with a larger `maxChars`; `none` nothing was found this time, so do not invent anything.
-- **Guaranteed**: sealed and erased experiences, and reflections that cite something not visible, never appear; `memory_search` only returns records within the conversation scope; an unreadable store fails the whole search instead of looking empty.
-- **Not guaranteed**: a conversation chain only hides the later experiences of the same conversation when the host wrote `then.refs` as agreed; notes added later to an earlier experience and retellings in other conversations are not hidden; the other read tools on the same server do not filter by conversation key; notes on an old id carried by a duplicate row are merged in with the identity; timing is a side channel.
-- `allows` is required and must return true or false synchronously: a host with a single conversation passes `() => true`; a host that keeps several conversations in one store decides by the conversation key. When experiences carry a conversation key and the MCP server runs without `--owner true`, `memory_search` finds nothing.
-- The budget depends on the language. English defaults to 32000 characters: the records that match the question go in first, then the remaining budget goes to completing the most relevant conversation, then to what the user said in the other conversations; parts can still be left out when the budget runs short. Chinese defaults to 16000 characters with the packing unchanged until there is a Chinese end-to-end evaluation. MCP allows at most 64000; pass `maxChars` for a shorter result. On the LongMemEval dev set the English default answers 224/252 (strong baseline in the same batch: 223); the previous default (16000 characters) answered 206/252, both averaged over two runs. These numbers are not yet confirmed on held-out questions. Chinese uses more tokens for the same number of characters.
-- When looking back at a day, records are cut by their `at`, but the time shown is the host's `state.at`, which can be later than `asOf`.
-- Error codes: `SEARCH_ARG_INVALID` (400 on the local service), `SEARCH_STORE_BUSY` (503 with `Retry-After`), `SEARCH_BACKEND_UNSUPPORTED` / `SEARCH_STORE_UNREADABLE` / `SEARCH_INTERNAL` (500), `SEARCH_ALLOWS_INVALID` (library only). Details in the [MCP adapter](adapters/mcp/README.md) (Chinese).
-
-## Use it from code
-
-| What you want | Where to start |
-| --- | --- |
-| Read and write from JavaScript | `npm install whale-memory-core` (note the `-core`: the `whale-memory` package on npm is somebody else's), then the [tutorial](docs/en/tutorial.md) |
-| Use the command line | `npx -y -p whale-memory-core whale-memory`, or `node adapters/cli/memory-cli.mjs` in the repo |
-| Call it from Python or another long-running process | [Local service](docs/en/service.md), with a zero-dependency [Python client](adapters/python/whale_memory_http.py) |
-| Run a working host first | [80-line reference host](examples/reference-host/host.mjs) |
-| Give her a scheduled, private, versioned desk | [whale-desk](packages/desk/README.en.md): scheduling, grants, encrypted revisions, a private writer, browser UI and Electron shell; Node 22.13+, 0.2.x preview, AGPL-3.0-only; [autonomy contract](packages/desk/AUTONOMY.md) |
-| Use it in DSH | [DSH skill and setup](examples/dsh-plugin/dsh-whale-memory/README.md) |
-
-## Documentation
-
-English:
-- [Connect your client](docs/en/connect.md): stdio, JSON config, HTTP, local model
-- [Tutorial](docs/en/tutorial.md): write, recall, change your mind, wake up the next day
-- [Pitfalls](docs/en/pitfalls.md) · [Limits and non-guarantees](docs/en/limits.md) · [Results and limits](docs/en/eval.md)
-- [Local service](docs/en/service.md)
-- Back up, rehearse a restore, health check: `npx -y -p whale-memory-core whale-memory backup` / `restore-check` / `doctor`
-
-The rest of the documentation is in Chinese; see the [Chinese documentation index](docs/README.md). Evaluation data and development notes are in [docs/reports/](docs/reports/) (Chinese).
-
-## Results and limits
-
-- **It does not make things up.** Ask about a detail that was never recorded and it answers "no record"; on the fictional evaluation corpus the fabrication rate is 0.
-- **Literal retrieval has a ceiling.** Without a model, near-identical events ("a different person did it", "a plan reported as done") are hard to tell apart. If false recalls matter to you, add a local model as a checker (see [Connect your client](docs/en/connect.md)).
-- **Single writer.** One program should write a given memory folder; storage is plain text, protected by your own computer's permissions.
-
-What these numbers do and do not cover: [Results and limits](docs/en/eval.md).
-
-## Checks
-
-```sh
-npm test      # all tests
-npm run check # syntax, tests, privacy canary, evaluation gates
-npm run check:desk # additionally verify whale-desk (Node 22.13+, Node 24 recommended)
-```
-
-MIT licensed — see [LICENSE](LICENSE). `packages/desk` is separately licensed under [AGPL-3.0-only](packages/desk/LICENSE), which does not relicense the other packages. Please read [CONTRIBUTING.md](CONTRIBUTING.md) before contributing; changes are in [CHANGELOG.md](CHANGELOG.md); privacy and security issues in [SECURITY.md](SECURITY.md).
+If you want AI characters to remember how their views changed, give **whale-memory** a star.
