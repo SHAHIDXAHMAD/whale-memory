@@ -2,7 +2,7 @@
 import { beforeImaginedLabel } from './event-evidence.js'
 import { hasLatinLetters, scanLatinTokens } from './latin-tokens.js'
 import {
-  bm25Scores, buildIndex, indexTokensOf, legacyTokenSpans, legacyTokensOf, skipEnglishRankingToken, tokensOf, variantsOf
+  FUNCTION_CHARS, bm25Scores, buildIndex, indexTokensOf, legacyTokenSpans, legacyTokensOf, skipEnglishRankingToken, tokensOf, variantsOf
 } from './search-tokens.js'
 
 const TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(Z|[+-]\d{2}:\d{2})$/
@@ -32,6 +32,14 @@ const EMPTY_RECALL_NOTE = {
   en: "This search found no matching experiences. You can say you're unsure or ask for more context. Don't invent details.",
   zh: '这次没有找到相关的经历。可以说不确定，或者请对方补充，但不要编造。'
 }
+
+// 「比这组晚、跟这组相连」附块（中文，searchRows 的内部选项 later）。设计 v1.0。
+// K 是唯一可调的数：只数 df ≤ K 的具体词元。V1 = 4，V2 = 8（只改这一行）。
+export const LATER_K = 8
+const LATER_PER_GROUP = 2
+const DIGIT = /\p{Nd}/u
+const LATER_LABEL = { words: '有相同字词', refs: '引用了这组的记录' }
+const LATER_TITLE = '（下面几条比这组晚，只因和这组有相同的字词、或者引用了这组的记录才列在这里，不一定是同一件事）'
 
 function invalidArgument() {
   const error = new Error('SEARCH_ARG_INVALID')
@@ -354,7 +362,7 @@ function outputRecordOf(record, selection) {
   return outputRecord
 }
 
-function delivered(rank, candidates, selections) {
+function delivered(rank, candidates, selections, attachments = null) {
   const items = []
   let moreGroups = 0
   let complete = candidates.length > 0
@@ -389,6 +397,8 @@ function delivered(rank, candidates, selections) {
       records: outputRecords,
       omitted
     })
+    const after = attachments?.get(candidate.index)
+    if (after?.length) items.at(-1).after = after
     Object.defineProperties(items.at(-1), {
       groupIndex: { value: candidate.index },
       firstIndex: { value: group.firstIndex },
@@ -414,7 +424,8 @@ function groupHeader(group, rankNumber, lang) {
 
 function recordText(record, lang) {
   const when = displayTime(parseTime(record.when), lang)
-  const lines = [lang === 'en' ? `- ${when} (${record.id})` : `- ${when}（${record.id}）`]
+  const tag = record.via ? `｜${LATER_LABEL[record.via]}` : ''
+  const lines = [lang === 'en' ? `- ${when} (${record.id})` : `- ${when}（${record.id}${tag}）`]
   for (const field of record.fields) {
     const label = labelFor(field, lang, record.speaker) + (record.truncated ? (lang === 'en' ? ' (excerpt)' : '（节选）') : '')
     lines.push(lang === 'en' ? `  ${label}: ${field.text}` : `  ${label}：${field.text}`)
@@ -430,8 +441,8 @@ const moreGroupsLine = (count, lang) => lang === 'en'
   ? `(${count} more related groups not shown.)`
   : `（另有 ${count} 组相关但没放下）`
 
-function render(rank, candidates, selections, lang, noteVariant) {
-  const result = delivered(rank, candidates, selections)
+function render(rank, candidates, selections, lang, noteVariant, attachments = null) {
+  const result = delivered(rank, candidates, selections, attachments)
   const blocks = [OPENING[lang]]
   if (!result.items.length) blocks.push(NONE_FIT[lang])
   else {
@@ -439,6 +450,10 @@ function render(rank, candidates, selections, lang, noteVariant) {
       const lines = [groupHeader(rank.groups[item.groupIndex], item.rank, lang)]
       for (const record of item.records) lines.push(recordText(record, lang))
       if (item.omitted.length) lines.push(omittedLine(item.omitted.length, lang))
+      if (item.after?.length) {
+        lines.push(LATER_TITLE)
+        for (const record of item.after) lines.push(recordText(record, lang))
+      }
       blocks.push(lines.join('\n'))
     }
     if (result.moreGroups) blocks.push(moreGroupsLine(result.moreGroups, lang))
@@ -459,6 +474,9 @@ function createBudget(rank, candidates, selections, lang, noteVariant) {
   const fullLengths = new Map()
   const lengths = new Map()
   const sums = new Map()
+  // 附块的字数账：每组已挂附块各自的字数；第一条挂上时标题行一起计入
+  const laterTitle = codePoints(LATER_TITLE)
+  const attached = new Map()
   const recordLength = (record, selection) => {
     if (selection.type === 'full' && fullLengths.has(record.rowIndex)) return fullLengths.get(record.rowIndex)
     const length = codePoints(recordText(outputRecordOf(record, selection), lang))
@@ -502,13 +520,29 @@ function createBudget(rank, candidates, selections, lang, noteVariant) {
       total += 2 + headers.get(candidate.index) + sums.get(candidate.index)
       const omitted = rank.groups[candidate.index].records.length - chosen.size
       if (omitted) total += 1 + codePoints(omittedLine(omitted, lang))
+      const extra = attached.get(candidate.index)
+      if (extra?.size) {
+        total += 1 + laterTitle
+        for (const size of extra.values()) total += 1 + size
+      }
     }
     if (!shown) return fixed + noneFit
     const more = candidates.length - shown
     if (more) total += 2 + codePoints(moreGroupsLine(more, lang))
     return total
   }
-  return { put, drop, length }
+  const attach = (groupIndex, rowIndex, afterItem) => {
+    let group = attached.get(groupIndex)
+    if (!group) attached.set(groupIndex, group = new Map())
+    group.set(rowIndex, codePoints(recordText(afterItem, lang)))
+  }
+  const detach = (groupIndex, rowIndex) => {
+    const group = attached.get(groupIndex)
+    if (!group) return
+    group.delete(rowIndex)
+    if (!group.size) attached.delete(groupIndex)
+  }
+  return { put, drop, length, attach, detach }
 }
 
 const codePoints = text => [...text].length
@@ -565,30 +599,268 @@ function makeWindow(keys, remaining, found = null) {
   return { ...field, text }
 }
 
+// 一个锚点的词元片段：只算 df ≤ K 的共有词元占的位置。位置用分词器现有的 legacyTokenSpans（中文和数字的窗）、
+// scanLatinTokens（拉丁词），过滤规则跟 indexTokensOf 一致。
+function anchorSpans(record) {
+  const spans = []
+  record.fieldTokens.forEach(({ field }, fieldIndex) => {
+    const text = field.text
+    if (hasLatinLetters(text)) {
+      for (const token of scanLatinTokens(text)) {
+        const gateKey = token.compatibility ? token.folded : token.key
+        if (gateKey.length < 2 || skipEnglishRankingToken(gateKey)) continue
+        spans.push({ fieldIndex, start: token.start, end: token.end, tokens: [...token.keys], raw: token.key, strong3: false })
+      }
+    }
+    for (const { token, start, end } of legacyTokenSpans(text)) {
+      if (ASCII.test(token)) continue
+      const chars = [...token]
+      // 强的三字窗：不含数字（\p{Nd}），也不含虚字表里的字
+      const strong3 = chars.length === 3 && !DIGIT.test(token) && !chars.some(char => FUNCTION_CHARS.has(char))
+      spans.push({ fieldIndex, start, end, tokens: [token], raw: null, strong3 })
+    }
+  })
+  spans.sort((a, b) => a.fieldIndex - b.fieldIndex || a.start - b.start || a.end - b.end)
+  return spans
+}
+
+function latinRawKeys(record) {
+  const keys = new Set()
+  for (const { field } of record.fieldTokens) {
+    if (!hasLatinLetters(field.text)) continue
+    for (const token of scanLatinTokens(field.text)) {
+      const gateKey = token.compatibility ? token.folded : token.key
+      if (gateKey.length < 2 || skipEnglishRankingToken(gateKey)) continue
+      keys.add(token.key)
+    }
+  }
+  return keys
+}
+
+// 字面相连：共有的具体词元（shared，df 已 ≤ K）在锚点原文里并成片段，数强、弱各几个。
+// 强：有拉丁原词两边相同，或有强的三字窗；其余是弱。强 ≥ 1 或弱 ≥ 2 才算相连。
+function wordsLink(slot, target, shared) {
+  slot.spans ??= anchorSpans(slot.anchor)
+  let rawKeys = null
+  const segments = new Map()
+  let current = null
+  const close = () => {
+    if (!current) return
+    const signature = [...current.tokens].sort().join('\u0000')
+    segments.set(signature, (segments.get(signature) || false) || current.strong)
+    current = null
+  }
+  for (const span of slot.spans) {
+    const hit = span.tokens.filter(token => shared.has(token))
+    if (!hit.length) continue
+    let strong = span.strong3
+    if (span.raw !== null) {
+      rawKeys ??= latinRawKeys(target)
+      if (rawKeys.has(span.raw)) strong = true
+    }
+    if (current && current.fieldIndex === span.fieldIndex && span.start < current.end) {
+      current.end = Math.max(current.end, span.end)
+      for (const token of hit) current.tokens.add(token)
+      current.strong ||= strong
+    } else {
+      close()
+      current = { fieldIndex: span.fieldIndex, end: span.end, tokens: new Set(hit), strong }
+    }
+  }
+  close()
+  let strongCount = 0
+  let weakCount = 0
+  for (const strong of segments.values()) strong ? strongCount++ : weakCount++
+  return strongCount >= 1 || weakCount >= 2 ? { strong: strongCount, weak: weakCount } : null
+}
+
+// 每组挂哪几条（设计 v1.0 第三节）。只在原有装填全部结束后调用；不改 selections。
+// 返回 Map(groupIndex → [{ rowIndex, ms, item }])，按「第一条、第二条」的顺序。
+function laterPicks(rank, candidates, selections) {
+  const times = new Map()
+  const msOf = (record) => {
+    let value = times.get(record.rowIndex)
+    if (value === undefined) {
+      value = parseTime(record.projected.meta.when)?.ms ?? null
+      times.set(record.rowIndex, value)
+    }
+    return value
+  }
+  const inCandidates = new Set(candidates.map(candidate => candidate.index))
+  const slots = []
+  for (const candidate of candidates) {
+    const chosen = selections.get(candidate.index)
+    if (!chosen?.size) continue
+    const group = rank.groups[candidate.index]
+    let bound = null
+    let anchor = null
+    let anchorMs = null
+    for (const record of group.records) {
+      if (!chosen.has(record.rowIndex)) continue
+      const ms = msOf(record)
+      if (ms === null) continue
+      if (bound === null || ms > bound) bound = ms
+      // 锚点：交出的命中记录里时间最晚的一条，同刻取文件序靠后的
+      if (record.matched && (anchor === null || ms >= anchorMs)) {
+        anchor = record
+        anchorMs = ms
+      }
+    }
+    slots.push({ groupIndex: candidate.index, position: slots.length, group, anchor, bound, words: [], refs: [] })
+  }
+  const picks = new Map()
+  if (!slots.length) return picks
+  const anchored = slots.filter(slot => slot.anchor)
+  const minBound = anchored.length ? Math.min(...anchored.map(slot => slot.bound)) : Infinity
+  // 被引 id → 已交出的组里的那一行（有时间的）。重复 id 取文件序靠前的。
+  const cited = new Map()
+  for (const slot of slots) {
+    for (const record of slot.group.records) {
+      const id = record.projected.meta.id
+      const ms = msOf(record)
+      if (id === '' || ms === null || cited.has(id)) continue
+      cited.set(id, { slot, record, ms })
+    }
+  }
+  // 「词元 → 锚点」表：只收锚点里 df ≤ LATER_K 的词元
+  const tokenSlots = new Map()
+  for (const slot of anchored) {
+    const seen = new Set()
+    for (const { tokens } of slot.anchor.fieldTokens) for (const token of tokens) {
+      if (seen.has(token)) continue
+      seen.add(token)
+      if ((rank.df.get(token) || 0) > LATER_K) continue
+      const list = tokenSlots.get(token)
+      if (list) list.push(slot)
+      else tokenSlots.set(token, [slot])
+    }
+  }
+  const hasRefs = cited.size > 0
+  const owner = new Map()
+  for (const [groupIndex, group] of rank.groups.entries()) {
+    if (inCandidates.has(groupIndex)) continue
+    for (const record of group.records) {
+      if (!record.scoreable) continue
+      const ms = msOf(record)
+      if (ms === null) continue
+      if (tokenSlots.size && ms > minBound) {
+        let shared = null
+        for (const { tokens } of record.fieldTokens) for (const token of tokens) {
+          const list = tokenSlots.get(token)
+          if (!list) continue
+          shared ??= new Map()
+          for (const slot of list) {
+            let set = shared.get(slot)
+            if (!set) shared.set(slot, set = new Set())
+            set.add(token)
+          }
+        }
+        if (shared) for (const [slot, set] of shared) {
+          if (ms <= slot.bound) continue
+          const link = wordsLink(slot, record, set)
+          if (link) slot.words.push({ record, ms, ...link })
+        }
+      }
+      const refs = hasRefs ? record.row?.then?.refs : null
+      if (Array.isArray(refs) && refs.length) {
+        const seen = new Set()
+        const best = new Map()
+        for (const id of refs) {
+          if (typeof id !== 'string' || seen.has(id)) continue
+          seen.add(id)
+          const hit = cited.get(id)
+          // 有效被引：同批已交出的组里的行，有时间，且严格早于这条；这条还要晚于那一组交出的全部记录
+          if (!hit || hit.ms >= ms || ms <= hit.slot.bound) continue
+          const now = best.get(hit.slot)
+          if (!now || hit.ms > now.ms || (hit.ms === now.ms && hit.record.rowIndex > now.record.rowIndex)) best.set(hit.slot, hit)
+        }
+        // 对几组都成立：归「有效被引里最晚的那条」最晚的组，再同归名次靠前的
+        let chosen = null
+        for (const [slot, hit] of best) {
+          if (!chosen || hit.ms > chosen.hit.ms || (hit.ms === chosen.hit.ms && slot.position < chosen.slot.position)) chosen = { slot, hit }
+        }
+        if (chosen) {
+          chosen.slot.refs.push({ record, ms, linkedFrom: chosen.hit.record.projected.meta.id })
+          owner.set(record.rowIndex, chosen.slot)
+        }
+      }
+    }
+  }
+  const latest = (a, b) => b.ms - a.ms || b.record.rowIndex - a.record.rowIndex
+  const used = new Set()
+  for (const slot of slots) {
+    if (!slot.anchor) continue
+    const refList = slot.refs.filter(entry => !used.has(entry.record.rowIndex)).map(entry => ({ ...entry, via: 'refs' }))
+    const wordList = slot.words
+      .filter(entry => !used.has(entry.record.rowIndex) && !owner.has(entry.record.rowIndex))
+      .map(entry => ({ ...entry, via: 'words', linkedFrom: slot.anchor.projected.meta.id }))
+    // 第一条：引用相连里最晚的；没有就取字面相连里强片段多、弱片段多、时间晚、文件序靠后的
+    const first = refList.length
+      ? [...refList].sort(latest)[0]
+      : [...wordList].sort((a, b) => b.strong - a.strong || b.weak - a.weak || latest(a, b))[0]
+    if (!first) continue
+    // 第二条：其余相连记录里时间最晚的
+    const second = [...refList, ...wordList].filter(entry => entry !== first).sort(latest)[0]
+    const chosen = second ? [first, second].slice(0, LATER_PER_GROUP) : [first]
+    for (const entry of chosen) used.add(entry.record.rowIndex)
+    picks.set(slot.groupIndex, chosen.map(entry => ({
+      rowIndex: entry.record.rowIndex,
+      ms: entry.ms,
+      item: afterItemOf(entry)
+    })))
+  }
+  return picks
+}
+
+function afterItemOf(entry) {
+  const item = {
+    id: entry.record.projected.meta.id,
+    when: entry.record.projected.meta.when,
+    via: entry.via,
+    linkedFrom: entry.linkedFrom,
+    fields: recordFields(entry.record, { type: 'full' })
+  }
+  Object.defineProperty(item, 'speaker', { value: entry.record.projected.meta.speaker })
+  return item
+}
+
+// 渲染和 items 里的 after：按时间先后排，同刻按文件序
+function orderedAfter(picks) {
+  return [...picks].sort((a, b) => a.ms - b.ms || a.rowIndex - b.rowIndex).map(pick => pick.item)
+}
+
 function validateSearchArguments(rows, query, options) {
   if (!Array.isArray(rows) || typeof query !== 'string' || !query.trim() || codePoints(query) > 500 ||
     !options || typeof options !== 'object' || Array.isArray(options)) throw invalidArgument()
-  const { limit = 10, maxChars = 16000, lang = 'zh', noteVariant = 'B', packing = 'v2' } = options
+  const { limit = 10, maxChars = 16000, lang = 'zh', noteVariant = 'B', packing = 'v2', later = false } = options
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 20) throw invalidArgument()
   if (maxChars !== null && (!Number.isSafeInteger(maxChars) || maxChars < 2000)) throw invalidArgument()
   if (lang !== 'zh' && lang !== 'en') throw invalidArgument()
   if (noteVariant !== 'A' && noteVariant !== 'B' && !(lang === 'en' && noteVariant === 'N1')) throw invalidArgument()
   if (packing !== 'v2' && packing !== 'top1whole') throw invalidArgument()
-  return { limit, maxChars, lang, noteVariant, packing }
+  if (later !== true && later !== false) throw invalidArgument()
+  return { limit, maxChars, lang, noteVariant, packing, later }
 }
 
 export function searchRows(rows, query, options = {}) {
-  const { limit, maxChars, lang, noteVariant, packing } = validateSearchArguments(rows, query, options)
+  const { limit, maxChars, lang, noteVariant, packing, later } = validateSearchArguments(rows, query, options)
   const rank = rankAll(rows, query)
   rank.coverOf = coverFor(rank.groups, query, rank.legacyQuery)
   if (!rank.ranking.length) return { status: 'none', text: EMPTY_RECALL_NOTE[lang], moreGroups: 0, items: [] }
   const candidates = rank.ranking.slice(0, limit).map((index, position) => ({ index, rank: position + 1 }))
   const units = new Map(rank.groups.map((group, index) => [index, conversationUnits(group)]))
   const selections = new Map()
+  // 附块只在中文、且 later 为 true 时算；放在原有装填全部结束之后，只用剩下的预算。
+  const withLater = later === true && lang === 'zh'
+  let attachments = null
   if (maxChars === null) {
     for (const candidate of candidates) {
       const group = rank.groups[candidate.index]
       selections.set(candidate.index, new Map(group.rowIndexes.map(rowIndex => [rowIndex, { type: 'full' }])))
+    }
+    if (withLater) {
+      attachments = new Map()
+      for (const [groupIndex, picks] of laterPicks(rank, candidates, selections)) attachments.set(groupIndex, orderedAfter(picks))
     }
   } else {
     const budget = createBudget(rank, candidates, selections, lang, noteVariant)
@@ -703,9 +975,22 @@ export function searchRows(rows, query, options = {}) {
     for (const candidate of deliveredCandidates) {
       for (const unit of units.get(candidate.index)) packRest(candidate, unit)
     }
+    if (withLater) {
+      // 附块轮：组按名次、组内按第一条、第二条，整条试放，放不下就跳过这一条
+      attachments = new Map()
+      for (const [groupIndex, picks] of laterPicks(rank, candidates, selections)) {
+        const kept = []
+        for (const pick of picks) {
+          budget.attach(groupIndex, pick.rowIndex, pick.item)
+          if (fits()) kept.push(pick)
+          else budget.detach(groupIndex, pick.rowIndex)
+        }
+        if (kept.length) attachments.set(groupIndex, orderedAfter(kept))
+      }
+    }
   }
-  const result = delivered(rank, candidates, selections)
+  const result = delivered(rank, candidates, selections, attachments)
   const status = result.complete && result.allFull ? 'ok' : 'partial'
-  const text = render(rank, candidates, selections, lang, noteVariant)
+  const text = render(rank, candidates, selections, lang, noteVariant, attachments)
   return { status, text, moreGroups: result.moreGroups, items: result.items }
 }

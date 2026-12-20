@@ -4,6 +4,8 @@ export const STOP_EN: Set<string>
 export const ENGLISH_QUALIFIERS: Set<string>
 export const ENGLISH_QUESTION_WORDS: Set<string>
 export const ENGLISH_FUNCTION_WORDS: Set<string>
+/** 中文里只起语法作用的单字；只由它们组成的 n-gram 不进索引。 */
+export const FUNCTION_CHARS: Set<string>
 
 export interface LegacyTokenSpan {
   token: string

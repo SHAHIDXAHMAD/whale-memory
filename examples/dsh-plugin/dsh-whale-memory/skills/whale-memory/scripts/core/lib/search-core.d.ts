@@ -62,6 +62,20 @@ export interface SearchOutputRecord {
   fields: SearchField[]
 }
 
+/**
+ * 「比这组晚、跟这组相连」的一条记录（只有中文 searchMemory 才有，且只用原有结果装满后剩下的字数预算）。
+ * 它不在相关性名次里，只表示字面（words）或引用（refs）上跟这组相连，不是答案，也不一定是同一件事。
+ */
+export interface SearchAfterRecord {
+  id: string
+  when: string | null
+  /** words：有相同的具体字词；refs：这条回想引用了这组里的某条记录。 */
+  via: 'words' | 'refs'
+  /** words：这组的锚点记录 id；refs：被引用的那条记录 id。都是这组自己的记录。 */
+  linkedFrom: string
+  fields: SearchField[]
+}
+
 export interface SearchItem {
   /** 相关性名次，1 最相关。items 本身按时间从旧到新排，要按相关性取用就按 rank 升序排。 */
   rank: number
@@ -72,6 +86,8 @@ export interface SearchItem {
   episode: string | null
   records: SearchOutputRecord[]
   omitted: string[]
+  /** 最多 2 条，跟 text 同序（按时间从旧到新）；没有附块时没有这个键。不在名次里，不是答案。 */
+  after?: SearchAfterRecord[]
 }
 
 export interface SearchRowsResult {
@@ -81,6 +97,9 @@ export interface SearchRowsResult {
   /** 跟 text 同序：按时间从旧到新，不是按相关性。相关性名次见每项的 rank。 */
   items: SearchItem[]
 }
+
+/** 附块用的 df 上限 K（每个具体词元最多出现在几组里才算数）。 */
+export const LATER_K: number
 
 /** 一条后记有没有可交付的字段（跟 projectRecord 同一套判断）。 */
 export function laterNoteHasContent(note: any): boolean

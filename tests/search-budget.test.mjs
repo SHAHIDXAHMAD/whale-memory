@@ -8,6 +8,7 @@ import crypto from 'node:crypto'
 
 import { searchRows } from '../packages/core/lib/search-core.js'
 import { budgetCases, extremeRows } from './fixtures/search-budget-corpus.mjs'
+import { laterCases } from './fixtures/search-later-corpus.mjs'
 
 const digest = (cases) => {
   const hash = crypto.createHash('sha256')
@@ -39,4 +40,28 @@ test('B-perf：20 组 × 400 条的大库，maxChars 64000 也不慢，结果跟
   assert.equal(result.status, 'partial')
   assert.ok([...result.text].length <= 64000)
   assert.ok(elapsed < 2000, `64000 字一次用了 ${Math.round(elapsed)} ms`)
+})
+
+// 附块（later）占预算的字数账：codePoints(render) === budget.length()。
+// 账多算了：把 maxChars 设成刚好等于输出字数再跑一遍，附块会被挤掉，输出变了；账少算了：输出会超过 maxChars。
+test('附块字数账：开着附块时输出不超预算，且 maxChars 设成输出字数时输出不变、少 1 个字时放得下的部分不超', () => {
+  let checked = 0
+  let withAfter = 0
+  for (const { rows, query, options } of laterCases({ rounds: 14, seed: 99 })) {
+    if (options.maxChars === null) continue
+    const result = searchRows(rows, query, { ...options, later: true })
+    const length = [...result.text].length
+    assert.ok(length <= options.maxChars, `超出预算 ${length} > ${options.maxChars}`)
+    if (result.items.some(item => item.after)) withAfter++
+    if (length >= 2000) {
+      const exact = searchRows(rows, query, { ...options, maxChars: length, later: true })
+      assert.equal(JSON.stringify(exact), JSON.stringify(result), '预算正好用尽时输出应不变')
+      checked++
+    }
+    if (length - 1 >= 2000) {
+      const less = searchRows(rows, query, { ...options, maxChars: length - 1, later: true })
+      assert.ok([...less.text].length <= length - 1)
+    }
+  }
+  assert.ok(checked >= 20 && withAfter >= 5, `检查了 ${checked} 例，其中有附块 ${withAfter} 例`)
 })

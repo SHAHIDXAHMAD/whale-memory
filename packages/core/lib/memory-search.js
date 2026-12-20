@@ -111,13 +111,16 @@ function eligible(row) {
 
 // 白名单投影：别的经历的字段（反向引用、联想、章节、摘要）、refs、unfinished 一律不交进去。
 // 后记先筛再交：没有可交付字段的整条去掉，laterIndex 只数留下来的后记。
-function projectRow(row) {
+function projectRow(row, lang) {
   const then = row.then || {}
   const { quote } = then
+  // refs 只在中文路径上带给 searchRows（附块用它判引用相连，不渲染）；只留字符串。英文的输入不变。
+  const refs = lang === 'en' || !Array.isArray(then.refs) ? [] : then.refs.filter((id) => typeof id === 'string')
   return {
     id: row.id, source: row.source, chatKey: row.chatKey, at: row.at,
     then: { text: then.text, scene: then.scene, thought: then.thought, feeling: then.feeling,
-      quote: quote && { text: quote.text, source: quote.source }, state: then.state },
+      quote: quote && { text: quote.text, source: quote.source }, state: then.state,
+      ...(refs.length ? { refs } : {}) },
     later: (Array.isArray(row.later) ? row.later : [])
       .filter((note) => plainObject(note) && laterNoteHasContent(note))
       .map(({ at, thought, feeling }) => ({ at, thought, feeling }))
@@ -145,9 +148,9 @@ export function searchMemory(dir, query, options = {}) {
   }
   try {
     const { limit, maxChars, lang } = args
-    return searchRows(rows.map(projectRow), query, {
+    return searchRows(rows.map((row) => projectRow(row, lang)), query, {
       limit, maxChars, lang,
-      ...(lang === 'en' ? { noteVariant: 'N1', packing: 'top1whole' } : { noteVariant: 'A' })
+      ...(lang === 'en' ? { noteVariant: 'N1', packing: 'top1whole' } : { noteVariant: 'A', later: true })
     })
   } catch {
     throw searchError('SEARCH_INTERNAL')
