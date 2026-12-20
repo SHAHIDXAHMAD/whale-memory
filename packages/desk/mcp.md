@@ -35,6 +35,39 @@ Generic client configuration:
 
 The default data directory is `.whale-memory/desk` under the user's home directory.
 
+### Without npx: start it with node
+
+whale-desk has no third-party dependencies; the entry point is `mcp.mjs` in the package.
+
+From npm:
+
+```sh
+npm install whale-desk@0.2.0
+node node_modules/whale-desk/mcp.mjs --data ./my-desk-data
+```
+
+From source (no `npm install` needed):
+
+```sh
+git clone https://github.com/firefly1office/whale-memory.git
+node whale-memory/packages/desk/mcp.mjs --data ./my-desk-data
+```
+
+In a client configuration, use the absolute path to `mcp.mjs`:
+
+```json
+{
+  "mcpServers": {
+    "whale-desk": {
+      "command": "node",
+      "args": ["/path/to/whale-memory/packages/desk/mcp.mjs", "--data", "/home/YOUR_NAME/whale-desk-data"]
+    }
+  }
+}
+```
+
+The Source code archives on a Release page are snapshots of the whole repository. The version in the root `package.json` belongs to whale-memory-core, not whale-desk; the desk version is in `packages/desk/package.json`.
+
 ## Typical flow
 
 1. `desk_status` to read the current plan version.

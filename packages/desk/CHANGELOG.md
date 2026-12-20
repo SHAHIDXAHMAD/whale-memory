@@ -6,6 +6,10 @@
 
 - `setup/`：一键接入包（Release 资产 `whale-desk-setup-<版本>.zip`，不进 npm 包）。Windows/macOS 双击即可：把书桌装到 `~/.whale-memory/desk-app`，试启动一次，再登记到本机已装的 Claude Desktop、Claude Code、Cursor、Windsurf、Codex CLI；改配置前先备份，`--remove` 撤销登记、保留数据。接入包版本跟随它安装的 whale-desk 版本。
 
+### Documentation
+
+- MCP 接入指南（`mcp-zh.md`、`mcp.md`）补「不用 npx：用 node 直接启动」：从 npm 安装或从源码直接 `node mcp.mjs`，附客户端配置写法；说明 Release 页 Source code 压缩包里根目录的版本号属于 whale-memory-core（#3）。
+
 ## [0.2.0] - 2026-12-16
 
 ### Added

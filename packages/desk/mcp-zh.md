@@ -46,6 +46,43 @@ claude mcp add whale-desk -- npx -y -p whale-desk@0.2.0 whale-desk-mcp
 
 macOS / Linux 可把最后的 `--data` 值换成 `/home/YOUR_NAME/whale-desk-data`。
 
+### 不用 npx：用 node 直接启动
+
+whale-desk 没有第三方依赖，入口是包里的 `mcp.mjs`。
+
+从 npm 安装：
+
+```sh
+npm install whale-desk@0.2.0
+node node_modules/whale-desk/mcp.mjs --data ./my-desk-data
+```
+
+从源码（不需要 `npm install`）：
+
+```sh
+git clone https://github.com/firefly1office/whale-memory.git
+node whale-memory/packages/desk/mcp.mjs --data ./my-desk-data
+```
+
+MCP 客户端配置里写 `mcp.mjs` 的绝对路径：
+
+```json
+{
+  "mcpServers": {
+    "whale-desk": {
+      "command": "node",
+      "args": [
+        "C:\\path\\to\\whale-memory\\packages\\desk\\mcp.mjs",
+        "--data",
+        "C:\\Users\\YOUR_NAME\\whale-desk-data"
+      ]
+    }
+  }
+}
+```
+
+Release 页上的 Source code 压缩包是整个仓库的快照，根目录 `package.json` 里的版本号属于 whale-memory-core，不是 whale-desk 的版本；desk 的版本看 `packages/desk/package.json`。
+
 ## 一次完整使用
 
 1. `desk_status`：读取当前计划与 `version`。
