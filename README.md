@@ -131,7 +131,7 @@ console.log(entry.later[0].thought)
 
 ## 查过去的对话
 
-实验工具 `memory_search` 按会话找原文，按时间排列，超出字数预算时提示省略的数量。库接口是 `searchMemory(dir, query, { allows, limit, maxChars, asOf, lang })`。实验接口可能变化，接入时请固定版本。
+实验工具 `memory_search` 按会话找原文，按时间排列，超出字数预算时提示省略的数量。库接口是 `searchMemory(dir, query, { allows, limit, maxChars, asOf, lang })`。推荐把返回的 `text` 原样交给模型；要自己取材料时注意，`items` 跟 `text` 一样按时间排列，相关性名次在每项的 `rank`（1 最相关）。实验接口可能变化，接入时请固定版本。
 
 <details>
 <summary>查询范围、字数预算和错误处理</summary>

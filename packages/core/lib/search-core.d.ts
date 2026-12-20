@@ -63,6 +63,7 @@ export interface SearchOutputRecord {
 }
 
 export interface SearchItem {
+  /** 相关性名次，1 最相关。items 本身按时间从旧到新排，要按相关性取用就按 rank 升序排。 */
   rank: number
   score: number
   cover: number | null
@@ -77,6 +78,7 @@ export interface SearchRowsResult {
   status: 'none' | 'ok' | 'partial'
   text: string
   moreGroups: number
+  /** 跟 text 同序：按时间从旧到新，不是按相关性。相关性名次见每项的 rank。 */
   items: SearchItem[]
 }
 

@@ -131,7 +131,7 @@ For the tutorial’s initial capability check with the npm package, run `npx -y 
 
 ## Search past conversations
 
-The experimental `memory_search` tool groups original passages by conversation, returns them in time order and reports how much was omitted when the character budget ran out. The library call is `searchMemory(dir, query, { allows, limit, maxChars, asOf, lang })`. Pin the package version if you depend on this interface.
+The experimental `memory_search` tool groups original passages by conversation, returns them in time order and reports how much was omitted when the character budget ran out. The library call is `searchMemory(dir, query, { allows, limit, maxChars, asOf, lang })`. Pass the returned `text` to the model as is. If you build your own context from `items`, note that they are in time order like `text`; each item's relevance position is in `rank` (1 is most relevant). Pin the package version if you depend on this interface.
 
 <details>
 <summary>Scope, budgets and error handling</summary>

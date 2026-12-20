@@ -2,6 +2,12 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### Documentation
+
+- 写明 `searchMemory` 返回的 `items` 跟 `text` 同序（按时间从旧到新），相关性名次在每项的 `rank`（1 最相关）；README、MCP 适配器说明和类型注释都补上了，推荐评测和自己拼提示时直接用 `text`。起因是第三方评测按 `items` 顺序取材料，把时间顺序当成了相关性顺序。
+
 ## [0.44.1] - 2026-12-20
 
 ### Fixed — 细节证据、想起计数、分页和写前检查
