@@ -127,7 +127,15 @@ export function ensureStore(dataset, question, storesRoot) {
   const key = storeKeyOf(dataset, question)
   const dir = path.join(storesRoot, key)
   const memoryDir = path.join(dir, 'memory')
-  if (fs.existsSync(memoryDir)) return { memoryDir, built: false }
+  if (fs.existsSync(memoryDir)) {
+    // 沿用已有的库：看 store.json 是不是本工具按现在的设置建的。没有 store.json（比如当时那批库）或设置不同，交给调用方提醒
+    const marker = path.join(dir, 'store.json')
+    if (!fs.existsSync(marker)) return { memoryDir, built: false, reuse: 'unmarked' }
+    let m = null
+    try { m = JSON.parse(fs.readFileSync(marker, 'utf8')) } catch { m = null }
+    const same = m && m.ids === 'deterministic-v1' && JSON.stringify(m.options) === JSON.stringify(E2E_STORE_OPTIONS)
+    return { memoryDir, built: false, reuse: same ? 'same' : 'different' }
+  }
   const tmp = path.join(storesRoot, `.${key}.tmp-${process.pid}`)
   fs.rmSync(tmp, { recursive: true, force: true })
   const { docs } = buildCorpus(question)
@@ -170,17 +178,21 @@ export async function writeMaterials({ dataset, data, split = 'all', arm, out, s
   if (stores) fs.mkdirSync(stores, { recursive: true })
   const lines = []
   let built = 0
+  const reuse = { unmarked: 0, different: 0 }
   for (const question of questions) {
     if (arm === 'bm25') { lines.push(JSON.stringify(bm25Material(question, k))); continue }
     const store = ensureStore(dataset, question, stores)
     if (store.built) built++
+    else if (store.reuse in reuse) reuse[store.reuse]++
     lines.push(JSON.stringify(searchMaterial(store.memoryDir, question, { limit, maxChars, note, packing })))
     if (lines.length % 50 === 0) log(`材料 ${lines.length}/${questions.length}`)
   }
+  if (reuse.different) log(`注意：沿用的库里有 ${reuse.different} 个跟现在的建库设置不同（store.json 对不上），材料可能跟从头建的不一样`)
+  if (reuse.unmarked) log(`注意：沿用的库里有 ${reuse.unmarked} 个没有 store.json，不是这个工具建的，经历 id 后缀可能跟从头建的不同`)
   const body = lines.join('\n') + '\n'
   fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true })
   const tmp = `${out}.tmp-${process.pid}`
   fs.writeFileSync(tmp, body)
   fs.renameSync(tmp, out)
-  return { questions: questions.length, built, sha256: sha256(body), normalizedSha256: arm === 'search' ? sha256(normalizeExperienceIds(body)) : null }
+  return { questions: questions.length, built, reuse, sha256: sha256(body), normalizedSha256: arm === 'search' ? sha256(normalizeExperienceIds(body)) : null }
 }

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
+import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { searchMemory } from '../packages/core/lib/memory-search.js'
 import { main } from '../tools/eval-e2e.mjs'
@@ -72,29 +73,38 @@ function writeData(dir) {
 }
 
 // ---------- 本机假模型 ----------
-// max_tokens 10 当判卷，回 judgeReply(body)；其余当作答。failReader(body) 为真时作答回 500
-async function fakeModel(t, { judgeReply = () => 'yes', failReader = () => false } = {}) {
+// max_tokens 10 当判卷，回 judgeReply(body)；其余当作答。failReader(body) 为真时作答回 500；
+// statusFor(req, body) 返回 [状态码, 回包] 时照它回；delay 毫秒后才回；omitUsage 时不带 usage。记最多同时在途几个请求
+async function fakeModel(t, { judgeReply = () => 'yes', failReader = () => false, statusFor = () => null, delay = 0, omitUsage = false } = {}) {
   const requests = []
+  const stats = { inflight: 0, maxInflight: 0 }
   const server = http.createServer((req, res) => {
     let raw = ''
     req.on('data', (c) => { raw += c })
-    req.on('end', () => {
+    req.on('end', async () => {
       const body = JSON.parse(raw)
       requests.push({ url: req.url, auth: req.headers.authorization, body, raw })
+      stats.inflight++
+      stats.maxInflight = Math.max(stats.maxInflight, stats.inflight)
+      if (delay) await new Promise((r) => setTimeout(r, delay))
+      stats.inflight--
+      const special = statusFor(req, body)
+      if (special) { res.writeHead(special[0]); res.end(special[1]); return }
       const judge = body.max_tokens === 10
       if (!judge && failReader(body)) { res.writeHead(500); res.end('boom'); return }
       const content = judge ? judgeReply(body) : `Answer: ${body.messages[0].content.length % 7 === 0 ? 'unsure' : 'green'}`
       const promptTokens = Math.ceil(body.messages[0].content.length / 4)
       res.writeHead(200, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ model: body.model, system_fingerprint: 'fp-test', choices: [{ message: { content }, finish_reason: 'stop' }],
-        usage: { prompt_tokens: promptTokens, completion_tokens: judge ? 1 : 5, prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: promptTokens } }))
+        ...(omitUsage ? {} : { usage: { prompt_tokens: promptTokens, completion_tokens: judge ? 1 : 5, prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: promptTokens } }) }))
     })
   })
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
   t.after(() => new Promise((r) => server.close(r)))
-  return { requests, baseUrl: `http://127.0.0.1:${server.address().port}/v1` }
+  return { requests, stats, baseUrl: `http://127.0.0.1:${server.address().port}/v1` }
 }
-const envFor = (baseUrl, extra = {}) => ({ WHALE_E2E_BASE_URL: baseUrl, WHALE_E2E_API_KEY: 'test-key-not-real', WHALE_E2E_ANSWER_MODEL: 'fake-answer', WHALE_E2E_JUDGE_MODEL: 'fake-judge', ...extra })
+const envFor = (baseUrl, extra = {}) => ({ WHALE_E2E_BASE_URL: baseUrl, WHALE_E2E_API_KEY: 'test-key-not-real', WHALE_E2E_ANSWER_MODEL: 'fake-answer', WHALE_E2E_JUDGE_MODEL: 'fake-judge', WHALE_E2E_PRICE_INPUT: '0.1', WHALE_E2E_PRICE_OUTPUT: '0.2', ...extra })
+const PRICES = { input: 0.1, cachedInput: 0.1, output: 0.2 }
 
 test('提示文件按 sha256 读进来；换行被改成 CRLF 就拒绝', (t) => {
   const prompts = loadPrompts('longmemeval')
@@ -127,10 +137,17 @@ test('LoCoMo 转成 LongMemEval 形状：两人都记 user、带说话人和图�
   assert.deepEqual(rows[0].haystack_sessions[0][1], { role: 'user', content: 'Bo: I started learning the violin. [shares a photo: a violin on a chair]' })
   assert.equal(rows[1].answer, '')
   assert.equal(rows[1].adversarial_answer, 'violin')
-  const block = locomoSplit(rows, 'block').map((r) => r.question_id)
-  const pass = locomoSplit(rows, 'pass').map((r) => r.question_id)
-  for (const id of block) assert.ok(sha256(id)[0] < '8')
-  for (const id of pass) assert.ok(['0', '1'].includes(sha256(id)[0]))
+  // 分集：conv-inv 第 i 题的 sha256 首位是 0:2 1:4 2:c 3:5 4:b 5:5 6:6 7:b 8:9 9:b 10:0 11:9 12:d 13:1。
+  // 第 1 题（首位 4）、第 2、4 题（c、b）设成第 5 类；第 10、13 题（0、1）设成第 4 类；其余第 2 类，哪个集都不进
+  const cats = { 1: 5, 2: 5, 4: 5, 10: 4, 13: 4 }
+  const many = [{ ...LOCOMO[0], qa: Array.from({ length: 14 }, (_, i) => ({ question: `Q${i}?`, answer: 'x', adversarial_answer: 'y', category: cats[i] ?? 2 })) }]
+  const all = locomoQuestions(many)
+  for (const [i, h] of Object.entries({ 1: '4', 2: 'c', 4: 'b', 10: '0', 13: '1' })) assert.equal(sha256(all[i].question_id)[0], h)
+  const ids = (split) => locomoSplit(all, split).map((r) => r.question_id.replace('locomo-conv-inv-', ''))
+  assert.deepEqual(ids('block'), ['1'])
+  assert.deepEqual(ids('pass'), ['10', '13'])
+  assert.deepEqual(ids('calib'), ['4', '2'])   // 按题号的 sha256 排序：b… 在 c… 前
+  assert.equal(ids('all').length, 14)
   const prompts = loadPrompts('locomo')
   const adv = judgeSpec('locomo', prompts, rows[1], 'Ann is learning the violin.')
   assert.equal(adv.which, 'adversarial')
@@ -276,7 +293,7 @@ test('run：作答、判卷逐题落盘（请求哈希、回答、usage、判卷
   const out2 = path.join(dir, 'r2')
   assert.equal(await main(['run', '--dataset=longmemeval', `--data=${lme}`, `--materials=${mat}`, `--out=${out2}`, '--name=base', '--repeat=2', '--blind'], envFor(fake.baseUrl), { log: quiet }), 0)
   const scoreFile = path.join(dir, 'score.json')
-  assert.equal(await main(['score', '--dataset=longmemeval', `--data=${lme}`, `--arm=base=${out},${out2}`, `--out=${scoreFile}`], {}, { log: quiet }), 0)
+  assert.equal(await main(['score', '--dataset=longmemeval', `--data=${lme}`, `--materials=${mat}`, `--arm=base=${out},${out2}`, `--out=${scoreFile}`], {}, { log: quiet }), 0)
   const s = JSON.parse(fs.readFileSync(scoreFile, 'utf8'))
   assert.equal(s.arms[0].score, 2)
   assert.equal(s.arms[0].n, 3)
@@ -303,7 +320,7 @@ test('run：断了接着跑，已作答、已判卷的题不再请求；配置�
   const fake = await fakeModel(t, { failReader: (body) => broken && body.messages[0].content.includes('hiking') })
   const out = path.join(dir, 'r1')
   const questions = new Map(LME.map((q) => [q.question_id, q]))
-  const common = { dataset: 'longmemeval', out, name: 'base', repeat: 1, materialsFile: mat, questions, answerModel: 'fake-answer', judgeModel: 'fake-judge', baseUrl: fake.baseUrl, apiKey: 'test-key-not-real', retries: 0, sleep: async () => {}, log: quiet }
+  const common = { dataset: 'longmemeval', out, name: 'base', repeat: 1, materialsFile: mat, questions, answerModel: 'fake-answer', judgeModel: 'fake-judge', baseUrl: fake.baseUrl, apiKey: 'test-key-not-real', prices: PRICES, retries: 0, sleep: async () => {}, log: quiet }
   const first = await runQa(common)
   assert.equal(first.exitCode, 3)
   assert.equal(readRows(path.join(out, 'answers.jsonl')).length, 2)
@@ -358,7 +375,7 @@ test('run 和 score：LoCoMo 第 5 类用对抗答案判卷；score 认原脚本
   fs.writeFileSync(path.join(ans, 'answers.jsonl'), ids.map((id) => JSON.stringify({ key: id, question_id: id, hypothesis: 'x', answerRequest: 'h' })).join('\n') + '\n')
   fs.writeFileSync(path.join(ans, 'calls.jsonl'), ids.map((id, i) => JSON.stringify({ kind: 'reader', key: id, usage: { prompt_tokens: 100 * (i + 1), completion_tokens: 3 } })).join('\n') + '\n')
   fs.writeFileSync(path.join(jud, 'judged.jsonl'), [JSON.stringify({ question_id: ids[0], label: true }), JSON.stringify({ question_id: ids[1], label: null })].join('\n') + '\n')
-  const s = scoreArms({ arms: [{ name: 'old', runs: [{ answersDir: ans, judgedDir: jud, label: 'old' }] }, { name: 'new', runs: [{ answersDir: out, judgedDir: out, label: 'new' }] }], prices: { input: 1, cachedInput: 0.1, output: 2 } })
+  const s = scoreArms({ arms: [{ name: 'old', runs: [{ answersDir: ans, judgedDir: jud, label: 'old' }] }, { name: 'new', runs: [{ answersDir: out, judgedDir: out, label: 'new' }] }], prices: { input: 1, cachedInput: 0.1, output: 2 }, expectedKeys: ids })
   assert.equal(s.arms[0].score, 1)
   assert.equal(s.arms[0].unparsed, 1)
   assert.equal(s.arms[0].meanAnswerPromptTokens, 150)
@@ -367,15 +384,163 @@ test('run 和 score：LoCoMo 第 5 类用对抗答案判卷；score 认原脚本
   assert.equal(s.compare.wins + s.compare.losses + s.compare.ties, 2)
 })
 
-test('runQa 直接调用：没密钥、没地址、没判卷模型、给了上限没给单价，都在写任何文件之前拒绝', async (t) => {
+test('runQa 直接调用：没密钥、没地址、没判卷模型、没给单价，都在写任何文件之前拒绝', async (t) => {
   const dir = tmp(t, 'whale-e2e-refuse-')
   const { lme } = writeData(dir)
   const mat = path.join(dir, 'bm25.jsonl')
   await main(['materials', '--dataset=longmemeval', `--data=${lme}`, '--arm=bm25', `--out=${mat}`], {}, { log: quiet })
   const out = path.join(dir, 'never')
-  const base = { dataset: 'longmemeval', out, name: 'x', repeat: 1, materialsFile: mat, questions: new Map(LME.map((q) => [q.question_id, q])), answerModel: 'a', judgeModel: 'j', baseUrl: 'http://127.0.0.1:9/v1', apiKey: 'k', log: quiet }
-  for (const [patch, pattern] of [[{ apiKey: null }, /没有密钥/], [{ baseUrl: null }, /没有接口地址/], [{ judgeModel: null, answerOnly: true }, /判卷模型/], [{ maxUsd: 1 }, /单价/]]) {
+  const base = { dataset: 'longmemeval', out, name: 'x', repeat: 1, materialsFile: mat, questions: new Map(LME.map((q) => [q.question_id, q])), answerModel: 'a', judgeModel: 'j', baseUrl: 'http://127.0.0.1:9/v1', apiKey: 'k', prices: PRICES, log: quiet }
+  for (const [patch, pattern] of [[{ apiKey: null }, /没有密钥/], [{ baseUrl: null }, /没有接口地址/], [{ judgeModel: null, answerOnly: true }, /判卷模型/], [{ prices: null }, /单价/]]) {
     await assert.rejects(runQa({ ...base, ...patch }), (e) => e.exitCode === 2 && pattern.test(e.message))
   }
   assert.ok(!fs.existsSync(out))
+})
+
+// ---------- 花钱和安全相关的路径（独立核对指出的缺口） ----------
+async function bm25Setup(t, prefix) {
+  const dir = tmp(t, prefix)
+  const { lme } = writeData(dir)
+  const mat = path.join(dir, 'bm25.jsonl')
+  await main(['materials', '--dataset=longmemeval', `--data=${lme}`, '--arm=bm25', `--out=${mat}`], {}, { log: quiet })
+  return { dir, lme, mat, questions: new Map(LME.map((q) => [q.question_id, q])) }
+}
+
+test('花费上限：并发时在途请求按最坏情况预留，到上限就停，已记的花费不超上限', async (t) => {
+  const { dir, mat, questions } = await bm25Setup(t, 'whale-e2e-cap-')
+  const fake = await fakeModel(t, { delay: 30 })
+  const out = path.join(dir, 'r1')
+  // 输出单价 1e5 美元/百万：作答一次最坏预留 800 × 0.1 = $80，实际 5 个输出 token = $0.5；上限 $80.9 只够两次作答
+  const r = await runQa({ dataset: 'longmemeval', out, name: 'cap', repeat: 1, materialsFile: mat, questions, answerModel: 'a', judgeModel: 'j',
+    baseUrl: fake.baseUrl, apiKey: 'test-key-not-real', prices: { input: 0, cachedInput: 0, output: 1e5 }, maxUsd: 80.9, concurrency: 6, retries: 0, sleep: async () => {}, log: quiet })
+  assert.equal(r.exitCode, 3)
+  assert.equal(fake.requests.length, 2)
+  assert.equal(fake.stats.maxInflight, 1)
+  assert.match(r.progress.stopReason, /上限/)
+  assert.ok(r.progress.spentUsdTotal <= 80.9)
+  assert.equal(readRows(path.join(out, 'answers.jsonl')).length, 2)
+  assert.equal(readRows(path.join(out, 'errors.jsonl')).length, 0)
+})
+
+test('接口不返回 usage：按字数估花费、记账、照样受上限约束；日志不写假的 $0', async (t) => {
+  const { dir, mat, questions } = await bm25Setup(t, 'whale-e2e-nousage-')
+  const fake = await fakeModel(t, { omitUsage: true })
+  const out = path.join(dir, 'r1')
+  const logs = []
+  // 估算：作答回复 13–14 个字符，按每 token 3.5 个字符算 4 个 token，$0.4；预留仍是 $80，上限 $80.5 只够两次
+  const r = await runQa({ dataset: 'longmemeval', out, name: 'nu', repeat: 1, materialsFile: mat, questions, answerModel: 'a', judgeModel: 'j',
+    baseUrl: fake.baseUrl, apiKey: 'test-key-not-real', prices: { input: 0, cachedInput: 0, output: 1e5 }, maxUsd: 80.5, concurrency: 1, retries: 0, sleep: async () => {}, log: (s) => logs.push(s) })
+  assert.equal(r.exitCode, 3)
+  assert.equal(fake.requests.length, 2)
+  const calls = readRows(path.join(out, 'calls.jsonl'))
+  assert.equal(calls.length, 2)
+  for (const c of calls) { assert.equal(c.usdEstimated, true); assert.ok(Math.abs(c.usd - 0.4) < 1e-9) }
+  assert.equal(r.progress.estimatedCalls, 2)
+  assert.ok(Math.abs(r.progress.spentUsdThisRun - 0.8) < 1e-9)
+  assert.doesNotMatch(logs.join('\n'), /\$0\.0000/)
+  assert.match(logs.join('\n'), /2 次接口没返回 usage/)
+})
+
+test('开关：带值的布尔开关按值认，拼错、不认识、缺值都报错不发请求；真跑没单价拒绝；默认有 $3 上限', async (t) => {
+  const { dir, lme, mat } = await bm25Setup(t, 'whale-e2e-flags-')
+  const fake = await fakeModel(t)
+  const base = ['run', '--dataset=longmemeval', `--data=${lme}`, `--materials=${mat}`, '--name=f']
+  const at = (name) => `--out=${path.join(dir, name)}`
+  assert.equal(await main([...base, '--repeat=1', at('dry'), '--dry-run=true'], envFor(fake.baseUrl), { log: quiet }), 0)
+  assert.ok(fs.existsSync(path.join(dir, 'dry', 'dry-run.json')))
+  for (const bad of [['--dry-run=yes'], ['--dryrun'], ['--max-cost=1'], ['--max-usd'], ['--max-usd='], ['--blind=1'], ['--repeat=2']]) {
+    await assert.rejects(main([...base, '--repeat=1', at('bad'), ...bad], envFor(fake.baseUrl), { log: quiet }), (e) => e.exitCode === 2, bad.join(' '))
+  }
+  await assert.rejects(main([...base, '--repeat=0', at('bad')], envFor(fake.baseUrl), { log: quiet }), (e) => e.exitCode === 2)
+  await assert.rejects(main(['materials', '--dataset=longmemeval', `--data=${lme}`, '--arm=bm25', `--out=${path.join(dir, 'x.jsonl')}`, '--max-usd=1'], {}, { log: quiet }), (e) => e.exitCode === 2 && /不认识/.test(e.message))
+  await assert.rejects(main([...base, '--repeat=1', at('noprice')], envFor(fake.baseUrl, { WHALE_E2E_PRICE_INPUT: '', WHALE_E2E_PRICE_OUTPUT: '' }), { log: quiet }), (e) => e.exitCode === 2 && /单价/.test(e.message))
+  assert.equal(fake.requests.length, 0)
+  assert.ok(!fs.existsSync(path.join(dir, 'bad')))
+  assert.ok(!fs.existsSync(path.join(dir, 'noprice')))
+  // 不给 --max-usd 时上限是 $3：输出单价 1e7 美元/百万时一次作答最坏 $8000，一个请求也不发
+  assert.equal(await main([...base, '--repeat=1', at('default-cap')], envFor(fake.baseUrl, { WHALE_E2E_PRICE_OUTPUT: '1e7' }), { log: quiet }), 3)
+  assert.equal(fake.requests.length, 0)
+  assert.match(JSON.parse(fs.readFileSync(path.join(dir, 'default-cap', 'progress.json'), 'utf8')).stopReason, /上限 \$3/)
+})
+
+test('残留的 run.lock：进程已经不在就接管；进程还在、锁看不懂就拒绝', async (t) => {
+  const { dir, mat, questions } = await bm25Setup(t, 'whale-e2e-lock-')
+  const fake = await fakeModel(t)
+  const opts = (out, log = quiet) => ({ dataset: 'longmemeval', out, name: 'l', repeat: 1, materialsFile: mat, questions, answerModel: 'a', judgeModel: 'j',
+    baseUrl: fake.baseUrl, apiKey: 'test-key-not-real', prices: PRICES, retries: 0, sleep: async () => {}, log })
+  const deadPid = spawnSync(process.execPath, ['-e', '']).pid
+  const stale = path.join(dir, 'stale')
+  fs.mkdirSync(stale)
+  fs.writeFileSync(path.join(stale, 'run.lock'), JSON.stringify({ pid: deadPid, host: os.hostname(), at: '2026-12-21T00:00:00Z' }))
+  const logs = []
+  assert.equal((await runQa(opts(stale, (s) => logs.push(s)))).exitCode, 0)
+  assert.match(logs.join('\n'), /旧锁/)
+  assert.ok(!fs.existsSync(path.join(stale, 'run.lock')))
+  for (const [name, body, pattern] of [['live', JSON.stringify({ pid: process.pid, host: os.hostname(), at: 'x' }), /还在跑/], ['garbage', 'not json', /看不懂/]]) {
+    const d = path.join(dir, name)
+    fs.mkdirSync(d)
+    fs.writeFileSync(path.join(d, 'run.lock'), body)
+    const before = fake.requests.length
+    await assert.rejects(runQa(opts(d)), (e) => e.exitCode === 4 && pattern.test(e.message))
+    assert.equal(fake.requests.length, before)
+    assert.ok(fs.existsSync(path.join(d, 'run.lock')))
+  }
+})
+
+test('score、verify：缺题不通过（score 可显式 --allow-missing）；重复行报错', async (t) => {
+  const { dir, lme, mat } = await bm25Setup(t, 'whale-e2e-missing-')
+  const fake = await fakeModel(t)
+  const out = path.join(dir, 'r1')
+  assert.equal(await main(['run', '--dataset=longmemeval', `--data=${lme}`, `--materials=${mat}`, `--out=${out}`, '--name=m', '--repeat=1'], envFor(fake.baseUrl), { log: quiet }), 0)
+  const variant = (name, file, edit) => {
+    const d = path.join(dir, name)
+    fs.cpSync(out, d, { recursive: true })
+    const f = path.join(d, file)
+    if (edit === null) fs.rmSync(f)
+    else fs.writeFileSync(f, edit(readRows(f)).map((r) => JSON.stringify(r)).join('\n') + '\n')
+    return d
+  }
+  const dropJudged = variant('drop-judged', 'judged.jsonl', (rows) => rows.filter((r) => r.key !== 'inv-trip'))
+  const dupJudged = variant('dup-judged', 'judged.jsonl', (rows) => [...rows, { ...rows[0], label: !rows[0].label }])
+  const dropAnswer = variant('drop-answer', 'answers.jsonl', (rows) => rows.filter((r) => r.key !== 'inv-trip'))
+  const noJudged = variant('no-judged', 'judged.jsonl', null)
+  const score = (dirs, extra = []) => main(['score', '--dataset=longmemeval', `--materials=${mat}`, `--arm=a=${dirs}`, `--out=${path.join(dir, 'score.json')}`, ...extra], {}, { log: quiet })
+  await assert.rejects(score(`${out},${dropJudged}`), (e) => e.exitCode === 3 && /缺题/.test(e.message))
+  // 两遍都缺同一题也要报（题集按材料算，不按第一个目录算）
+  await assert.rejects(score(`${dropJudged},${dropJudged}`), (e) => e.exitCode === 3)
+  assert.equal(await score(`${out},${dropJudged}`, ['--allow-missing']), 0)
+  const s = JSON.parse(fs.readFileSync(path.join(dir, 'score.json'), 'utf8'))
+  assert.equal(s.n, 2)
+  assert.deepEqual(s.missing, ['inv-trip'])
+  await assert.rejects(score(dupJudged), /重复/)
+  const verify = (d, extra = []) => main(['verify', '--dataset=longmemeval', `--data=${lme}`, `--materials=${mat}`, `--answers=${d}`, '--answer-model=fake-answer', '--judge-model=fake-judge', ...extra], {}, { log: quiet })
+  assert.equal(await verify(out), 0)
+  assert.equal(await verify(dropJudged), 1)
+  assert.equal(await verify(dropAnswer), 1)
+  assert.equal(await verify(noJudged), 1)
+  assert.equal(await verify(noJudged, ['--answer-only']), 0)
+})
+
+test('400 只记在那一题、别的题照跑；401 整批停，停的原因和各个文件里不带密钥', async (t) => {
+  const { dir, mat, questions } = await bm25Setup(t, 'whale-e2e-status-')
+  const opts = (fake, out) => ({ dataset: 'longmemeval', out, name: 's', repeat: 1, materialsFile: mat, questions, answerModel: 'a', judgeModel: 'j',
+    baseUrl: fake.baseUrl, apiKey: 'test-key-not-real', prices: PRICES, retries: 0, sleep: async () => {}, log: quiet })
+  const f400 = await fakeModel(t, { statusFor: (req, body) => body.max_tokens === 800 && body.messages[0].content.includes('hiking') ? [400, 'prompt too long'] : null })
+  const r1 = await runQa(opts(f400, path.join(dir, 'r400')))
+  assert.equal(r1.exitCode, 3)
+  assert.equal(r1.progress.stopReason, null)
+  assert.equal(r1.progress.answered, 2)
+  assert.equal(r1.progress.judged, 2)
+  assert.match(readRows(path.join(dir, 'r400', 'errors.jsonl'))[0].error, /HTTP 400/)
+  // 回包把密钥回显在第 300 个字符前后（密钥从第 293 个字符开始）：先打码再截断，前半截也不能留下
+  const pad = 'x'.repeat(287)
+  const f401 = await fakeModel(t, { statusFor: (req) => [401, `${pad} echo ${req.headers.authorization.slice('Bearer '.length)} end`] })
+  const r2 = await runQa({ ...opts(f401, path.join(dir, 'r401')), concurrency: 1 })
+  assert.equal(r2.exitCode, 3)
+  assert.equal(f401.requests.length, 1)
+  assert.match(r2.progress.stopReason, /HTTP 401/)
+  for (const file of ['progress.json', 'calls.jsonl', 'errors.jsonl', 'config.json']) {
+    const p = path.join(dir, 'r401', file)
+    if (fs.existsSync(p)) assert.doesNotMatch(fs.readFileSync(p, 'utf8'), /test-ke/)
+  }
 })

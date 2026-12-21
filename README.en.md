@@ -157,7 +157,7 @@ For Chinese queries, once the usual results are packed and character budget is l
 
 That works out to **72.69% fewer input tokens** per answer and **0.71 percentage points lower accuracy** in this comparison. Abstention remained a weakness.
 
-The answering and grading scripts and the exact prompts are in the repository (`tools/eval-e2e.mjs`). You can regenerate the materials from the data, check the requests and rerun with your own API key. The original answer files are not published. [Reproduction notes, in Chinese](docs/reports/e2e-qa-zh.md)
+A tool rebuilt from the original answering and grading scripts, with the exact prompts, is in the repository (`tools/eval-e2e.mjs`). You can regenerate the materials from the data, check the material hashes and rerun with your own API key. The original answer files are not published. [Reproduction notes, in Chinese](docs/reports/e2e-qa-zh.md)
 
 <details>
 <summary>Evaluation conditions and published reports</summary>

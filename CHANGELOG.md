@@ -6,7 +6,7 @@
 
 ### Added — 端到端问答评测工具 `tools/eval-e2e.mjs`
 
-- README「实测与边界」的问答数字、0.44.0 的 LoCoMo 第 5 类数字，所用的作答、判卷脚本和提示原文进了仓库（`tools/eval-e2e.mjs`，提示在 `tools/e2e-prompts/`，按 sha256 核对）。子命令 `materials`、`run`（含 `--dry-run`、断点续跑）、`verify`、`score`；接口地址、密钥、模型从环境变量读。生成的材料跟当时冻结的逐字节相同（主动查询那臂从头建库时只差经历 id 的随机后缀），用当时的答卷重算出同样的数，说明见 [docs/reports/e2e-qa-zh.md](docs/reports/e2e-qa-zh.md)。只改评测工具和文档，不影响 npm 包。
+- README「实测与边界」的问答数字、0.44.0 的 LoCoMo 第 5 类数字：按当时的作答、判卷脚本整理成工具进了仓库（`tools/eval-e2e.mjs`），提示原文在 `tools/e2e-prompts/`，按 sha256 核对。子命令 `materials`、`run`（含 `--dry-run`、断点续跑）、`verify`、`score`；接口地址、密钥、模型从环境变量读，真跑必须给单价，花费上限默认 3 美元，不认识的开关直接报错。用当时冻结的材料，作答、判卷请求跟当时的答卷逐条相同；从头建库时，主动查询那臂的材料只差经历 id 的随机后缀，作答请求因此跟当时不同。用当时的答卷重算出同样的数，说明见 [docs/reports/e2e-qa-zh.md](docs/reports/e2e-qa-zh.md)。只改评测工具和文档，不影响 npm 包。
 
 ### Documentation
 

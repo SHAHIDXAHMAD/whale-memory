@@ -1,5 +1,5 @@
 {
- "about": "端到端问答评测（tools/eval-e2e.mjs）重算 README「实测与边界」和 CHANGELOG 0.44.0 的问答数字。score 从当时的答卷、判卷文件重算；材料的 sha256 是这个工具生成的；说明见 e2e-qa-zh.md",
+ "about": "端到端问答评测（tools/eval-e2e.mjs）重算 README「实测与边界」和 CHANGELOG 0.44.0 的问答数字。这份是汇总：score 段落由 score 子命令从当时的答卷、判卷文件重算，臂名沿用当时的（LongMemEval 的 base 是 BM25 前 10 段，tw32 是主动查询），逐遍结果只留序号；材料的 sha256 是这个工具生成的；说明见 e2e-qa-zh.md",
  "generatedAt": "2026-12-21",
  "data": {
   "longmemeval": {
@@ -61,6 +61,7 @@
    }
   },
   "requestHashes": {
+   "scope": "用当时冻结的材料和当时的 8 套答卷核的",
    "answers": {
     "same": 1984,
     "n": 1984
@@ -68,9 +69,26 @@
    "judged": {
     "same": 1984,
     "n": 1984
+   },
+   "freshStoresSearchAnswers": {
+    "same": 0,
+    "n": 248,
+    "note": "从头建库的主动查询材料比当时的答卷：经历 id 后缀不同，作答请求不同"
+   }
+  },
+  "answerRequestsDigest": {
+   "bm25": {
+    "value": "e1a7aeb8c760527e8b469ad7cf9db73a20e2cb840cd39e1d463f942308212055",
+    "sameAsOriginalAnswers": true
+   },
+   "searchFreshStores": {
+    "value": "fb345723dbbb118e85611735cef307adbdc7ded03a14b91048726fd9fbedccb4",
+    "note": "从头建库、说明 A、deepseek-flash；当时的答卷没有对应值"
    }
   },
   "score": {
+   "n": 248,
+   "missing": [],
    "arms": [
     {
      "name": "base",
@@ -79,6 +97,7 @@
      "score": 223.25,
      "accuracyPct": 90.02016129032258,
      "unparsed": 0,
+     "truncated": 25,
      "perRun": [
       {
        "run": 1,
@@ -112,6 +131,7 @@
        "completion": 992
       }
      },
+     "estUsd": 1.3123493699999986,
      "byType": {
       "single-session-user": {
        "n": 30,
@@ -157,6 +177,7 @@
      "score": 221.5,
      "accuracyPct": 89.31451612903226,
      "unparsed": 0,
+     "truncated": 17,
      "perRun": [
       {
        "run": 1,
@@ -190,6 +211,7 @@
        "completion": 992
       }
      },
+     "estUsd": 0.5414996430000016,
      "byType": {
       "single-session-user": {
        "n": 30,
@@ -280,6 +302,7 @@
    }
   },
   "requestHashes": {
+   "scope": "用当时冻结的材料和当时的 8 套答卷核的",
    "answers": {
     "same": 1724,
     "n": 1724
@@ -291,6 +314,8 @@
   },
   "score": {
    "block": {
+    "n": 208,
+    "missing": [],
     "arms": [
      {
       "name": "A",
@@ -299,6 +324,7 @@
       "score": 171,
       "accuracyPct": 82.21153846153845,
       "unparsed": 0,
+      "truncated": 4,
       "perRun": [
        {
         "run": 1,
@@ -324,6 +350,7 @@
         "completion": 416
        }
       },
+      "estUsd": 0.4199314259999992,
       "byType": {
        "locomo-cat5": {
         "n": 208,
@@ -339,6 +366,7 @@
       "score": 194.5,
       "accuracyPct": 93.50961538461539,
       "unparsed": 0,
+      "truncated": 0,
       "perRun": [
        {
         "run": 1,
@@ -364,6 +392,7 @@
         "completion": 416
        }
       },
+      "estUsd": 0.2862035669999998,
       "byType": {
        "locomo-cat5": {
         "n": 208,
@@ -383,6 +412,8 @@
     }
    },
    "pass": {
+    "n": 223,
+    "missing": [],
     "arms": [
      {
       "name": "A",
@@ -391,6 +422,7 @@
       "score": 190.5,
       "accuracyPct": 85.42600896860986,
       "unparsed": 0,
+      "truncated": 0,
       "perRun": [
        {
         "run": 1,
@@ -416,6 +448,7 @@
         "completion": 446
        }
       },
+      "estUsd": 0.4297858440000008,
       "byType": {
        "locomo-cat2": {
         "n": 50,
@@ -446,6 +479,7 @@
       "score": 190.5,
       "accuracyPct": 85.42600896860986,
       "unparsed": 0,
+      "truncated": 1,
       "perRun": [
        {
         "run": 1,
@@ -471,6 +505,7 @@
         "completion": 446
        }
       },
+      "estUsd": 0.3039228780000001,
       "byType": {
        "locomo-cat2": {
         "n": 50,

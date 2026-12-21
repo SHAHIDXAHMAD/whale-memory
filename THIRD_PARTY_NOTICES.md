@@ -132,7 +132,7 @@ AGPL、自定义许可和没有许可证的项目，源码没有下载过，也�
 ### LoCoMo
 
 - 来源：<https://github.com/snap-research/locomo>，数据许可证为 **CC BY-NC 4.0**。
-- 用在哪：`tools/eval-locomo.mjs` 的会话召回评测；题型编号对照官方 `evaluation.py`，指标实现复用本仓库的 LongMemEval 指标函数，没有移植 LoCoMo 的作答评分代码。`tools/eval-e2e.mjs` 的端到端问答评测在运行时把它转成 LongMemEval 形状再作答、判卷，判卷提示是本项目自己写的，同样没有移植 LoCoMo 的评分代码。
+- 用在哪：`tools/eval-locomo.mjs` 的会话召回评测；题型编号对照官方 `evaluation.py`，指标实现复用本仓库的 LongMemEval 指标函数，没有移植 LoCoMo 的作答评分代码。`tools/eval-e2e.mjs` 的端到端问答评测在运行时把它转成 LongMemEval 形状再作答、判卷：第 5 类的判卷提示是本项目写的，第 1–4 类用 LongMemEval 官方的默认判卷模板（见上面 LongMemEval 一节），同样没有移植 LoCoMo 的评分代码。
 - 数据只用于内部评测，不随仓库分发，也不进入测试夹具。测试使用自行编写的虚构 LoCoMo 格式数据；结果 JSON 和报告只保存输入文件名、字节数、SHA-256 与聚合统计。
 - 许可证全文：<https://creativecommons.org/licenses/by-nc/4.0/legalcode>。
 - 验证它的测试：`tests/eval-locomo.test.mjs`、`tests/eval-e2e.test.mjs`。
