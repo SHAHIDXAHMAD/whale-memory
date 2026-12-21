@@ -258,6 +258,30 @@ test('LongMemEval 报告：数据行读取结果 JSON，并拒绝 S 与 oracle �
   assert.throws(() => renderLongmemevalReport(result, report, result), /SHA-256 相同/)
 })
 
+test('LongMemEval 报告：开发集与留出集对照从两份分组 JSON 生成，并核对与全集一致', () => {
+  const read = name => JSON.parse(fs.readFileSync(path.join(root, `docs/reports/${name}`), 'utf8'))
+  const result = read('longmemeval-s-results.json')
+  const oracle = read('longmemeval-oracle-results.json')
+  const splits = { dev: read('longmemeval-s-dev-results.json'), holdout: read('longmemeval-s-holdout-results.json') }
+  const report = fs.readFileSync(path.join(root, 'docs/reports/longmemeval-zh.md'), 'utf8')
+  assert.equal(renderLongmemevalReport(result, report, oracle, splits), report, '磁盘上的分组表与分组 JSON 一致')
+  assert.equal(renderLongmemevalReport(result, report, oracle), report, '不传分组结果时不碰分组表')
+
+  const changed = structuredClone(splits)
+  changed.holdout.rankers.search['recall_all@5'] = 0.123456789
+  assert.match(renderLongmemevalReport(result, report, oracle, changed), /\| 留出集（holdout） \| `search` \| \d+ \| 0\.1235 \|/)
+
+  const wrongSplit = structuredClone(splits)
+  wrongSplit.dev.config.split = 'holdout'
+  assert.throws(() => renderLongmemevalReport(result, report, oracle, wrongSplit), /config\.split 应为 dev/)
+  const wrongData = structuredClone(splits)
+  wrongData.holdout.data.sha256 = '0'.repeat(64)
+  assert.throws(() => renderLongmemevalReport(result, report, oracle, wrongData), /SHA-256 不同/)
+  const wrongCount = structuredClone(splits)
+  wrongCount.dev.rankers.bm25.n += 1
+  assert.throws(() => renderLongmemevalReport(result, report, oracle, wrongCount), /题数相加不等于/)
+})
+
 function runEval(input, extra = []) {
   const res = spawnSync(process.execPath, [path.join(root, 'tools/eval-longmemeval.mjs'), '--data', input, ...extra], {
     encoding: 'utf8', timeout: 60000, maxBuffer: 4 * 1024 * 1024
@@ -823,7 +847,8 @@ test('LongMemEval 报告：结果里有 search 时各表都带上它，声明了
   const result = JSON.parse(fs.readFileSync(path.join(root, 'docs/reports/longmemeval-s-results.json'), 'utf8'))
   const oracle = JSON.parse(fs.readFileSync(path.join(root, 'docs/reports/longmemeval-oracle-results.json'), 'utf8'))
   const report = fs.readFileSync(path.join(root, 'docs/reports/longmemeval-zh.md'), 'utf8')
-  result.config.rankers = [...result.config.rankers, 'search']
+  // 仓库里的结果可能已经带 search；先去掉再用 literal 造一份，不依赖结果是怎么跑出来的
+  result.config.rankers = [...result.config.rankers.filter(ranker => ranker !== 'search'), 'search']
   result.rankers.search = structuredClone(result.rankers.literal)
   result.rankers.search['recall_all@5'] = 0.987654321
   const rendered = renderLongmemevalReport(result, report, oracle)

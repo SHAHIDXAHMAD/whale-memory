@@ -11,7 +11,8 @@
       "bm25",
       "fusion",
       "literal",
-      "hybrid"
+      "hybrid",
+      "search"
     ],
     "limit": null,
     "sample": null,
@@ -20,7 +21,8 @@
     "splitRule": "sha256(question_id) 第一个十六进制字符：0–7=dev，8–f=holdout",
     "writeClock": "2026-01-01T00:00:00.000Z",
     "writeClockRule": "每题从 writeClock 开始，每写入一条经历递增 1 ms；写入后立即恢复原 Date",
-    "sampling": null
+    "sampling": null,
+    "searchRule": "search 每题另建一份开了 isoDates、episode 的库；取行、筛行、投影照 searchMemory，用 rankAll 装填之前的组名次（只含正分组），组按 episode 序号对回会话下标"
   },
   "questions": {
     "selected": 500,
@@ -186,7 +188,7 @@
           "ndcg_any@50": 0.9923685287860033
         }
       },
-      "recallMs": 79
+      "recallMs": 138
     },
     "fusion": {
       "n": 419,
@@ -336,7 +338,7 @@
           "ndcg_any@50": 0.993399471727511
         }
       },
-      "recallMs": 558
+      "recallMs": 1044
     },
     "literal": {
       "n": 419,
@@ -530,7 +532,7 @@
           }
         }
       },
-      "recallMs": 495
+      "recallMs": 1429
     },
     "hybrid": {
       "n": 419,
@@ -729,12 +731,211 @@
           }
         }
       },
-      "recallMs": 631
+      "recallMs": 1718
+    },
+    "search": {
+      "n": 419,
+      "recall_any@1": 0.954653937947494,
+      "recall_all@1": 0.2911694510739857,
+      "ndcg_any@1": 0.954653937947494,
+      "recall_any@3": 0.9809069212410502,
+      "recall_all@3": 0.8973747016706444,
+      "ndcg_any@3": 0.9665827405354942,
+      "recall_any@5": 0.9856801909307876,
+      "recall_all@5": 0.954653937947494,
+      "ndcg_any@5": 0.9692442035076553,
+      "recall_any@10": 0.9856801909307876,
+      "recall_all@10": 0.9618138424821002,
+      "ndcg_any@10": 0.9692442035076553,
+      "recall_any@30": 0.9856801909307876,
+      "recall_all@30": 0.9618138424821002,
+      "ndcg_any@30": 0.9692442035076553,
+      "recall_any@50": 0.9856801909307876,
+      "recall_all@50": 0.9618138424821002,
+      "ndcg_any@50": 0.9692442035076553,
+      "byType": {
+        "knowledge-update": {
+          "n": 72,
+          "recall_any@1": 0.9861111111111112,
+          "recall_all@1": 0.013888888888888888,
+          "ndcg_any@1": 0.9861111111111112,
+          "recall_any@3": 1,
+          "recall_all@3": 1,
+          "ndcg_any@3": 1,
+          "recall_any@5": 1,
+          "recall_all@5": 1,
+          "ndcg_any@5": 1,
+          "recall_any@10": 1,
+          "recall_all@10": 1,
+          "ndcg_any@10": 1,
+          "recall_any@30": 1,
+          "recall_all@30": 1,
+          "ndcg_any@30": 1,
+          "recall_any@50": 1,
+          "recall_all@50": 1,
+          "ndcg_any@50": 1
+        },
+        "multi-session": {
+          "n": 121,
+          "recall_any@1": 0.9752066115702479,
+          "recall_all@1": 0,
+          "ndcg_any@1": 0.9752066115702479,
+          "recall_any@3": 0.9917355371900827,
+          "recall_all@3": 0.7603305785123967,
+          "ndcg_any@3": 0.9503069815213607,
+          "recall_any@5": 0.9917355371900827,
+          "recall_all@5": 0.9173553719008265,
+          "ndcg_any@5": 0.9512586590861171,
+          "recall_any@10": 0.9917355371900827,
+          "recall_all@10": 0.9173553719008265,
+          "ndcg_any@10": 0.9512586590861171,
+          "recall_any@30": 0.9917355371900827,
+          "recall_all@30": 0.9173553719008265,
+          "ndcg_any@30": 0.9512586590861171,
+          "recall_any@50": 0.9917355371900827,
+          "recall_all@50": 0.9173553719008265,
+          "ndcg_any@50": 0.9512586590861171
+        },
+        "single-session-assistant": {
+          "n": 5,
+          "recall_any@1": 1,
+          "recall_all@1": 1,
+          "ndcg_any@1": 1,
+          "recall_any@3": 1,
+          "recall_all@3": 1,
+          "ndcg_any@3": 1,
+          "recall_any@5": 1,
+          "recall_all@5": 1,
+          "ndcg_any@5": 1,
+          "recall_any@10": 1,
+          "recall_all@10": 1,
+          "ndcg_any@10": 1,
+          "recall_any@30": 1,
+          "recall_all@30": 1,
+          "ndcg_any@30": 1,
+          "recall_any@50": 1,
+          "recall_all@50": 1,
+          "ndcg_any@50": 1
+        },
+        "single-session-preference": {
+          "n": 30,
+          "recall_any@1": 0.9333333333333333,
+          "recall_all@1": 0.9333333333333333,
+          "ndcg_any@1": 0.9333333333333333,
+          "recall_any@3": 0.9333333333333333,
+          "recall_all@3": 0.9333333333333333,
+          "ndcg_any@3": 0.9333333333333333,
+          "recall_any@5": 0.9333333333333333,
+          "recall_all@5": 0.9333333333333333,
+          "ndcg_any@5": 0.9333333333333333,
+          "recall_any@10": 0.9333333333333333,
+          "recall_all@10": 0.9333333333333333,
+          "ndcg_any@10": 0.9333333333333333,
+          "recall_any@30": 0.9333333333333333,
+          "recall_all@30": 0.9333333333333333,
+          "ndcg_any@30": 0.9333333333333333,
+          "recall_any@50": 0.9333333333333333,
+          "recall_all@50": 0.9333333333333333,
+          "ndcg_any@50": 0.9333333333333333
+        },
+        "single-session-user": {
+          "n": 64,
+          "recall_any@1": 1,
+          "recall_all@1": 1,
+          "ndcg_any@1": 1,
+          "recall_any@3": 1,
+          "recall_all@3": 1,
+          "ndcg_any@3": 1,
+          "recall_any@5": 1,
+          "recall_all@5": 1,
+          "ndcg_any@5": 1,
+          "recall_any@10": 1,
+          "recall_all@10": 1,
+          "ndcg_any@10": 1,
+          "recall_any@30": 1,
+          "recall_all@30": 1,
+          "ndcg_any@30": 1,
+          "recall_any@50": 1,
+          "recall_all@50": 1,
+          "ndcg_any@50": 1
+        },
+        "temporal-reasoning": {
+          "n": 127,
+          "recall_any@1": 0.8976377952755905,
+          "recall_all@1": 0.1889763779527559,
+          "ndcg_any@1": 0.8976377952755905,
+          "recall_any@3": 0.9606299212598425,
+          "recall_all@3": 0.905511811023622,
+          "ndcg_any@3": 0.9528427048841526,
+          "recall_any@5": 0.9763779527559056,
+          "recall_all@5": 0.9448818897637795,
+          "ndcg_any@5": 0.960716720632184,
+          "recall_any@10": 0.9763779527559056,
+          "recall_all@10": 0.968503937007874,
+          "ndcg_any@10": 0.960716720632184,
+          "recall_any@30": 0.9763779527559056,
+          "recall_all@30": 0.968503937007874,
+          "ndcg_any@30": 0.960716720632184,
+          "recall_any@50": 0.9763779527559056,
+          "recall_all@50": 0.968503937007874,
+          "ndcg_any@50": 0.960716720632184
+        }
+      },
+      "emptyReturn": {
+        "nonAbstention": {
+          "n": 470,
+          "empty": 6,
+          "emptyRate": 0.01276595744680851
+        },
+        "abstention": {
+          "n": 30,
+          "empty": 0,
+          "emptyRate": 0
+        }
+      },
+      "firstWrong": {
+        "n": 464,
+        "wrong": 64,
+        "wrongRate": 0.13793103448275862,
+        "byType": {
+          "knowledge-update": {
+            "n": 72,
+            "wrong": 1,
+            "wrongRate": 0.013888888888888888
+          },
+          "multi-session": {
+            "n": 120,
+            "wrong": 2,
+            "wrongRate": 0.016666666666666666
+          },
+          "single-session-assistant": {
+            "n": 54,
+            "wrong": 49,
+            "wrongRate": 0.9074074074074074
+          },
+          "single-session-preference": {
+            "n": 28,
+            "wrong": 0,
+            "wrongRate": 0
+          },
+          "single-session-user": {
+            "n": 64,
+            "wrong": 0,
+            "wrongRate": 0
+          },
+          "temporal-reasoning": {
+            "n": 126,
+            "wrong": 12,
+            "wrongRate": 0.09523809523809523
+          }
+        }
+      },
+      "recallMs": 1884
     }
   },
   "runtime": {
-    "totalMs": 10407,
-    "peakRssBytes": 130994176,
+    "totalMs": 42936,
+    "peakRssBytes": 221065216,
     "node": "v24.21.0",
     "platform": "win32"
   }

@@ -11,7 +11,8 @@
       "bm25",
       "fusion",
       "literal",
-      "hybrid"
+      "hybrid",
+      "search"
     ],
     "limit": null,
     "sample": null,
@@ -20,7 +21,8 @@
     "splitRule": "sha256(question_id) 第一个十六进制字符：0–7=dev，8–f=holdout",
     "writeClock": "2026-01-01T00:00:00.000Z",
     "writeClockRule": "每题从 writeClock 开始，每写入一条经历递增 1 ms；写入后立即恢复原 Date",
-    "sampling": null
+    "sampling": null,
+    "searchRule": "search 每题另建一份开了 isoDates、episode 的库；取行、筛行、投影照 searchMemory，用 rankAll 装填之前的组名次（只含正分组），组按 episode 序号对回会话下标"
   },
   "questions": {
     "selected": 500,
@@ -186,7 +188,7 @@
           "ndcg_any@50": 0.8725331783722914
         }
       },
-      "recallMs": 977
+      "recallMs": 1684
     },
     "fusion": {
       "n": 419,
@@ -336,7 +338,7 @@
           "ndcg_any@50": 0.8731788582831307
         }
       },
-      "recallMs": 13940
+      "recallMs": 27752
     },
     "literal": {
       "n": 419,
@@ -530,7 +532,7 @@
           }
         }
       },
-      "recallMs": 2522
+      "recallMs": 5221
     },
     "hybrid": {
       "n": 419,
@@ -729,12 +731,211 @@
           }
         }
       },
-      "recallMs": 4725
+      "recallMs": 8694
+    },
+    "search": {
+      "n": 419,
+      "recall_any@1": 0.8353221957040573,
+      "recall_all@1": 0.21957040572792363,
+      "ndcg_any@1": 0.8353221957040573,
+      "recall_any@3": 0.9284009546539379,
+      "recall_all@3": 0.7947494033412887,
+      "ndcg_any@3": 0.8649144574504171,
+      "recall_any@5": 0.9427207637231504,
+      "recall_all@5": 0.8520286396181385,
+      "ndcg_any@5": 0.8761119549054794,
+      "recall_any@10": 0.9689737470167065,
+      "recall_all@10": 0.918854415274463,
+      "ndcg_any@10": 0.8922910265343799,
+      "recall_any@30": 0.9856801909307876,
+      "recall_all@30": 0.9618138424821002,
+      "ndcg_any@30": 0.8990622473987638,
+      "recall_any@50": 0.9856801909307876,
+      "recall_all@50": 0.9618138424821002,
+      "ndcg_any@50": 0.8990622473987638,
+      "byType": {
+        "knowledge-update": {
+          "n": 72,
+          "recall_any@1": 0.9444444444444444,
+          "recall_all@1": 0.013888888888888888,
+          "ndcg_any@1": 0.9444444444444444,
+          "recall_any@3": 1,
+          "recall_all@3": 0.9583333333333334,
+          "ndcg_any@3": 0.9714777031994052,
+          "recall_any@5": 1,
+          "recall_all@5": 0.9722222222222222,
+          "ndcg_any@5": 0.9749499254216274,
+          "recall_any@10": 1,
+          "recall_all@10": 1,
+          "ndcg_any@10": 0.9798271315606571,
+          "recall_any@30": 1,
+          "recall_all@30": 1,
+          "ndcg_any@30": 0.9798271315606571,
+          "recall_any@50": 1,
+          "recall_all@50": 1,
+          "ndcg_any@50": 0.9798271315606571
+        },
+        "multi-session": {
+          "n": 121,
+          "recall_any@1": 0.8760330578512396,
+          "recall_all@1": 0,
+          "ndcg_any@1": 0.8760330578512396,
+          "recall_any@3": 0.9752066115702479,
+          "recall_all@3": 0.6611570247933884,
+          "ndcg_any@3": 0.8583434624622749,
+          "recall_any@5": 0.9752066115702479,
+          "recall_all@5": 0.768595041322314,
+          "ndcg_any@5": 0.8673392730844633,
+          "recall_any@10": 0.9917355371900827,
+          "recall_all@10": 0.8677685950413223,
+          "ndcg_any@10": 0.8880049815510989,
+          "recall_any@30": 0.9917355371900827,
+          "recall_all@30": 0.9173553719008265,
+          "ndcg_any@30": 0.8923618351043001,
+          "recall_any@50": 0.9917355371900827,
+          "recall_all@50": 0.9173553719008265,
+          "ndcg_any@50": 0.8923618351043001
+        },
+        "single-session-assistant": {
+          "n": 5,
+          "recall_any@1": 1,
+          "recall_all@1": 1,
+          "ndcg_any@1": 1,
+          "recall_any@3": 1,
+          "recall_all@3": 1,
+          "ndcg_any@3": 1,
+          "recall_any@5": 1,
+          "recall_all@5": 1,
+          "ndcg_any@5": 1,
+          "recall_any@10": 1,
+          "recall_all@10": 1,
+          "ndcg_any@10": 1,
+          "recall_any@30": 1,
+          "recall_all@30": 1,
+          "ndcg_any@30": 1,
+          "recall_any@50": 1,
+          "recall_all@50": 1,
+          "ndcg_any@50": 1
+        },
+        "single-session-preference": {
+          "n": 30,
+          "recall_any@1": 0.3333333333333333,
+          "recall_all@1": 0.3333333333333333,
+          "ndcg_any@1": 0.3333333333333333,
+          "recall_any@3": 0.5666666666666667,
+          "recall_all@3": 0.5666666666666667,
+          "ndcg_any@3": 0.5174573004761943,
+          "recall_any@5": 0.6666666666666666,
+          "recall_all@5": 0.6666666666666666,
+          "ndcg_any@5": 0.5628357376810873,
+          "recall_any@10": 0.7666666666666667,
+          "recall_all@10": 0.7666666666666667,
+          "ndcg_any@10": 0.5976387373479722,
+          "recall_any@30": 0.9333333333333333,
+          "recall_all@30": 0.9333333333333333,
+          "ndcg_any@30": 0.640329570729687,
+          "recall_any@50": 0.9333333333333333,
+          "recall_all@50": 0.9333333333333333,
+          "ndcg_any@50": 0.640329570729687
+        },
+        "single-session-user": {
+          "n": 64,
+          "recall_any@1": 0.953125,
+          "recall_all@1": 0.953125,
+          "ndcg_any@1": 0.953125,
+          "recall_any@3": 1,
+          "recall_all@3": 1,
+          "ndcg_any@3": 0.994233277399554,
+          "recall_any@5": 1,
+          "recall_all@5": 1,
+          "ndcg_any@5": 0.994233277399554,
+          "recall_any@10": 1,
+          "recall_all@10": 1,
+          "ndcg_any@10": 0.994233277399554,
+          "recall_any@30": 1,
+          "recall_all@30": 1,
+          "ndcg_any@30": 0.994233277399554,
+          "recall_any@50": 1,
+          "recall_all@50": 1,
+          "ndcg_any@50": 0.994233277399554
+        },
+        "temporal-reasoning": {
+          "n": 127,
+          "recall_any@1": 0.7874015748031497,
+          "recall_all@1": 0.11811023622047244,
+          "ndcg_any@1": 0.7874015748031497,
+          "recall_any@3": 0.889763779527559,
+          "recall_all@3": 0.7716535433070866,
+          "ndcg_any@3": 0.8223508292564957,
+          "recall_any@5": 0.9133858267716536,
+          "recall_all@5": 0.8267716535433071,
+          "ndcg_any@5": 0.8380351224237363,
+          "recall_any@10": 0.9606299212598425,
+          "recall_all@10": 0.9133858267716536,
+          "ndcg_any@10": 0.8607377323137345,
+          "recall_any@30": 0.9763779527559056,
+          "recall_all@30": 0.968503937007874,
+          "ndcg_any@30": 0.8688419627136409,
+          "recall_any@50": 0.9763779527559056,
+          "recall_all@50": 0.968503937007874,
+          "ndcg_any@50": 0.8688419627136409
+        }
+      },
+      "emptyReturn": {
+        "nonAbstention": {
+          "n": 470,
+          "empty": 0,
+          "emptyRate": 0
+        },
+        "abstention": {
+          "n": 30,
+          "empty": 0,
+          "emptyRate": 0
+        }
+      },
+      "firstWrong": {
+        "n": 470,
+        "wrong": 120,
+        "wrongRate": 0.2553191489361702,
+        "byType": {
+          "knowledge-update": {
+            "n": 72,
+            "wrong": 4,
+            "wrongRate": 0.05555555555555555
+          },
+          "multi-session": {
+            "n": 121,
+            "wrong": 15,
+            "wrongRate": 0.12396694214876033
+          },
+          "single-session-assistant": {
+            "n": 56,
+            "wrong": 51,
+            "wrongRate": 0.9107142857142857
+          },
+          "single-session-preference": {
+            "n": 30,
+            "wrong": 20,
+            "wrongRate": 0.6666666666666666
+          },
+          "single-session-user": {
+            "n": 64,
+            "wrong": 3,
+            "wrongRate": 0.046875
+          },
+          "temporal-reasoning": {
+            "n": 127,
+            "wrong": 27,
+            "wrongRate": 0.2125984251968504
+          }
+        }
+      },
+      "recallMs": 17471
     }
   },
   "runtime": {
-    "totalMs": 256203,
-    "peakRssBytes": 222359552,
+    "totalMs": 986793,
+    "peakRssBytes": 260423680,
     "node": "v24.21.0",
     "platform": "win32"
   }

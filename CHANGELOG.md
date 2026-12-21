@@ -2,6 +2,12 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### Documentation
+
+- LongMemEval 会话级召回报告加上 `search`（`memory_search` 实际用的排序），并把全集、开发集、留出集分开列：它的英文配置是在开发集上选的，好不好以留出集为准。代价照实写在报告里。渲染器多一个可选的分组对照块，从两份分组结果 JSON 生成，并核对它们与全集同一份数据、题数相加正好是全集。
+
 ## [0.45.0] - 2026-12-21
 
 ### Added — 中文 `memory_search` 给每组挂「比这组晚、跟这组相连」的记录

@@ -191,9 +191,40 @@ function reproduceBlock(result, oracleResult) {
   ].join('\n')
 }
 
-export function renderLongmemevalReport(result, markdown, oracleResult) {
+// 开发集、留出集对照：两份分组结果必须和全集同一份数据、两组互斥且合起来正好是全集
+function splitTable(result, splits) {
+  const { dev, holdout } = splits
+  for (const [name, run] of [['dev', dev], ['holdout', holdout]]) {
+    if (run?.config?.split !== name) throw new Error(`分组结果的 config.split 应为 ${name}`)
+    if (run.data?.sha256 !== result.data.sha256) throw new Error(`${name} 分组结果与 S 集结果的数据 SHA-256 不同`)
+  }
+  const rankers = rankersOf(dev)
+  if (rankersOf(holdout).join(',') !== rankers.join(',')) throw new Error('dev 与 holdout 分组结果的排序名单不同')
+  for (const ranker of rankers) {
+    if (!result.rankers[ranker]) throw new Error(`S 集结果缺少分组对照用的排序：${ranker}`)
+    if (dev.rankers[ranker].n + holdout.rankers[ranker].n !== result.rankers[ranker].n) {
+      throw new Error(`排序 ${ranker} 的 dev 与 holdout 题数相加不等于 S 集`)
+    }
+  }
+  const keys = ['recall_all@5', 'recall_all@10', 'ndcg_any@5', 'ndcg_any@10']
+  const lines = [
+    `| 范围 | 排序 | n | ${keys.join(' | ')} |`,
+    '| --- | --- | ---: | ---: | ---: | ---: | ---: |'
+  ]
+  for (const [label, run] of [['全集', result], ['开发集（dev）', dev], ['留出集（holdout）', holdout]]) {
+    for (const ranker of rankers) {
+      const m = run.rankers[ranker]
+      lines.push(`| ${label} | \`${ranker}\` | ${m.n} | ${keys.map(key => fixed(m[key])).join(' | ')} |`)
+    }
+  }
+  return lines.join('\n')
+}
+
+// splits 可选：传了就重写 split 块；不传则不碰报告里的 split 块
+export function renderLongmemevalReport(result, markdown, oracleResult, splits) {
   if (!oracleResult) throw new Error('渲染报告必须同时提供 S 集和 oracle 结果 JSON')
   let out = markdown
+  if (splits) out = replaceBlock(out, 'split', splitTable(result, splits))
   for (const [name, table] of [
     ['overview', [describeRun('S 集', result), describeRun('oracle', oracleResult)].join('\n')],
     ['main', mainTable(result)], ['scope', scopeTable(result, oracleResult)],
@@ -216,7 +247,8 @@ if (invoked) {
   const result = JSON.parse(fs.readFileSync(resultPath, 'utf8'))
   const oracle = JSON.parse(fs.readFileSync(oraclePath, 'utf8'))
   const original = fs.readFileSync(reportPath, 'utf8')
-  const rendered = renderLongmemevalReport(result, original, oracle)
+  const readSplit = name => JSON.parse(fs.readFileSync(path.join(root, `docs/reports/longmemeval-s-${name}-results.json`), 'utf8'))
+  const rendered = renderLongmemevalReport(result, original, oracle, { dev: readSplit('dev'), holdout: readSplit('holdout') })
   if (process.argv.includes('--check')) {
     if (rendered !== original) {
       console.error('报告与结果 JSON 不一致；运行 node tools/render-longmemeval-report.mjs')

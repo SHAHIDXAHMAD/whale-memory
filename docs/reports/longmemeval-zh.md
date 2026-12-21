@@ -3,8 +3,8 @@
 ## 结论与范围
 
 <!-- generated:overview -->
-- S 集（全部题目，实际选中 500 题）使用 `bm25`、`fusion`、`literal`、`hybrid`。
-- oracle（全部题目，实际选中 500 题）使用 `bm25`、`fusion`、`literal`、`hybrid`。
+- S 集（全部题目，实际选中 500 题）使用 `bm25`、`fusion`、`literal`、`hybrid`、`search`。
+- oracle（全部题目，实际选中 500 题）使用 `bm25`、`fusion`、`literal`、`hybrid`、`search`。
 <!-- /generated:overview -->
 
 下表是 S 集的会话召回指标。数值是 0 到 1 的比例，括号内是该格的题目数。评测不调用模型。
@@ -16,11 +16,37 @@
 | `fusion` | 0.8401 (n=419) | 0.8663 (n=419) | 0.9021 (n=419) | 0.8799 (n=419) |
 | `literal` | 0.2196 (n=419) | 0.2851 (n=419) | 0.2196 (n=419) | 0.2850 (n=419) |
 | `hybrid` | 0.2864 (n=419) | 0.4077 (n=419) | 0.2864 (n=419) | 0.4076 (n=419) |
+| `search` | 0.8520 (n=419) | 0.8761 (n=419) | 0.9189 (n=419) | 0.8923 (n=419) |
 <!-- /generated:main -->
 
-这些数只说明会话召回，不说明最终作答对不对。`literal` 和 `hybrid` 的防编造门禁会主动返回空，因此它们的召回数不能与不带门禁的 `bm25`、`fusion` 当成同一种系统能力直接比较。
+这些数只说明会话召回，不说明最终作答对不对。`literal` 和 `hybrid` 的防编造门禁会主动返回空，因此它们的召回数不能与不带门禁的 `bm25`、`fusion` 当成同一种系统能力直接比较。`search` 只排正分组，也可能返回空；它的配置是在开发集上选的，见下一节。
 
 完整机器可读结果在 [longmemeval-s-results.json](longmemeval-s-results.json) 和 [longmemeval-oracle-results.json](longmemeval-oracle-results.json)。
+
+## `search`：开发集与留出集
+
+`search` 是 `memory_search` 实际用的排序。它的英文配置是在本评测 S 集的开发集（dev，`sha256(question_id)` 首位 `0–7`）上选的，全集里混着这部分题，所以全集上的数有选择偏差。下表把全集、开发集和留出集（holdout，首位 `8–f`）分开列，判断它好不好以留出集为准。
+
+<!-- generated:split -->
+| 范围 | 排序 | n | recall_all@5 | recall_all@10 | ndcg_any@5 | ndcg_any@10 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 全集 | `bm25` | 419 | 0.8401 | 0.9021 | 0.8705 | 0.8832 |
+| 全集 | `search` | 419 | 0.8520 | 0.9189 | 0.8761 | 0.8923 |
+| 开发集（dev） | `bm25` | 207 | 0.8213 | 0.8696 | 0.8380 | 0.8514 |
+| 开发集（dev） | `search` | 207 | 0.8261 | 0.9034 | 0.8538 | 0.8736 |
+| 留出集（holdout） | `bm25` | 212 | 0.8585 | 0.9340 | 0.9022 | 0.9143 |
+| 留出集（holdout） | `search` | 212 | 0.8774 | 0.9340 | 0.8979 | 0.9105 |
+<!-- /generated:split -->
+
+留出集上，`search` 只有 recall_all@5 高于 `bm25`；recall_all@10 与 `bm25` 打平；ndcg_any@5 和 ndcg_any@10 略低于 `bm25`。分组结果在 [longmemeval-s-dev-results.json](longmemeval-s-dev-results.json) 和 [longmemeval-s-holdout-results.json](longmemeval-s-holdout-results.json)，用文末 S 集的复现命令改成 `--rankers bm25,search`，再分别加 `--split dev`、`--split holdout` 得到；渲染器会核对两组与全集是同一份数据、题数相加正好是全集。
+
+用 `search` 的代价：
+
+- 全集上，`single-session-preference` 的 recall_all@5 比 `bm25` 少 3 题（n=30），`knowledge-update` 少 1 题（n=72）。偏好题在留出集上也少：19 题里少 2 题（看分组结果 JSON 的 `byType`）。全集逐项见下方分题型结果。
+- `search` 只排正分组，词面上完全不重合的会话排不进来，所以全集 recall_any@50 到不了 1；在只含证据会话的 oracle 上，有 6 道非拒答题返回为空。
+- `search` 按设计不给 assistant 说的话打分；本评测也只按 user 轮认定正确会话。所以「问助手当时说了什么」这类题，这里量不出来。首位错表里 `single-session-assistant` 的首位错，几乎都是没有正确会话、却返回了内容的题。
+
+`search` 按预算装填前的组名次评测，不是 `memory_search` 实际交出的文本；预算和每组条数会让实际交出的内容更少。
 
 ## 样本分母
 
@@ -138,6 +164,13 @@ BM25 通道与 `context-vectors.js` 的 `corpusEmbedder` 通道分别排序，�
 | `hybrid` | single-session-user | 64 | 0.8125 (n=64) | 0.8036 (n=64) | 0.8125 (n=64) | 0.8036 (n=64) |
 | `hybrid` | temporal-reasoning | 127 | 0.0866 (n=127) | 0.2139 (n=127) | 0.0866 (n=127) | 0.2136 (n=127) |
 | `hybrid` | **总平均** | **419** | **0.2864 (n=419)** | **0.4077 (n=419)** | **0.2864 (n=419)** | **0.4076 (n=419)** |
+| `search` | knowledge-update | 72 | 0.9722 (n=72) | 0.9749 (n=72) | 1.0000 (n=72) | 0.9798 (n=72) |
+| `search` | multi-session | 121 | 0.7686 (n=121) | 0.8673 (n=121) | 0.8678 (n=121) | 0.8880 (n=121) |
+| `search` | single-session-assistant | 5 | 1.0000 (n=5) | 1.0000 (n=5) | 1.0000 (n=5) | 1.0000 (n=5) |
+| `search` | single-session-preference | 30 | 0.6667 (n=30) | 0.5628 (n=30) | 0.7667 (n=30) | 0.5976 (n=30) |
+| `search` | single-session-user | 64 | 1.0000 (n=64) | 0.9942 (n=64) | 1.0000 (n=64) | 0.9942 (n=64) |
+| `search` | temporal-reasoning | 127 | 0.8268 (n=127) | 0.8380 (n=127) | 0.9134 (n=127) | 0.8607 (n=127) |
+| `search` | **总平均** | **419** | **0.8520 (n=419)** | **0.8761 (n=419)** | **0.9189 (n=419)** | **0.8923 (n=419)** |
 <!-- /generated:by-type -->
 
 ## 空返回
@@ -149,6 +182,7 @@ BM25 通道与 `context-vectors.js` 的 `corpusEmbedder` 通道分别排序，�
 | --- | ---: | ---: |
 | `literal` | 312/470 = 0.6638 | 23/30 = 0.7667 |
 | `hybrid` | 205/470 = 0.4362 | 15/30 = 0.5000 |
+| `search` | 0/470 = 0.0000 | 0/30 = 0.0000 |
 <!-- /generated:empty -->
 
 ## 首位错
@@ -171,6 +205,13 @@ BM25 通道与 `context-vectors.js` 的 `corpusEmbedder` 通道分别排序，�
 | `hybrid` | single-session-user | 55 | 4 | 0.0727 |
 | `hybrid` | temporal-reasoning | 54 | 11 | 0.2037 |
 | `hybrid` | **全部** | **265** | **44** | **0.1660** |
+| `search` | knowledge-update | 72 | 4 | 0.0556 |
+| `search` | multi-session | 121 | 15 | 0.1240 |
+| `search` | single-session-assistant | 56 | 51 | 0.9107 |
+| `search` | single-session-preference | 30 | 20 | 0.6667 |
+| `search` | single-session-user | 64 | 3 | 0.0469 |
+| `search` | temporal-reasoning | 127 | 27 | 0.2126 |
+| `search` | **全部** | **470** | **120** | **0.2553** |
 <!-- /generated:first-wrong -->
 
 ## 附表：总平均的全部 k
@@ -192,6 +233,9 @@ BM25 通道与 `context-vectors.js` 的 `corpusEmbedder` 通道分别排序，�
 | `hybrid` | recall_any | 0.5274 | 0.5394 | 0.5465 | 0.5465 | 0.5465 | 0.5465 |
 | `hybrid` | recall_all | 0.1456 | 0.2792 | 0.2864 | 0.2864 | 0.2864 | 0.2864 |
 | `hybrid` | ndcg_any | 0.5274 | 0.4064 | 0.4077 | 0.4076 | 0.4076 | 0.4076 |
+| `search` | recall_any | 0.8353 | 0.9284 | 0.9427 | 0.9690 | 0.9857 | 0.9857 |
+| `search` | recall_all | 0.2196 | 0.7947 | 0.8520 | 0.9189 | 0.9618 | 0.9618 |
+| `search` | ndcg_any | 0.8353 | 0.8649 | 0.8761 | 0.8923 | 0.8991 | 0.8991 |
 <!-- /generated:all-k -->
 
 ## 耗时、内存与通路检查
@@ -203,9 +247,9 @@ S 集为单次运行结果，结果 JSON 没有 `aggregation` 字段。oracle �
 <!-- generated:runtime -->
 | 项目 | S 集 | oracle |
 | --- | ---: | ---: |
-| 总耗时（秒） | 256.203 | 10.407 |
-| 采样 RSS 峰值（字节） | 222,359,552 | 130,994,176 |
-| 采样 RSS 峰值（MiB） | 212.1 | 124.9 |
+| 总耗时（秒） | 986.793 | 42.936 |
+| 采样 RSS 峰值（字节） | 260,423,680 | 221,065,216 |
+| 采样 RSS 峰值（MiB） | 248.4 | 210.8 |
 | Node | v24.21.0 | v24.21.0 |
 | 平台 | win32 | win32 |
 <!-- /generated:runtime -->
@@ -215,10 +259,11 @@ S 集各排序函数累计耗时如下；它与总耗时口径不同。
 <!-- generated:ranker-ms -->
 | 排序 | 排序函数累计耗时（秒） |
 | --- | ---: |
-| `bm25` | 0.977 |
-| `fusion` | 13.940 |
-| `literal` | 2.522 |
-| `hybrid` | 4.725 |
+| `bm25` | 1.684 |
+| `fusion` | 27.752 |
+| `literal` | 5.221 |
+| `hybrid` | 8.694 |
+| `search` | 17.471 |
 <!-- /generated:ranker-ms -->
 
 oracle 只用于检查通路，不代替 S 集结果。它的主表也直接从对应 JSON 生成。
@@ -230,6 +275,7 @@ oracle 只用于检查通路，不代替 S 集结果。它的主表也直接从�
 | `fusion` | 0.9928 (n=419) | 0.9954 (n=419) | 1.0000 (n=419) | 0.9954 (n=419) |
 | `literal` | 0.2196 (n=419) | 0.2855 (n=419) | 0.2196 (n=419) | 0.2854 (n=419) |
 | `hybrid` | 0.2864 (n=419) | 0.4141 (n=419) | 0.2864 (n=419) | 0.4141 (n=419) |
+| `search` | 0.9547 (n=419) | 0.9692 (n=419) | 0.9618 (n=419) | 0.9692 (n=419) |
 <!-- /generated:oracle-main -->
 
 ## 复现
@@ -238,12 +284,12 @@ oracle 只用于检查通路，不代替 S 集结果。它的主表也直接从�
 ```sh
 node --max-old-space-size=1536 tools/eval-longmemeval.mjs \
   --data ../data/s.jsonl \
-  --rankers bm25,fusion,literal,hybrid \
+  --rankers bm25,fusion,literal,hybrid,search \
   --out docs/reports/longmemeval-s-results.json
 
 node --max-old-space-size=1536 tools/eval-longmemeval.mjs \
   --data ../data/oracle.jsonl \
-  --rankers bm25,fusion,literal,hybrid \
+  --rankers bm25,fusion,literal,hybrid,search \
   --out docs/reports/longmemeval-oracle-results.json
 
 node tools/render-longmemeval-report.mjs
