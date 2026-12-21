@@ -78,8 +78,9 @@ SOFTWARE.
 - 来源：<https://github.com/xiaowu0162/LongMemEval>（MIT）。
 - 用在哪：`tools/lib/longmemeval-metrics.mjs` 的 `dcg`、`ndcgAny`、`evaluateRetrieval`，从官方 `src/retrieval/eval_utils.py` 的同名公式移植；`tools/lib/longmemeval-corpus.mjs` 的会话正文和 `answer`/`noans` 处理对应官方 `process_item_flat_index`。
 - 改了什么：Python/NumPy 改写为无依赖 JavaScript；输出从位置参数元组改为带指标名的对象。公式、k 截断和理想 DCG 口径不变。
+- 端到端问答评测（`tools/eval-e2e.mjs`）：`tools/e2e-prompts/longmemeval-reader.txt` 逐字取自官方 `src/generation/run_generation.py` 的作答模板（cot 版），`longmemeval-judge-*.txt` 五份逐字取自官方 `src/evaluation/evaluate_qa.py` 的判卷模板；`tools/e2e-prompts/locomo-judge-default.txt` 是其中默认判卷模板，只把 `{}` 换成具名占位。会话序列化照官方脚本的 Python `json.dumps` 默认输出重写。
 - 数据集不随仓库分发。报告只记录本地数据文件的 SHA-256 和聚合指标。
-- 验证它的测试：`tests/eval-longmemeval.test.mjs`。
+- 验证它的测试：`tests/eval-longmemeval.test.mjs`、`tests/eval-e2e.test.mjs`。
 
 ```
 MIT License
@@ -131,10 +132,10 @@ AGPL、自定义许可和没有许可证的项目，源码没有下载过，也�
 ### LoCoMo
 
 - 来源：<https://github.com/snap-research/locomo>，数据许可证为 **CC BY-NC 4.0**。
-- 用在哪：`tools/eval-locomo.mjs` 的会话召回评测；题型编号对照官方 `evaluation.py`，指标实现复用本仓库的 LongMemEval 指标函数，没有移植 LoCoMo 的作答评分代码。
+- 用在哪：`tools/eval-locomo.mjs` 的会话召回评测；题型编号对照官方 `evaluation.py`，指标实现复用本仓库的 LongMemEval 指标函数，没有移植 LoCoMo 的作答评分代码。`tools/eval-e2e.mjs` 的端到端问答评测在运行时把它转成 LongMemEval 形状再作答、判卷，判卷提示是本项目自己写的，同样没有移植 LoCoMo 的评分代码。
 - 数据只用于内部评测，不随仓库分发，也不进入测试夹具。测试使用自行编写的虚构 LoCoMo 格式数据；结果 JSON 和报告只保存输入文件名、字节数、SHA-256 与聚合统计。
 - 许可证全文：<https://creativecommons.org/licenses/by-nc/4.0/legalcode>。
-- 验证它的测试：`tests/eval-locomo.test.mjs`。
+- 验证它的测试：`tests/eval-locomo.test.mjs`、`tests/eval-e2e.test.mjs`。
 
 ### pa-mem-bench
 

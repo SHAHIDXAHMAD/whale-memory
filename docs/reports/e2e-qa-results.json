@@ -1,0 +1,509 @@
+{
+ "about": "端到端问答评测（tools/eval-e2e.mjs）重算 README「实测与边界」和 CHANGELOG 0.44.0 的问答数字。score 从当时的答卷、判卷文件重算；材料的 sha256 是这个工具生成的；说明见 e2e-qa-zh.md",
+ "generatedAt": "2026-12-21",
+ "data": {
+  "longmemeval": {
+   "file": "s.jsonl",
+   "bytes": 256574761,
+   "sha256": "7ccdc85797d46b6d75337fa6d4987d3ed0be6e5b69b7b797dfec0f46f58379a5"
+  },
+  "locomo": {
+   "file": "locomo10.json",
+   "bytes": 2805274,
+   "sha256": "79fa87e90f04081343b8c8debecb80a9a6842b76a7aa537dc9fdf651ea698ff4"
+  }
+ },
+ "prompts": {
+  "longmemeval-reader.txt": "9e2b3110622929ab896696dd8937231c7436740ec3b9586f653f97346e19ab2c",
+  "longmemeval-judge-default.txt": "fba020ba3d57982efdc9a937c1c01f897b789a608c7f88e60244121f6505e5bc",
+  "longmemeval-judge-temporal.txt": "8d33a5fdd83afeeb4592454a965eab43d1fcb2dedc042d1d3892f4254be6c273",
+  "longmemeval-judge-knowledge-update.txt": "183a9b3a6197ec620940f610cdc1207201ec98c1113dd633ea685cfc322fafac",
+  "longmemeval-judge-preference.txt": "741ee3bcbea7ff5e8ed359acef61d2f8ded3de021bbcff6ee13de455f2e2aa9b",
+  "longmemeval-judge-abstention.txt": "5c0b365a1e1d06db36377c735432b56e122ca3c428f89faf61d43a0d5a7e050b",
+  "locomo-judge-adversarial.txt": "d3a16a37b051c6dc293ac0b3778db95b9cc44ecaab221bc7c820b9fcbe82c9cf",
+  "locomo-judge-default.txt": "59fe0f3dc226578c5fad6789344849024ecad8384dcf487c35a98476e3e5caa2"
+ },
+ "settings": {
+  "answerModel": "deepseek-flash",
+  "judgeModel": "deepseek-flash",
+  "temperature": 0,
+  "thinking": "disabled",
+  "answerMaxTokens": 800,
+  "judgeMaxTokens": 10,
+  "search": {
+   "lang": "en",
+   "limit": 10,
+   "maxChars": 32000,
+   "packing": "top1whole"
+  }
+ },
+ "longmemeval": {
+  "split": "holdout",
+  "questions": 248,
+  "repeats": 4,
+  "arms": {
+   "bm25": "BM25 前 10 段完整会话",
+   "search": "主动查询，结尾说明 A"
+  },
+  "materials": {
+   "bm25": {
+    "frozenSha256": "c8a0eca589b518a3bd5a7588bf3f191b0ac085966feeb182ecbd6422ae2f5a15",
+    "freshSha256": "c8a0eca589b518a3bd5a7588bf3f191b0ac085966feeb182ecbd6422ae2f5a15",
+    "freshEqualsFrozen": true
+   },
+   "search": {
+    "frozenSha256": "b38fa79fa5201cac819e94bd2a05b4a2de6afb84d79cfb069d6fe45eca31d6a3",
+    "freshSha256": "0518c9e1ab92929460097c59e3f0d480f27defb57eefb9ccd23e1fc63eca8090",
+    "frozenWithoutIdSuffixSha256": "ebd72b7ea29bf2e82894fcc8cc523d499f8ba36b44b3a876a33caedccedc5be3",
+    "freshWithoutIdSuffixSha256": "ebd72b7ea29bf2e82894fcc8cc523d499f8ba36b44b3a876a33caedccedc5be3",
+    "sameWithoutIdSuffix": true,
+    "renderedFromOriginalStoresEqualsFrozen": true
+   }
+  },
+  "requestHashes": {
+   "answers": {
+    "same": 1984,
+    "n": 1984
+   },
+   "judged": {
+    "same": 1984,
+    "n": 1984
+   }
+  },
+  "score": {
+   "arms": [
+    {
+     "name": "base",
+     "n": 248,
+     "runs": 4,
+     "score": 223.25,
+     "accuracyPct": 90.02016129032258,
+     "unparsed": 0,
+     "perRun": [
+      {
+       "run": 1,
+       "correct": 221
+      },
+      {
+       "run": 2,
+       "correct": 223
+      },
+      {
+       "run": 3,
+       "correct": 223
+      },
+      {
+       "run": 4,
+       "correct": 226
+      }
+     ],
+     "meanAnswerPromptTokens": 28898.20564516129,
+     "usage": {
+      "answer": {
+       "calls": 992,
+       "prompt": 28667020,
+       "cached": 21763006,
+       "completion": 259079
+      },
+      "judge": {
+       "calls": 992,
+       "prompt": 403281,
+       "cached": 34534,
+       "completion": 992
+      }
+     },
+     "byType": {
+      "single-session-user": {
+       "n": 30,
+       "score": 30,
+       "accuracyPct": 100
+      },
+      "multi-session": {
+       "n": 61,
+       "score": 50,
+       "accuracyPct": 81.9672131147541
+      },
+      "single-session-preference": {
+       "n": 19,
+       "score": 15,
+       "accuracyPct": 78.94736842105263
+      },
+      "abstention": {
+       "n": 15,
+       "score": 13.75,
+       "accuracyPct": 91.66666666666666
+      },
+      "temporal-reasoning": {
+       "n": 59,
+       "score": 53.25,
+       "accuracyPct": 90.2542372881356
+      },
+      "knowledge-update": {
+       "n": 40,
+       "score": 37.75,
+       "accuracyPct": 94.375
+      },
+      "single-session-assistant": {
+       "n": 24,
+       "score": 23.5,
+       "accuracyPct": 97.91666666666666
+      }
+     }
+    },
+    {
+     "name": "tw32",
+     "n": 248,
+     "runs": 4,
+     "score": 221.5,
+     "accuracyPct": 89.31451612903226,
+     "unparsed": 0,
+     "perRun": [
+      {
+       "run": 1,
+       "correct": 218
+      },
+      {
+       "run": 2,
+       "correct": 223
+      },
+      {
+       "run": 3,
+       "correct": 223
+      },
+      {
+       "run": 4,
+       "correct": 222
+      }
+     ],
+     "meanAnswerPromptTokens": 7891.802419354839,
+     "usage": {
+      "answer": {
+       "calls": 992,
+       "prompt": 7828668,
+       "cached": 5724222,
+       "completion": 255002
+      },
+      "judge": {
+       "calls": 992,
+       "prompt": 399195,
+       "cached": 32759,
+       "completion": 992
+      }
+     },
+     "byType": {
+      "single-session-user": {
+       "n": 30,
+       "score": 30,
+       "accuracyPct": 100
+      },
+      "multi-session": {
+       "n": 61,
+       "score": 49.75,
+       "accuracyPct": 81.55737704918032
+      },
+      "single-session-preference": {
+       "n": 19,
+       "score": 15,
+       "accuracyPct": 78.94736842105263
+      },
+      "abstention": {
+       "n": 15,
+       "score": 12.25,
+       "accuracyPct": 81.66666666666667
+      },
+      "temporal-reasoning": {
+       "n": 59,
+       "score": 52.75,
+       "accuracyPct": 89.40677966101694
+      },
+      "knowledge-update": {
+       "n": 40,
+       "score": 38.75,
+       "accuracyPct": 96.875
+      },
+      "single-session-assistant": {
+       "n": 24,
+       "score": 23,
+       "accuracyPct": 95.83333333333334
+      }
+     }
+    }
+   ],
+   "compare": {
+    "of": "tw32 − base",
+    "diff": -1.75,
+    "diffPct": -0.7056451612903225,
+    "wins": 10,
+    "losses": 13,
+    "ties": 225
+   }
+  }
+ },
+ "locomo": {
+  "repeats": 2,
+  "sets": {
+   "block": "第 5 类，sha256(题号) 首位 0–7",
+   "pass": "第 1–4 类，首位 0 或 1"
+  },
+  "materials": {
+   "block-A": {
+    "frozenSha256": "259a3edc6ac72b61c889dbc4403170f9c5d83014203929be0eea7ffcc6a329ce",
+    "freshSha256": "aba4847eda6cfdb5206fb3f831b137d36797298826361dd610c5b6fc1d133be4",
+    "frozenWithoutIdSuffixSha256": "cabb51527d7f36db43c15029fa64f0d0abb8bffb3342026bfc52a03131f1ef7d",
+    "freshWithoutIdSuffixSha256": "cabb51527d7f36db43c15029fa64f0d0abb8bffb3342026bfc52a03131f1ef7d",
+    "sameWithoutIdSuffix": true,
+    "renderedFromOriginalStoresEqualsFrozen": true
+   },
+   "block-N1": {
+    "frozenSha256": "5397d4b1eae9287a3ef0e7ccd062c0612ddd91614e9ee11a56374bd1006480a0",
+    "freshSha256": "8c1e773aa3425fa90235a184535f14d17f6f4e4153ada5a48350dc74966f8da9",
+    "frozenWithoutIdSuffixSha256": "5c6ceddb5dd8bf129f7f114289c8e997bbf469e39c4b9210b9237c957924dad2",
+    "freshWithoutIdSuffixSha256": "5c6ceddb5dd8bf129f7f114289c8e997bbf469e39c4b9210b9237c957924dad2",
+    "sameWithoutIdSuffix": true,
+    "renderedFromOriginalStoresEqualsFrozen": true
+   },
+   "pass-A": {
+    "frozenSha256": "d50fc51f29a8cf3a8f91ad5e25625c42a19caf49ead7c767b922a78d8c315681",
+    "freshSha256": "25c1a4de6ea71af82b2408bb09cce7b0cb046fd5972469cb863976dddb9ffb25",
+    "frozenWithoutIdSuffixSha256": "373b2d65c0ca8621956bceb19652bcf31ef49ccecbf55a1c914beedb7023533e",
+    "freshWithoutIdSuffixSha256": "373b2d65c0ca8621956bceb19652bcf31ef49ccecbf55a1c914beedb7023533e",
+    "sameWithoutIdSuffix": true,
+    "renderedFromOriginalStoresEqualsFrozen": true
+   },
+   "pass-N1": {
+    "frozenSha256": "c62c62abf7f7182eb62b6f770d400df0056ae3a1812f5e75754507a22883db14",
+    "freshSha256": "ff90604f29e0c173a2cd3b7b1182c64c5f02380f0c44b55f9b3a10dd93e6624f",
+    "frozenWithoutIdSuffixSha256": "c039dec6734a9e25e4ac45838edace61b4932a6390ddac11717d83f7c5b3762d",
+    "freshWithoutIdSuffixSha256": "c039dec6734a9e25e4ac45838edace61b4932a6390ddac11717d83f7c5b3762d",
+    "sameWithoutIdSuffix": true,
+    "renderedFromOriginalStoresEqualsFrozen": true
+   }
+  },
+  "requestHashes": {
+   "answers": {
+    "same": 1724,
+    "n": 1724
+   },
+   "judged": {
+    "same": 1724,
+    "n": 1724
+   }
+  },
+  "score": {
+   "block": {
+    "arms": [
+     {
+      "name": "A",
+      "n": 208,
+      "runs": 2,
+      "score": 171,
+      "accuracyPct": 82.21153846153845,
+      "unparsed": 0,
+      "perRun": [
+       {
+        "run": 1,
+        "correct": 166
+       },
+       {
+        "run": 2,
+        "correct": 176
+       }
+      ],
+      "meanAnswerPromptTokens": 9863.096153846154,
+      "usage": {
+       "answer": {
+        "calls": 416,
+        "prompt": 4103048,
+        "cached": 2023018,
+        "completion": 122595
+       },
+       "judge": {
+        "calls": 416,
+        "prompt": 188012,
+        "cached": 1024,
+        "completion": 416
+       }
+      },
+      "byType": {
+       "locomo-cat5": {
+        "n": 208,
+        "score": 171,
+        "accuracyPct": 82.21153846153845
+       }
+      }
+     },
+     {
+      "name": "N1",
+      "n": 208,
+      "runs": 2,
+      "score": 194.5,
+      "accuracyPct": 93.50961538461539,
+      "unparsed": 0,
+      "perRun": [
+       {
+        "run": 1,
+        "correct": 195
+       },
+       {
+        "run": 2,
+        "correct": 194
+       }
+      ],
+      "meanAnswerPromptTokens": 9836.221153846154,
+      "usage": {
+       "answer": {
+        "calls": 416,
+        "prompt": 4091868,
+        "cached": 2823410,
+        "completion": 103454
+       },
+       "judge": {
+        "calls": 416,
+        "prompt": 168871,
+        "cached": 1279,
+        "completion": 416
+       }
+      },
+      "byType": {
+       "locomo-cat5": {
+        "n": 208,
+        "score": 194.5,
+        "accuracyPct": 93.50961538461539
+       }
+      }
+     }
+    ],
+    "compare": {
+     "of": "N1 − A",
+     "diff": 23.5,
+     "diffPct": 11.298076923076923,
+     "wins": 39,
+     "losses": 0,
+     "ties": 169
+    }
+   },
+   "pass": {
+    "arms": [
+     {
+      "name": "A",
+      "n": 223,
+      "runs": 2,
+      "score": 190.5,
+      "accuracyPct": 85.42600896860986,
+      "unparsed": 0,
+      "perRun": [
+       {
+        "run": 1,
+        "correct": 191
+       },
+       {
+        "run": 2,
+        "correct": 190
+       }
+      ],
+      "meanAnswerPromptTokens": 9886.443946188341,
+      "usage": {
+       "answer": {
+        "calls": 446,
+        "prompt": 4409354,
+        "cached": 2182000,
+        "completion": 107888
+       },
+       "judge": {
+        "calls": 446,
+        "prompt": 162916,
+        "cached": 2048,
+        "completion": 446
+       }
+      },
+      "byType": {
+       "locomo-cat2": {
+        "n": 50,
+        "score": 42,
+        "accuracyPct": 84
+       },
+       "locomo-cat4": {
+        "n": 117,
+        "score": 111.5,
+        "accuracyPct": 95.2991452991453
+       },
+       "locomo-cat1": {
+        "n": 45,
+        "score": 31,
+        "accuracyPct": 68.88888888888889
+       },
+       "locomo-cat3": {
+        "n": 11,
+        "score": 6,
+        "accuracyPct": 54.54545454545454
+       }
+      }
+     },
+     {
+      "name": "N1",
+      "n": 223,
+      "runs": 2,
+      "score": 190.5,
+      "accuracyPct": 85.42600896860986,
+      "unparsed": 0,
+      "perRun": [
+       {
+        "run": 1,
+        "correct": 191
+       },
+       {
+        "run": 2,
+        "correct": 190
+       }
+      ],
+      "meanAnswerPromptTokens": 9858.044843049327,
+      "usage": {
+       "answer": {
+        "calls": 446,
+        "prompt": 4396688,
+        "cached": 3017054,
+        "completion": 106475
+       },
+       "judge": {
+        "calls": 446,
+        "prompt": 161504,
+        "cached": 3072,
+        "completion": 446
+       }
+      },
+      "byType": {
+       "locomo-cat2": {
+        "n": 50,
+        "score": 42.5,
+        "accuracyPct": 85
+       },
+       "locomo-cat4": {
+        "n": 117,
+        "score": 111,
+        "accuracyPct": 94.87179487179486
+       },
+       "locomo-cat1": {
+        "n": 45,
+        "score": 32,
+        "accuracyPct": 71.11111111111111
+       },
+       "locomo-cat3": {
+        "n": 11,
+        "score": 5,
+        "accuracyPct": 45.45454545454545
+       }
+      }
+     }
+    ],
+    "compare": {
+     "of": "N1 − A",
+     "diff": 0,
+     "diffPct": 0,
+     "wins": 5,
+     "losses": 4,
+     "ties": 214
+    }
+   }
+  }
+ }
+}

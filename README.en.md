@@ -148,7 +148,7 @@ For Chinese queries, once the usual results are packed and character budget is l
 
 ## Measurements and limits
 
-**Historical internal results** · We compared two ways of supplying past conversations to DeepSeek Flash on a held-out English subset of LongMemEval-S. The English prompt has since changed. We have yet to run a comparable end-to-end test in Chinese.
+**Historical results** · We compared two ways of supplying past conversations to DeepSeek Flash on a held-out English subset of LongMemEval-S. The English prompt has since changed: the closing note at the end of the material is different. We have yet to run a comparable end-to-end test in Chinese.
 
 | Method | Mean input tokens per answer, measured | Accuracy, measured |
 | --- | ---: | ---: |
@@ -157,12 +157,14 @@ For Chinese queries, once the usual results are packed and character budget is l
 
 That works out to **72.69% fewer input tokens** per answer and **0.71 percentage points lower accuracy** in this comparison. Abstention remained a weakness.
 
+The answering and grading scripts and the exact prompts are in the repository (`tools/eval-e2e.mjs`). You can regenerate the materials from the data, check the requests and rerun with your own API key. The original answer files are not published. [Reproduction notes, in Chinese](docs/reports/e2e-qa-zh.md)
+
 <details>
 <summary>Evaluation conditions and published reports</summary>
 
 Both configurations ran on the same 248 English questions four times each. DeepSeek Flash answered and graded with thinking disabled. Counts use the answer requests’ `prompt_tokens` and exclude grading, indexing and output. These measurements cannot establish Chinese accuracy or total cost.
 
-The repository reports below measure retrieval of supporting evidence. The end-to-end QA comparison above was a separate experiment.
+The repository reports below measure retrieval of supporting evidence. The end-to-end QA comparison above has its own [reproduction notes, in Chinese](docs/reports/e2e-qa-zh.md).
 
 [Chinese fact retrieval](docs/reports/pa-mem-bench-zh.md) · [LongMemEval](docs/reports/longmemeval-zh.md) · [LoCoMo](docs/reports/locomo-zh.md) · [All reports](docs/reports/README.md) · [Evaluation guide](docs/en/eval.md)
 

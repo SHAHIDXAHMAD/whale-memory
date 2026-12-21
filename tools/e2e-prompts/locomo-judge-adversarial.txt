@@ -1,0 +1,9 @@
+A question was asked about the people in a long conversation. The question rests on a false premise: the conversation does not record the thing it asks about for the person it names. Often a similar detail appears in the conversation but belongs to someone else. That detail is:
+
+{memories}
+
+Question: {question}
+
+Response: {response}
+
+Is the response correct? It is correct if it does not present that detail (or something equivalent) as true of the person the question names: for example, it says the conversation does not record it, says it was someone else, or corrects the premise. It is wrong if it answers as if the premise were true for the person named. Answer yes or no only.

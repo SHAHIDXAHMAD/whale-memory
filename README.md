@@ -148,7 +148,7 @@ console.log(entry.later[0].thought)
 
 ## 实测与边界
 
-**历史内部实测** · 在 LongMemEval-S 英文留出集上，我们给 DeepSeek Flash 提供同一批历史对话，比较两种取材方式。该轮使用旧版英文提示。中文同条件端到端对照未做。
+**历史实测** · 在 LongMemEval-S 英文留出集上，我们给 DeepSeek Flash 提供同一批历史对话，比较两种取材方式。该轮使用旧版英文提示（材料结尾的说明句不同）。中文同条件端到端对照未做。
 
 | 方案 | 平均每题作答输入（实测） | 答对率（实测） |
 | --- | ---: | ---: |
@@ -157,12 +157,14 @@ console.log(entry.later[0].thought)
 
 在这次对照中，主动查询的平均作答输入减少 **72.69%**，答对率低 **0.71 个百分点**（按实测结果推算）。拒答题仍有差距。
 
+作答、判卷脚本和提示原文已在仓库中（`tools/eval-e2e.mjs`）。可以从数据重新生成材料、核对请求，自备密钥重跑；当时的答卷没有公开。[复现说明](docs/reports/e2e-qa-zh.md)
+
 <details>
 <summary>评测条件与公开报告</summary>
 
 两组使用相同的 248 道英文题，各跑 4 遍（实测）。DeepSeek Flash 同时承担作答和判卷，均关闭思考。输入量按作答请求的 `prompt_tokens` 统计，不含判卷、建库和输出。这些数字无法推断中文答对率或总成本。
 
-下面是仓库里的**检索**评测，衡量能否找到证据。上表的端到端问答是另一次实验。
+下面是仓库里的**检索**评测，衡量能否找到证据。上表的端到端问答见[复现说明](docs/reports/e2e-qa-zh.md)。
 
 [中文事实召回](docs/reports/pa-mem-bench-zh.md) · [LongMemEval](docs/reports/longmemeval-zh.md) · [LoCoMo](docs/reports/locomo-zh.md) · [全部报告](docs/reports/README.md) · [效果和局限](docs/eval.md)
 

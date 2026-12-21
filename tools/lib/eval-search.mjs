@@ -31,9 +31,14 @@ function projectRow(row) {
   }
 }
 
-// 评测库只装一段对话，可见性判断全放行；asOf 不设，跟 searchMemory 的默认一样
+// 评测库只装一段对话，可见性判断全放行；asOf 不设，跟 searchMemory 的默认一样。
+// searchInputRows 是交给检索核心的行（端到端评测 tools/lib/e2e-materials.mjs 也用它渲染材料）
+export function searchInputRows(memoryDir) {
+  return sourcedVisibleRows(memoryDir, { asOf: null, backend: 'file', allows: () => true, keep: eligible }).map(projectRow)
+}
+
 export function searchRank(memoryDir, query) {
-  const rows = sourcedVisibleRows(memoryDir, { asOf: null, backend: 'file', allows: () => true, keep: eligible }).map(projectRow)
+  const rows = searchInputRows(memoryDir)
   return { rows, rank: rankAll(rows, query) }
 }
 

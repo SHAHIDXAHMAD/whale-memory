@@ -11,3 +11,6 @@ tests/fixtures/zh-invariance-baseline.json text eol=lf
 
 # 评测写库的默认夹具：测试按字节比对，CRLF 检出会让 Windows 上红
 tests/fixtures/eval-store-default-*.jsonl.txt text eol=lf
+
+# 端到端问答评测的提示原文：工具按 sha256 核对，CRLF 检出会对不上
+tools/e2e-prompts/*.txt text eol=lf

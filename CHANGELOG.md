@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Added — 端到端问答评测工具 `tools/eval-e2e.mjs`
+
+- README「实测与边界」的问答数字、0.44.0 的 LoCoMo 第 5 类数字，所用的作答、判卷脚本和提示原文进了仓库（`tools/eval-e2e.mjs`，提示在 `tools/e2e-prompts/`，按 sha256 核对）。子命令 `materials`、`run`（含 `--dry-run`、断点续跑）、`verify`、`score`；接口地址、密钥、模型从环境变量读。生成的材料跟当时冻结的逐字节相同（主动查询那臂从头建库时只差经历 id 的随机后缀），用当时的答卷重算出同样的数，说明见 [docs/reports/e2e-qa-zh.md](docs/reports/e2e-qa-zh.md)。只改评测工具和文档，不影响 npm 包。
+
 ### Documentation
 
 - LongMemEval 会话级召回报告加上 `search`（`memory_search` 实际用的排序），并把全集、开发集、留出集分开列：它的英文配置是在开发集上选的，好不好以留出集为准。代价照实写在报告里。渲染器多一个可选的分组对照块，从两份分组结果 JSON 生成，并核对它们与全集同一份数据、题数相加正好是全集。
