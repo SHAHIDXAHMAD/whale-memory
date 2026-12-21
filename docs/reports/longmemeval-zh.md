@@ -38,7 +38,7 @@
 | 留出集（holdout） | `search` | 212 | 0.8774 | 0.9340 | 0.8979 | 0.9105 |
 <!-- /generated:split -->
 
-留出集上，`search` 只有 recall_all@5 高于 `bm25`；recall_all@10 与 `bm25` 打平；ndcg_any@5 和 ndcg_any@10 略低于 `bm25`。分组结果在 [longmemeval-s-dev-results.json](longmemeval-s-dev-results.json) 和 [longmemeval-s-holdout-results.json](longmemeval-s-holdout-results.json)，用文末 S 集的复现命令改成 `--rankers bm25,search`，再分别加 `--split dev`、`--split holdout` 得到；渲染器会核对两组与全集是同一份数据、题数相加正好是全集。
+留出集上，`search` 只有 recall_all@5 高于 `bm25`；recall_all@10 与 `bm25` 打平；ndcg_any@5 和 ndcg_any@10 略低于 `bm25`。分组结果在 [longmemeval-s-dev-results.json](longmemeval-s-dev-results.json) 和 [longmemeval-s-holdout-results.json](longmemeval-s-holdout-results.json)，用文末 S 集的复现命令，把排序换成 `bm25,search`，再分别加 `--split dev`、`--split holdout` 得到；渲染器会核对两组与全集是同一份数据、题数相加正好是全集。
 
 用 `search` 的代价：
 
