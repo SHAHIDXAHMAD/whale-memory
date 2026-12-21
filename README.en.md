@@ -176,7 +176,7 @@ The repository reports below measure retrieval of supporting evidence. The end-t
 
 ## Development progress and open problems
 
-What we are trying to prove, how far each claim has got, and which problems nobody is working on yet are all public in the [roadmap](ROADMAP.en.md). Negative results are listed too. To take one on, open an issue and start.
+What we are trying to prove, how far each claim has got, and which problems nobody is working on yet are all public in the [roadmap](ROADMAP.en.md). Negative results are listed too. To take one on, comment on its issue and start.
 
 Open now: colloquial Chinese queries · a Chinese end-to-end comparison · a Chinese benchmark with real timestamps · questions that should be declined · a rebuildable index beyond 100,000 records · whether a real model resumes desk work the next day · looking inside a model at how memories push choices
 
