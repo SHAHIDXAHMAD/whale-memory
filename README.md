@@ -174,6 +174,12 @@ console.log(entry.later[0].thought)
 - **封存与删除**　封存可逆。全量读取需要显式传入 `{ includeSealed: true, reason: '用途' }`。数据以 JSONL 为准，存在 SQLite 库且封存历史分叉时会拒绝读取。永久擦除是单独的操作。
 - **相似旧事**　字面检索可能混淆人物、计划和已经发生的事。可加[本机模型核对](docs/local-recall-zh.md)。[常见问题](docs/pitfalls.md) · [规模上限](docs/limits.md)
 
+## 开发进程与开放问题
+
+我们正在证明什么、证到了哪一步、哪些问题还没人做，都公开在 [ROADMAP](ROADMAP.md)。负结果也写在里面。想接哪一条，开个 issue 说一声就可以开始。
+
+现在开放的：中文口语问句召回 · 中文端到端对照 · 时间真实的中文评测集 · 该拒答的题 · 十万条以上的可重建索引 · 书桌跨日续作 · 从模型内部看「记忆推动选择」
+
 ## 深入了解
 
 - [当时与后来的数据结构图](docs/assets/then-later.png) · [宿主与记忆库的分工](docs/host-boundary-zh.md)

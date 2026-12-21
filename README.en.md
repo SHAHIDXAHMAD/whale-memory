@@ -174,6 +174,12 @@ The repository reports below measure retrieval of supporting evidence. The end-t
 - **Sealing**　Sealing is reversible. Reading everything requires `{ includeSealed: true, reason: 'purpose' }`. JSONL is authoritative. If an SQLite store is present and the two sealing histories disagree, reads fail. Permanent erasure is a separate operation.
 - **Similar events**　Literal retrieval can confuse people, plans and completed actions. A [local model](docs/en/connect.md) can help check the evidence. [Pitfalls](docs/en/pitfalls.md) · [Limits](docs/en/limits.md)
 
+## Development progress and open problems
+
+What we are trying to prove, how far each claim has got, and which problems nobody is working on yet are all public in the [roadmap](ROADMAP.en.md). Negative results are listed too. To take one on, open an issue and start.
+
+Open now: colloquial Chinese queries · a Chinese end-to-end comparison · a Chinese benchmark with real timestamps · questions that should be declined · a rebuildable index beyond 100,000 records · whether a real model resumes desk work the next day · looking inside a model at how memories push choices
+
 ## Explore the project
 
 - [Original and later thoughts, illustrated in Chinese](docs/assets/then-later.png) · [Host responsibilities](docs/host-boundary-zh.md)

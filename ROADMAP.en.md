@@ -1,0 +1,111 @@
+# Development progress and open problems
+
+> [中文](ROADMAP.md) · English (this page)
+
+whale-memory is trying to show that an AI can have experiences of its own and, looking back, still see how it changed.
+
+This page makes three things public: what we are trying to prove, how far each claim has got, and which problems nobody is working on yet. Every number is measured, with the source linked. Anything not done is marked as not done. Most linked reports are in Chinese.
+
+**To take one on:** open an issue with the item number in the title (for example "O1: colloquial Chinese queries") and say how you plan to test it. You don't need to wait for a reply before starting. If you will change code, read the [contributing guide](CONTRIBUTING.md) first.
+
+**Rules for evidence** (we follow them too):
+
+1. Write down the criterion and the data you will run before you look at results. If the criterion changes, the round is void and starts again.
+2. A held-out set is evaluated once. Tune only on development data.
+3. Use only fictional material or public datasets whose licence allows it. Datasets stay out of this repository; only code, aggregate results and input-file hashes go in. Do not commit real chat logs.
+4. A result that fails to show anything is still a result, and still welcome.
+5. If an evaluation pays for model calls, post the estimated cost in the issue first.
+
+## 1. In progress
+
+We are working on these, and help is welcome.
+
+### P1　Do Chinese "later records" do more harm than good?
+
+- **Question**: Since 0.45.0, Chinese `memory_search` attaches up to two records to each result group that are "later than this group and linked to it" (`items[].after`). If an attached record is about something else, does it mislead the model?
+- **Where it stands**: By our manual classification, most attached records are not about the same thing as their group. The best filtering rule we found on development data got worse on two unseen question sets, so we did not adopt it.
+- **How to test**: Measure end to end before changing any rule. The same Chinese questions are answered twice, with attachments on and with attachments off, and the accuracies are compared. The criterion, set before running, is that accuracy with attachments on is at most 3 percentage points lower. The tool is `tools/eval-e2e.mjs`.
+- **Status**: Criterion fixed, not yet run. The measurement plan will be published under `docs/reports/` before the run, together with the classification of attached records.
+
+### P2　Do past events written into memory push unrelated choices?
+
+- **Question**: A companion AI's memories reach the model only as text in today's context. Does the choice of which past events to show, and how they are written, change an unrelated decision it makes today?
+- **Where it stands**: One model, one fictional character, choices only.
+  - Writing three unrelated past failures as "the record you wrote yesterday" raised the rate of choosing the easy option from 0.34 to 0.54 (difference +0.20, 95% interval 0.055 to 0.354).
+  - A single line, "you feel somewhat frustrated", pushed about as much: +0.20.
+  - Adding a later note to the failures, "it turned out the cause was not me", reduced the push by 0.14 (95% interval 0.049 to 0.232).
+  - The evidence is weak: 4 memory sets and 11 scenarios, and dropping one set at a time brings the lower bound close to 0. None of this shows that the model "has emotions".
+- **How to test**: The preregistration for the next round (paper version) is final. It uses new scenarios and several models.
+- **Status**: The preregistration will be published before the run. The report, scripts and raw results of these three rounds will be published in [companion-affect-lab](https://github.com/firefly1office/companion-affect-lab) once they are tidied. Until then, treat the numbers above as our own claim.
+
+## 2. Open problems
+
+Nobody is working on these. Take one on directly.
+
+### O1　Colloquial Chinese queries: find the answer, and dare to say there is none
+
+- **Current state**: On the four frozen held-out sets of the Chinese fact-recall evaluation ([report](docs/reports/pa-mem-bench-zh.md), Chinese), the two rankers with an anti-fabrication gate do this:
+  - `literal` declines correctly 0.99 of the time, but recall (recall_any@5) is only 0.10;
+  - `hybrid` declines correctly 0.95 of the time, but recall is only 0.28;
+  - `bm25` reaches 0.88 recall, but never declines.
+
+  In spot checks we saw filler words such as 来着 ("again?") and 哪天 ("which day") treated as content, and 每个月 and 每月 (two ways of saying "every month") failing to match, so the gate returned nothing.
+- **Goal**: A ranker that does well on both recall and declining on the same held-out sets.
+- **Start here**: `tools/eval-pa-mem-bench.mjs`. Say which data you use for development. Evaluate on the held-out sets once.
+
+### O2　A Chinese end-to-end comparison
+
+- **Current state**: The end-to-end numbers in the README are English only. A Chinese comparison under the same conditions has not been done.
+- **Blocked on**: A Chinese benchmark with raw multi-turn conversations and real timestamps (see O3). The tool, `tools/eval-e2e.mjs`, is already in the repository.
+
+### O3　A Chinese long-conversation benchmark with real timestamps
+
+- **Current state**: In some of the Chinese data we have used, most facts carry the same timestamp, so anything about order in time cannot be measured on it. LongMemEval-CN has no chat logs, so session recall cannot be measured on it.
+- **Goal**: Fictional or suitably licensed Chinese multi-turn conversations with real timestamps, changes of mind, and questions that should be declined. Keep the dataset in your own repository; only the adapter comes here.
+
+### O4　Questions that should be declined
+
+- **Current state**: On the 15 abstention questions of the English end-to-end comparison, active search averaged 12.25 correct and BM25 with the top 10 sessions averaged 13.75 (4 runs each; [reproduction notes](docs/reports/e2e-qa-zh.md), Chinese). With this few questions, the gap is not yet stable.
+- **Goal**: First find out whether the missed questions got too little material or material that misled the model, then propose a fix. Show the fix on held-out data.
+
+### O5　Beyond 100,000 records: a rebuildable side index
+
+- **Current state**: Every recall scans everything. Under 10,000 records a recall takes under a hundred milliseconds; at 100,000 this implementation is no longer suitable ([limits](docs/en/limits.md)). The library deliberately has no built-in index.
+- **Goal**: A host-side example under `examples/` that builds an index (full-text or vector) as records are written and can rebuild it from the original records after it is deleted. Anything that is in the index but not in the records counts as a bug.
+
+### O6　The desk: does a real model come back to its work the next day?
+
+- **Current state**: whale-desk 0.2.x is accepted with synthetic identities, fictional works and a synthetic model. There is no evidence yet that a real model resumes work on its own the next day ([package notes](packages/desk/README.en.md)). The one-click setup package has not been tested on a real Mac.
+- **Goal**: A cross-day experiment with a fictional character and a real model. On day one it leaves a piece of work unfinished; on day two it gets some free time. Does it come back, and how? Doing nothing is a legitimate outcome and must not be counted as failure.
+
+### O7　Looking inside a model at how memories push choices
+
+- **Current state**: P2 only sees the model's output. Anthropic's 2026 paper *Emotion Concepts and their Function in a Large Language Model* (arXiv:2604.07729) found representations of emotion concepts inside a model and showed that they influence behaviour.
+- **Goal**: Either or both of:
+  - reproduce P2 on other models;
+  - read internal activations in an open model to see whether past events written into the context activate such representations, and what changes when a reappraisal is added.
+
+## 3. Shown so far
+
+All of these can be reproduced.
+
+| Claim | Measured on | Source |
+| --- | --- | --- |
+| English end to end: compared with BM25 taking the top 10 full sessions, active search used 72.69% less answering input, with accuracy 0.71 points lower | 248 questions, 4 runs each | [Reproduction notes](docs/reports/e2e-qa-zh.md) (Chinese) |
+| LoCoMo category 5 (questions to decline), end to end: 82.2% → 93.5%; categories 1–4 unchanged | 208 questions; 223 questions | [Reproduction notes](docs/reports/e2e-qa-zh.md) (Chinese) |
+| LongMemEval held-out session recall: recall_all@5 is 0.877 for `search` and 0.859 for `bm25`; tied at @10 | 212 questions | [Report](docs/reports/longmemeval-zh.md) (Chinese) |
+| Reading as of a date does not show notes written after that date; sealed records are skipped by default; imagined content is never treated as having happened | Tests | [Lighthouse test](tests/autobiographical-demo.test.mjs) · [Read rules](docs/contract-v1-zh.md) (Chinese) |
+| (Research) State values computed by the host change the order in which past events are put in front of the model | 40/40 groups | [companion-affect-lab](https://github.com/firefly1office/companion-affect-lab) |
+
+## 4. Dead ends
+
+We have tried these; save yourself the trip.
+
+- **Writing a mood into the prompt to change how it talks**: A mood block in the prompt had no measurable effect on everyday tone (inconclusive). The rounds that added safety knowledge or laid out evidence for both sides were either voided or had an unresolved confound. Only one thing held: explicit instructions derived from mood change how long it talks. See the [evidence ledger](https://github.com/firefly1office/companion-affect-lab/blob/main/docs/evidence-ledger.md) item by item. Note that all of these measured expression; when choices are measured, a single line does push them (P2).
+- **Hard rules to filter mislinked attachments**: The best rule on development data got worse on two new question sets (P1).
+- **Looking for improvements on a near-perfect dataset**: A dataset whose baseline is already close to perfect cannot show an improvement. Before opening a sealed held-out set, check that the baseline leaves room.
+
+## 5. Not here
+
+- Jingjing's private records, changes to the host on her side, and her replies are not here. The lessons about method are public: [ask before building](docs/consent-before-building-zh.md) and [never speak to her as her owner](docs/no-impersonation-zh.md) (both Chinese).
+- Sealed held-out sets are mentioned only to say they exist; their questions and answers are not published.
