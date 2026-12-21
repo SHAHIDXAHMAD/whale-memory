@@ -4,6 +4,8 @@
 
 这个项目关心的是：一个角色能不能拥有自己的经历，并且回头看的时候，还能看见自己怎么变的。
 
+第一次参与，可以从标着 [good first issue](https://github.com/firefly1office/whale-memory/labels/good%20first%20issue) 的问题开始；想做大一点的，看 [ROADMAP](ROADMAP.md) 里的开放问题。
+
 欢迎的贡献：
 
 - 缺陷报告，尤其是数据读不回来、跨会话看到不该看的东西
@@ -82,6 +84,7 @@ node tools/privacy-canary.mjs
 
 Short version:
 
+- First time here? Start with an issue labelled [good first issue](https://github.com/firefly1office/whale-memory/labels/good%20first%20issue). For bigger problems, see the open problems in the [roadmap](ROADMAP.en.md).
 - Contributions welcome: bug reports (especially lost records or cross-chat leaks), integration examples, tests, docs, translations.
 - Do **not** submit real chat logs, personal data, real session ids, local absolute paths, API keys, or cookies.
 - Node.js 20+ (CI runs 20 and 22); no dependencies. Run `node --test tests/` and `node tools/privacy-canary.mjs` before opening a PR.
