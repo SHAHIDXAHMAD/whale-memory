@@ -248,7 +248,7 @@ for (const tool of buildTools({ mem: '', data: '', owner: true, imagined: true, 
 const SCRIPT_OPS = new Set([
   'admin.mjs', 'backup.mjs', 'bench-growth.mjs', 'bench-recall.mjs', 'bench-scale.mjs', 'bench-storage.mjs',
   'contract-baseline.mjs', 'daily-backup.mjs', 'development-recall-fixture.mjs', 'doctor.mjs', 'eval-candidates.mjs',
-  'eval-cue.mjs', 'eval-dual-recall.mjs', 'eval-local-recall.mjs', 'eval-locomo.mjs', 'eval-longmemeval.mjs',
+  'eval-cue.mjs', 'eval-dual-recall.mjs', 'eval-e2e.mjs', 'eval-local-recall.mjs', 'eval-locomo.mjs', 'eval-longmemeval.mjs',
   'eval-pa-mem-bench.mjs', 'eval-recall-acceptance.mjs', 'eval-recall.mjs', 'eval-v2.mjs', 'fabrication-watch.mjs',
   'fake-memory-probe.mjs', 'gen-eval-v2.mjs', 'her-own-time.mjs', 'her-self-facts.mjs', 'metrics.mjs',
   'migrate-drill.mjs', 'migrate-later-events.mjs', 'migrate-recall-events.mjs', 'migrate-storage.mjs',
