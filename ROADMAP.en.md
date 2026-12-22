@@ -18,14 +18,29 @@ This page makes three things public: what we are trying to prove, how far each c
 
 ## 1. In progress
 
-We are working on these, and help is welcome.
+P1 has been measured and its result is below. P2 is still in progress, and help is welcome.
 
 ### P1　Do Chinese "later records" do more harm than good?
 
 - **Question**: Since 0.45.0, Chinese `memory_search` attaches up to two records to each result group that are "later than this group and linked to it" (`items[].after`). If an attached record is about something else, does it mislead the model?
-- **Where it stands**: By our manual classification, most attached records are not about the same thing as their group. The best filtering rule we found on development data got worse on two unseen question sets, so we did not adopt it.
-- **How to test**: Measure end to end before changing any rule. The same Chinese questions are answered twice, with attachments on and with attachments off, and the accuracies are compared. The criterion, set before running, is that accuracy with attachments on is at most 3 percentage points lower. The tool is `tools/eval-e2e.mjs`.
-- **Status**: Criterion fixed, not yet run. The measurement plan will be published under `docs/reports/` before the run, together with the classification of attached records.
+- **Where it stands**: Measured, and the answer is **inconclusive**. We did not find harm, but for questions that should not trigger recall we could not show that any harm stays within 3 percentage points.
+- **How we measured**: 955 Chinese questions, each answered twice with attachments on and twice with attachments off, then scored; 8 questions were dropped because their scoring output could not be parsed. The criterion was fixed before the run and applied per question type: harm counts as "at most 3 points" only if the lower end of the 95% interval of the score difference is above −3 percentage points.
+- **Results** (measured 2026-12-21; only questions that actually received attachments, small talk excluded):
+
+  | Question type | Questions | Off → on | Difference (points, 95% interval) | Harm at most 3 points? |
+  | --- | ---: | --- | --- | --- |
+  | How things are now | 98 | 0.747 → 0.885 | +13.8 (7.7 to 20.3) | Yes |
+  | General | 411 | 0.853 → 0.869 | +1.7 (0.6 to 2.8) | Yes |
+  | Should not recall (not in the records, or general knowledge) | 151 | 0.957 → 0.937 | −2.0 (−4.6 to 0.3) | Not shown |
+  | How things were then | 27 | 0.741 → 0.796 | +5.6 (−3.8 to 17.3) | Too few to judge |
+
+- **Limits**:
+  - The same model (DeepSeek Flash) wrote the answers and scored them.
+  - In two of the three question sets, most records carry placeholder timestamps, so "later than this group" often only means later in the file. Only one set, with 80 questions, has real timestamps.
+  - Two of the sets are held-out sets that had already been used twice (to confirm the current rule and to check filtering rules). Rule 2 above says a held-out set is evaluated once; we did not keep to it here.
+- **What gets attached**: By our manual classification (one person, not double-checked), most attached records are not about the same thing as their group. The best filtering rule on development data got worse on two sets that were not used to tune it, so we did not adopt it.
+- **Status**: Closed for now as inconclusive; attachments stay on. The measurement plan, the classification and the full results are not in `docs/reports/` yet. Until they are, treat the numbers above as our own claim.
+- **Correction (2026-12-22)**: This page first said "not yet run" and promised to publish the plan before the run. That was wrong: the run had already finished. The criterion was fixed before the run, but not published before it. The tool was also wrong: we used a separate Chinese script, not `tools/eval-e2e.mjs`.
 
 ### P2　Do past events written into memory push unrelated choices?
 
@@ -109,7 +124,7 @@ All of these can be reproduced.
 We have tried these; save yourself the trip.
 
 - **Writing a mood into the prompt to change how it talks**: A mood block in the prompt had no measurable effect on everyday tone (inconclusive). The rounds that added safety knowledge or laid out evidence for both sides were either voided or had an unresolved confound. Only one thing held: explicit instructions derived from mood change how long it talks. See the [evidence ledger](https://github.com/firefly1office/companion-affect-lab/blob/main/docs/evidence-ledger.md) item by item. Note that all of these measured expression; when choices are measured, a single line does push them (P2).
-- **Hard rules to filter mislinked attachments**: The best rule on development data got worse on two new question sets (P1).
+- **Hard rules to filter mislinked attachments**: The best rule on development data got worse on two sets that were not used to tune it (P1).
 - **Looking for improvements on a near-perfect dataset**: A dataset whose baseline is already close to perfect cannot show an improvement. Before opening a sealed held-out set, check that the baseline leaves room.
 
 ## 5. Not here
