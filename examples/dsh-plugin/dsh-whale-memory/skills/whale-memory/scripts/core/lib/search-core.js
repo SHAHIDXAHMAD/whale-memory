@@ -4,6 +4,7 @@ import { hasLatinLetters, scanLatinTokens } from './latin-tokens.js'
 import {
   FUNCTION_CHARS, bm25Scores, buildIndex, indexTokensOf, legacyTokenSpans, legacyTokensOf, skipEnglishRankingToken, tokensOf, variantsOf
 } from './search-tokens.js'
+import { fitCount, indentFollowing } from './stored-lines.js'
 
 const TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(Z|[+-]\d{2}:\d{2})$/
 const ASCII = /^[a-z]+$/
@@ -422,13 +423,17 @@ function groupHeader(group, rankNumber, lang) {
   return lang === 'en' ? `[Rank ${rankNumber} | ${interval}]` : `【第 ${rankNumber} 相关｜${interval}】`
 }
 
+// 记录原文可能带换行。库自己写的行（一组的头、一条记录的头、字段名、首尾说明）顶格或者缩两格，
+// 原文从第二行起一律缩四格：读的模型看缩进就知道哪些是记录里的话，冒充不出另外一条记录。结构化结果 items 里仍是原文。
+const STORED = '    '
+
 function recordText(record, lang) {
   const when = displayTime(parseTime(record.when), lang)
   const tag = record.via ? `｜${LATER_LABEL[record.via]}` : ''
   const lines = [lang === 'en' ? `- ${when} (${record.id})` : `- ${when}（${record.id}${tag}）`]
   for (const field of record.fields) {
     const label = labelFor(field, lang, record.speaker) + (record.truncated ? (lang === 'en' ? ' (excerpt)' : '（节选）') : '')
-    lines.push(lang === 'en' ? `  ${label}: ${field.text}` : `  ${label}：${field.text}`)
+    lines.push(`  ${label}${lang === 'en' ? ': ' : '：'}${indentFollowing(field.text, STORED)}`)
   }
   return lines.join('\n')
 }
@@ -876,7 +881,7 @@ export function searchRows(rows, query, options = {}) {
       budget.put(candidate.index, record, { type: 'excerpt', field: empty })
       const remaining = maxChars - budget.length()
       const chars = [...body.text]
-      const length = Math.min(remaining, chars.length)
+      const length = fitCount(chars, STORED.length, remaining)
       if (length < 200) {
         budget.drop(candidate.index, record)
         return false
@@ -899,10 +904,22 @@ export function searchRows(rows, query, options = {}) {
       if (!found) continue
       budget.put(candidate.index, record, { type: 'window', field: { ...found.field, text: '' } })
       const remaining = maxChars - budget.length()
-      const field = makeWindow(new Set(rank.keys), remaining, found)
-      if (field && fits()) {
-        budget.put(candidate.index, record, { type: 'window', field })
-        if (fits()) continue
+      const place = width => {
+        const field = makeWindow(new Set(rank.keys), width, found)
+        if (field) budget.put(candidate.index, record, { type: 'window', field })
+        return Boolean(field) && fits()
+      }
+      if (fits()) {
+        if (place(remaining)) continue
+        // 窗口里有换行时，缩进也占地方。窄的窗口总是宽的窗口的一段，所以能二分找最宽的那个，从刚好装下命中的词起
+        const { field: { text }, anchor } = found, hit = utf16ToCodePoint(text, anchor.end) - utf16ToCodePoint(text, anchor.start)
+        let low = hit - 1
+        for (let high = remaining - 1; low < high;) {
+          const width = Math.ceil((low + high) / 2)
+          if (place(width)) low = width
+          else high = width - 1
+        }
+        if (low >= hit && place(low)) continue
       }
       budget.drop(candidate.index, record)
     }

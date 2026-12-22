@@ -184,7 +184,8 @@ function createServer(session) {
       result = { ok: false, code: 'invalid', error: String(error?.message ?? error) }
     }
     return ok(id, {
-      content: [{ type: 'text', text: JSON.stringify(result, null, 1) }],
+      // JSON.stringify leaves U+0085, U+2028 and U+2029 as they are, and a title containing one would start a new line
+      content: [{ type: 'text', text: JSON.stringify(result, null, 1).replace(/[\u0085\u2028\u2029]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')) }],
       structuredContent: result,
       isError: result && result.ok === false,
     })

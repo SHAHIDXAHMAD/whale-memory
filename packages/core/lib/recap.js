@@ -3,6 +3,7 @@
 // 不调模型、不下结论、不替她归纳；她封存了的不列。要不要写回想、从哪几件事想到的，由她定
 import { loadAll } from './self-experience.js'
 import { parseAsOf, dayOf } from './as-of.js'
+import { joinLines } from './stored-lines.js'
 
 const snippet = (s, n = 40) => { const c = [...String(s || '')]; return c.length > n ? c.slice(0, n).join('') + '…' : c.join('') }
 
@@ -75,5 +76,5 @@ export function renderRecap(rc) {
     for (const x of rc.stillOpen) lines.push('- 「' + x.unfinished + '」（' + x.id + '）')
   }
   lines.push('（这些是记录，不是结论。想写一条回想，就用 write --kind 回想 --refs 带上你想到的那几条 id；不想写也可以。）')
-  return lines.join('\n')
+  return joinLines(lines)
 }

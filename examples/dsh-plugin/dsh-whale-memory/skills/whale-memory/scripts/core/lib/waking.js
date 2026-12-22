@@ -5,6 +5,7 @@ import * as exp from './self-experience.js'
 import { assertSealReadable } from './visibility.js'
 import { isPrivateScope } from './scope-key.js'
 import { withConsistentRead } from './consistent-read.js'
+import { joinLines } from './stored-lines.js'
 
 function readJsonl(file) {
   try {
@@ -84,7 +85,7 @@ export function buildWakingBlock(dataDir, chatKey, { now = new Date(), allowGrou
       const unfinished = rows.filter((r) => r.unfinished && !(r.state && (r.state.choice === 'done' || r.state.choice === 'shelved'))).slice(-2)
       for (const r of unfinished) lines.push(W.unfinished + String(r.unfinished).slice(0, 50))
       lines.push(W.tail)
-      return lines.join('\n')
+      return joinLines(lines)
     })
   } catch (error) {
     if (strict) throw error

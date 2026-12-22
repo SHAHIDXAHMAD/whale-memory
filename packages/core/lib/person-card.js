@@ -16,7 +16,7 @@
 
 /** 全角/半角里能伪造卡片结构的符号，从名字里去掉。 */
 const BIDI = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
-const NAME_BREAKERS = /[：:，,。.；;、｜|「」『』“”"'\n\r\t\u2028\u2029]/g;
+const NAME_BREAKERS = /[：:，,。.；;、｜|「」『』“”"'\t\n\r\v\f\u001c-\u001e\u0085\u2028\u2029]/g;
 
 import { humanTime } from './time-sense.js';
 import { baseChatKey, isGroupScope, isPrivateScope } from './scope-key.js';
@@ -96,7 +96,7 @@ function daysBetween(from, to) {
 /** 例句里不能出现会截断外层的引号；同时去掉换行。 */
 function cleanSample(value) {
   return String(value || '')
-    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
     .replace(BIDI, '')
     .replace(/\u2028|\u2029/g, ' ')
     .replace(/[「」『』]/g, '')      // 只去会截断外层的引号，正文标点保留

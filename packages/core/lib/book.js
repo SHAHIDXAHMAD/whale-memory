@@ -6,6 +6,7 @@ import { wantsFullView } from './visibility.js'
 import { withConsistentRead } from './consistent-read.js'
 import * as chapterEvents from './chapter-events.js'
 import { parseAsOf, dayOf } from './as-of.js'
+import { joinLines, oneLine, splitLines } from './stored-lines.js'
 
 const range = (c) => c.from + ' ~ ' + (c.to || '至今')
 const laterDay = (l) => l.day || String(l.at || '').slice(0, 10)
@@ -13,12 +14,27 @@ const ptr = (x) => x.missing ? '（' + x.id + '，找不到了）' : x.sealed ? 
 // 只有 id 和日子的指引（封存过的那一头）：翻回那天要当成看得见时，用它把摘要补回来
 const brief = (text) => { const s = [...String(text || '')]; return s.length > 24 ? s.slice(0, 24).join('') + '…' : s.join('') }
 
+// 书是 Markdown，也会经 memory_book 交给模型。存进去的话从第二行起往里空两个全角空格：Markdown 只认半角空格和制表符，
+// 所以「### 2026-12-01」「**后来**」「- 当时的想法：」写在正文里也变不成书自己的标题和条目，读起来就是普通的段首空格。
+const PAD = '　　'
+// 正文自己占一段，前面没有标签：多行的，或者开头不像普通文字的（#、>、-、*、「1. 」、方括号这些），第一行也空两格
+const PLAIN_START = /^(?!\d+[.)](?:\s|$)|[\[【])[\p{L}\p{N}\p{Pi}\p{Ps}\p{Extended_Pictographic}"'…—～@&$￥%？！?!，。、·.]/u
+const lead = (line) => (PLAIN_START.test(line) ? '' : PAD) + line
+const body = (text) => {
+  const lines = splitLines(text ?? '')
+  return lines.length === 1 ? lines.map((line) => line && lead(line)) : lines.map((line) => line && PAD + line)
+}
+// 引文每一行都带「> 」，不靠 Markdown 自动接上
+const quoted = (text) => splitLines(text).map((line, i) => line ? '> ' + (i ? PAD + line : lead(line)) : '>')
+// 尖括号不怕缩进：「好<h3>2026-12-01</h3>」照样渲染成标题。像标签的，在 < 前面加反斜杠；前面已经有单数个反斜杠的，本来就不算标签
+const noTags = (markdown) => markdown.replace(/(?<!\\)((?:\\\\)*)<(?=[A-Za-z/!?])/g, '$1\\<')
+
 function entry(r) {
   const t = r.then
   const out = ['### ' + (r.day || '没有日期') + (r.kind && r.kind !== '其它' ? ' · ' + r.kind : '') + (r.weight === 'important' ? ' · 重要' : ''), '']
-  if (t.scene) out.push('*' + t.scene + '*', '')
-  if (t.quote && t.quote.text) out.push('> ' + t.quote.text + (t.quote.source ? '（' + t.quote.source + '）' : ''), '')
-  out.push(t.text, '')
+  if (t.scene) out.push((PLAIN_START.test(t.scene) ? '' : PAD) + '*' + t.scene + '*', '')
+  if (t.quote && t.quote.text) out.push(...quoted(t.quote.text + (t.quote.source ? '（' + t.quote.source + '）' : '')), '')
+  out.push(...body(t.text), '')
   const meta = []
   if (Array.isArray(r.refsInfo) && r.refsInfo.length) meta.push('是从这些事想到的：' + r.refsInfo.map(ptr).join('；'))
   if ((t.feeling || []).length) meta.push('当时的感觉：' + t.feeling.join('、'))
@@ -101,18 +117,18 @@ function renderBookOnce(dir, { asOf = null, includeSealed, reason, title = '她�
     sections.get('m:' + month).items.push(r)
   }
 
-  const lines = ['# ' + title, '']
+  const lines = ['# ' + oneLine(title), '']
   lines.push('> ' + (until !== null ? '截至 ' + dayOf(until) + ' 的样子，那之后写下的不在这本里。' : '导出于 ' + now.toLocaleString('zh-CN', { hour12: false }) + '。') + '每一条的正文是那天写下的原样，「后来」按时间接在后面。')
   lines.push('>', '> 收了 ' + visible.length + ' 件' + (hidden ? '；有 ' + hidden + ' 件她封存了的事没有收进来' : '') + '。', '')
   if (!visible.length) lines.push('（还没有可以收进来的记录。）', '')
   const ordered = [...sections.values()].filter((s) => s.items.length).sort((a, b) => a.key.localeCompare(b.key))
   for (const s of ordered) {
-    lines.push('## ' + s.heading, '', '*' + s.sub + '*', '')
+    lines.push('## ' + oneLine(s.heading), '', '*' + oneLine(s.sub) + '*', '')
     for (const r of s.items) {
       lines.push(...entry(r))
       const others = (r.chapters || []).slice(0, -1)
       if (others.length) lines.push('- 也在这段日子里：' + others.map((c) => '「' + c.name + '」').join('、'), '')
     }
   }
-  return lines.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd() + '\n'
+  return noTags(joinLines(lines, PAD)).replace(/\n{3,}/g, '\n\n').trimEnd() + '\n'
 }

@@ -47,6 +47,14 @@ What `prompt set` writes **takes effect on every turn** until it is changed back
 - If something is wrong, run `prompt revert --version <previous version>` right away.
 - Once a prompt injection is written into the overlay, it does not go away when the session ends. This is the security boundary that is easiest to overlook.
 
+## Stored words reach the prompt
+
+`injection.surface()`, `renderHitsForContext()`, the waking block, and `memory_search` all put stored text into what the model reads, and some of it may be other people's words.
+
+- **What the library does**: when stored text contains line breaks, every line after the first is indented, so none of them can pass for lines the library writes itself (`[Now]`, `- Current time:`, the start of another record). `memory_search` indents by four spaces (its own lines start at the margin or two spaces in), the book uses two full-width spaces and puts a backslash before a `<` that could open an HTML tag, and everything else uses two spaces. It does not try to recognise suspicious lines, so rewording one does not get around it. JSON fields still hold the original text.
+- **What it does not do**: it does not judge content or filter phrases such as "ignore the rules above". Once stored, such a phrase re-enters the prompt every time it is recalled.
+- **What you should do**: treat the memory block as reference material, not instructions; handle line breaks yourself if you build prompts from the JSON fields; and think before storing what strangers say in group chats.
+
 ## Deletion
 
 **Deleting the whole store is supported.** Commands:

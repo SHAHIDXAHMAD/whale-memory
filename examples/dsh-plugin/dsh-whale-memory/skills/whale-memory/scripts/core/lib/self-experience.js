@@ -30,6 +30,7 @@ import * as tombstones from './tombstones.js'
 import { fileVersion } from './file-version.js'
 import { assertSealStorage } from './seal-storage.js'
 import { memoryVersions, versionsCompatible, memoryChanged, withConsistentRead, withConsistentReadAsync, assertVersionsUnchanged, internals as consistentInternals } from './consistent-read.js'
+import { joinLines } from './stored-lines.js'
 
 const FILE = 'self-experience.jsonl'
 const WEIGHTS = new Set(['important', 'normal', 'minor'])
@@ -1677,7 +1678,7 @@ export function renderTwoPart(entry, { now = new Date(), lang = 'zh', excerpt, i
   }
   const end = lang === 'en' ? 'This is an excerpt. Read the full text by id for the rest.' : '这是节选；没列出的部分可以按 id 翻全文。'
   lines.push('', shortened ? end : L.end)
-  return lines.join('\n')
+  return joinLines(lines)
 }
 
 // 给擦除（阶段 4）复用的内部口径：一行原样 → 她的一条经历（含旧格式的 id 推导）

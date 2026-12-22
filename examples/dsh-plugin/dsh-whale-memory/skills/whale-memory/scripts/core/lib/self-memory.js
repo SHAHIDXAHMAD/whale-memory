@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { loadAll } from './self-experience.js'
 import { queryTerms, requiredOverlap, matchedTerms, contentUnits, coverage, MIN_COVER } from './query-match.js'
+import { joinLines } from './stored-lines.js'
 
 function readJsonl(file) {
   try {
@@ -66,6 +67,6 @@ export function renderBlock(items, { title = '【我的记忆（我自己的，�
     const when = String(r.at || '').slice(5, 10)
     lines.push('- ' + (when ? when + ' ' : '') + String(r.text).slice(0, 70) + (r.thought ? '（当时想：' + String(r.thought).slice(0, 40) + '）' : ''))
   }
-  const out = lines.join('\n')
+  const out = joinLines(lines)
   return out.length <= maxChars ? out : out.slice(0, maxChars - 1) + '…'
 }

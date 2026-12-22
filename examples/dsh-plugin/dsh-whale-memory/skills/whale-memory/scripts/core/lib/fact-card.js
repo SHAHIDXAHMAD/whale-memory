@@ -8,12 +8,14 @@
  * 纯函数，无 IO。
  */
 
+import { oneLine } from './stored-lines.js';
+
 /** 值里不能带这些：它们说明后面接的是从句，不是名字。 */
 const STOP_VALUE = /^(?:什么|啥|这个|那个|一下|这些|那些|他|她|它|我|你)$/;
 
 function clean(value) {
   return String(value || '')
-    .replace(/[\u0000-\u001f\u007f\u200b-\u200f\ufeff]/g, '')
+    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\ufeff]/g, '')
     .replace(/^[「『"'\s]+/, '')
     .replace(/[」』"'\s]+$/, '')
     .replace(/[，。；、,.;!?！？].*$/, '')
@@ -122,5 +124,5 @@ export function renderFact(f) {
     relation: '关系'
   }[f.kind] || f.kind;
   const who = f.subject ? `${f.subject}` : '他';
-  return `${who}的${label}：${f.value}`;
+  return oneLine(`${who}的${label}：${f.value}`);
 }

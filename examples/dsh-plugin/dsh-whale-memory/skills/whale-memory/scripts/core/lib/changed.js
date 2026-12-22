@@ -6,6 +6,7 @@
 // 纯读取，不改任何文件。
 import { loadAll } from './self-experience.js'
 import { wantsFullView, sealedSwitch, dropMarked } from './visibility.js'
+import { joinLines } from './stored-lines.js'
 
 const DAY = 24 * 3600 * 1000
 
@@ -73,9 +74,9 @@ export function renderChanged(items, { lang = 'zh', includeSealed } = {}) {
   if (!list.length) return ''
   if (lang === 'en') {
     const lines = list.map((x) => `- ${x.daysAgo === 0 ? 'today' : x.daysAgo + ' days ago'}: you thought ${JSON.stringify(x.then)}, later ${JSON.stringify(x.now)}`)
-    return ['【Things you changed your mind about】', ...lines, '（These are your own notes, not something the user said.）'].join('\n')
+    return joinLines(['【Things you changed your mind about】', ...lines, '（These are your own notes, not something the user said.）'])
   }
   const ago = (n) => (n <= 0 ? '今天' : `${n} 天前`)
   const lines = list.map((x) => `- ${ago(x.daysAgo)}：你当时想「${x.then}」，后来想「${x.now}」`)
-  return ['【你改过主意的事】', ...lines, '（这是你自己写下的，不是用户说的。）'].join('\n')
+  return joinLines(['【你改过主意的事】', ...lines, '（这是你自己写下的，不是用户说的。）'])
 }

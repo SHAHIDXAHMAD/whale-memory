@@ -42,6 +42,7 @@ import * as imagined from '../lib/imagined.js'
 import { carriesImagined, NOT_AN_EXPERIENCE } from '../lib/imagined-mark.js'
 import { parseAsOf } from '../lib/as-of.js'
 import { writeFailure } from '../lib/write-receipt.js'
+import { jsonText } from '../lib/stored-lines.js'
 import { searchError, searchMemory } from '../lib/memory-search.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -522,7 +523,7 @@ export function createServer(cfg) {
       const tool = byName.get(params?.name)
       if (!tool) return err(id, -32602, 'No such tool: ' + params?.name + '（没有这个工具：' + params?.name + '）')
       const args = params.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments) ? params.arguments : {}
-      const pack = (res) => ok(id, { content: [{ type: 'text', text: JSON.stringify(res, null, 1) }], structuredContent: res, isError: res && res.ok === false })
+      const pack = (res) => ok(id, { content: [{ type: 'text', text: jsonText(res, 1) }], structuredContent: res, isError: res && res.ok === false })
       const key = () => tool.name + '\n' + stableJson(args)
       const withHint = (message, count) => message + (message ? ' ' : '') + '（同样的调用已经连续失败 ' + count + ' 次：换个参数，或者停下来别原样重试。This exact call has failed ' + count + ' times in a row: change the arguments or stop retrying.）'
       const success = res => {

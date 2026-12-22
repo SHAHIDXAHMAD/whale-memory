@@ -2,6 +2,7 @@ import { readLayers } from './memory-layers.js'
 import { recallDual } from './dual-recall.js'
 import { isPrivateKey } from './waking.js'
 import { withConsistentReadAsync } from './consistent-read.js'
+import { joinLines } from './stored-lines.js'
 
 const DAY = 86400000
 
@@ -43,7 +44,7 @@ export function createActiveMemory(dir, { chatKey, allows, port, embed, now = Da
         working: '我先前记下的未完事项', episodic: '相关经历的原文', reflective: '我记录过的想法或感受',
         then: '我当时记下的想法或感受', later: '我后来记下的想法或感受'
       }
-      const result = { block: labels[item.layer] + '：' + item.passage.text, id: item.id, source: item.passage.source,
+      const result = { block: joinLines([labels[item.layer] + '：' + item.passage.text]), id: item.id, source: item.passage.source,
         layer: item.layer, reason: item.layer === 'working' ? 'open-item' : 'related-passage' }
       return { result, item, seen: visibleSeen, time }
     }, { retry: trigger === 'wake' })

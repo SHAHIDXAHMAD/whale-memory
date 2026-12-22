@@ -32,6 +32,7 @@ import { NOT_AN_EXPERIENCE } from './core/lib/imagined-mark.js'
 import { parseAsOf } from './core/lib/as-of.js'
 import { changedSince } from './core/lib/changed.js'
 import { writeFailure } from './core/lib/write-receipt.js'
+import { jsonText } from './core/lib/stored-lines.js'
 
 const WEIGHTS = new Set(['important', 'normal', 'minor'])
 
@@ -60,7 +61,7 @@ function weightArg() {
   return w
 }
 
-function out(obj) { console.log(JSON.stringify(obj, null, 2)) }
+function out(obj) { console.log(jsonText(obj, 2)) }
 
 // 打包与恢复的实现在核心库 archive.js（备份工具、恢复检查也用同一份）
 function doExport(outArg, memDir = MEM_DIR) { return archive.exportArchive(memDir, outArg) }

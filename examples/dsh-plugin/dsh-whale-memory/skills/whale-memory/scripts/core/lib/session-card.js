@@ -38,7 +38,7 @@ const clipTail = (text, limit) => {
   }
   return '…' + out
 }
-const oneLine = (text) => String(text || '').replace(/\s+/g, ' ').trim()
+const oneLine = (text) => String(text || '').replace(/[\s\u001c-\u001e\u0085]+/g, ' ').trim()
 
 /**
  * 生成开局短卡。默认返回空串（默认关）。

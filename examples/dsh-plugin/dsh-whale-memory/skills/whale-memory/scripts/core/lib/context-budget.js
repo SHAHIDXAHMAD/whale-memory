@@ -1,5 +1,6 @@
 import { renderTwoPart } from './self-experience.js'
 import { dropMarked, sealedSwitch } from './visibility.js'
+import { oneLine } from './stored-lines.js'
 
 export function renderHitsForContext(hits, { query = '', budgetChars, excerptChars = 1200, lang = 'zh', now = null, includeSealed = false } = {}) {
   if (sealedSwitch(includeSealed)) throw new Error('includeSealed is unavailable in context')
@@ -8,7 +9,7 @@ export function renderHitsForContext(hits, { query = '', budgetChars, excerptCha
   let text = ''
   const included = [], omitted = []
   for (const hit of dropMarked(hits)) {
-    const prefix = (text ? '\n\n' : '') + '[id: ' + hit.id + ']\n'
+    const prefix = (text ? '\n\n' : '') + '[id: ' + oneLine(hit.id) + ']\n'
     const room = budgetChars - text.length
     const view = size => prefix + renderTwoPart(hit, { lang, now, excerpt: { query, maxChars: size } })
     // At a field's full length its excerpt label disappears. Search each monotone interval separately.
