@@ -20,6 +20,10 @@
 
 - README「实测与边界」的问答数字、0.44.0 的 LoCoMo 第 5 类数字：按当时的作答、判卷脚本整理成工具进了仓库（`tools/eval-e2e.mjs`），提示原文在 `tools/e2e-prompts/`，按 sha256 核对。子命令 `materials`、`run`（含 `--dry-run`、断点续跑）、`verify`、`score`；接口地址、密钥、模型从环境变量读，真跑必须给单价，花费上限默认 3 美元，不认识的开关直接报错。用当时冻结的材料，作答、判卷请求跟当时的答卷逐条相同；从头建库时，主动查询那臂的材料只差经历 id 的随机后缀，作答请求因此跟当时不同。用当时的答卷重算出同样的数，说明见 [docs/reports/e2e-qa-zh.md](docs/reports/e2e-qa-zh.md)。只改评测工具和文档，不影响 npm 包。
 
+### Added — 能登记到官方 MCP 目录
+
+- `whale-memory-mcp` 的 `package.json` 加了 `mcpName`，仓库里加了登记文件 `packages/mcp/server.json`（不进 npm 包）。两处的名字和版本由测试钉在一起。还没有提交登记。
+
 ### Documentation
 
 - 新增 `ROADMAP.md` 和 `ROADMAP.en.md`：公开正在证明的问题、证到哪一步、开放给别人接的问题、已经证明和走不通的路（负结果也写）。README 中英文都加了入口。

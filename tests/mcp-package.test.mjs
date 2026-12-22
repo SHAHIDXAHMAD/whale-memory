@@ -34,6 +34,16 @@ test('版本和 core 锁在一起：包版本、依赖版本都等于 core 的�
   assert.ok(!binText.includes(String.fromCharCode(13)), '入口文件不许有回车符：shebang 带回车在 macOS / Linux 上跑不起来（.gitattributes 钉了 LF）')
 })
 
+test('官方 MCP 目录的登记文件：名字和 mcpName 一样，版本跟着包走，不进 npm 包', () => {
+  const entry = JSON.parse(fs.readFileSync(path.join(mcpDir, 'server.json'), 'utf8'))
+  assert.equal(entry.name, mcpPkg.mcpName, '目录靠 mcpName 核对这个包是不是我们的')
+  assert.match(entry.name, /^io\.github\.firefly1office\//)
+  assert.equal(entry.version, mcpPkg.version); assert.equal(entry.packages.length, 1)
+  assert.equal(entry.packages[0].identifier, mcpPkg.name); assert.equal(entry.packages[0].version, mcpPkg.version)
+  assert.ok(entry.description.length <= 100, '目录里的简介最多 100 字符')
+  assert.ok(!mcpPkg.files.includes('server.json'))
+})
+
 test('发布流程：core-v* tag 同时发 whale-memory-mcp', () => {
   const wf = fs.readFileSync(path.join(root, '.github/workflows/publish.yml'), 'utf8')
   assert.match(wf, /- name: whale-memory-mcp\s+dir: packages\/mcp\s+prefix: core-v/)

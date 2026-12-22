@@ -1,0 +1,40 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.firefly1office/whale-memory",
+  "title": "whale-memory",
+  "description": "Autobiographical memory for AI characters: what happened then, and what she thinks later.",
+  "repository": {
+    "url": "https://github.com/firefly1office/whale-memory",
+    "source": "github",
+    "subfolder": "packages/mcp"
+  },
+  "version": "0.45.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "whale-memory-mcp",
+      "version": "0.45.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "WHALE_DATA_DIR",
+          "description": "Data directory. Defaults to ~/.whale-memory/data.",
+          "isRequired": false,
+          "format": "filepath"
+        },
+        {
+          "name": "WHALE_LANG",
+          "description": "Language of the text shown to the model: zh or en. Follows the system locale by default.",
+          "isRequired": false,
+          "format": "string",
+          "choices": [
+            "zh",
+            "en"
+          ]
+        }
+      ]
+    }
+  ]
+}
