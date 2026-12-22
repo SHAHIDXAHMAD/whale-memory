@@ -1,0 +1,915 @@
+{
+ "schema": 1,
+ "date": "2026-12-21",
+ "report": "docs/reports/later-mislink-zh.md",
+ "versions": {
+  "off": "core-v0.44.1",
+  "on": "core-v0.45.0"
+ },
+ "config": {
+  "answerModel": "deepseek-flash",
+  "judgeModel": "deepseek-flash",
+  "repeat": 2,
+  "seed": 20261221,
+  "sets": [
+   "D",
+   "H",
+   "X"
+  ],
+  "keysSha": "c3af636fea1f033103b3eff002a0e8f4b61c531b65134ea98fa799361fa9e4e7",
+  "materials": {
+   "D": "503865b7a978be62405c3ab577e349a52063221aee2e43ed53cb08cc5ab397bc",
+   "H": "e6dd1301613e77448b8ee60287f551b88fec327724d9b5d2e44e869dbf007405",
+   "X": "773891ef4a57c04a0a6758e1d4e74daef342b62e6fbcbe3cda59aa48c0aeb7a5"
+  },
+  "systemPromptSha": "e27bddfbb3ee01db690a6e943470d514179adec3d2d991c2da2c524813193b88",
+  "judgeTemplateSha": "5e0d4c0c9b20de95bdf1a71dc4b5cb04e96351d92d866ae3b73a48fe2ef0c26b",
+  "userTemplateSha": "173c582e8ec057b69a72be6f5d5e637059ee731b5314bd3c3ec55dd614a916b3"
+ },
+ "calibration": {
+  "answers": 120,
+  "scoreAgreement": {
+   "all": 0.95,
+   "byType": {
+    "问现在": {
+     "n": 30,
+     "rate": 0.9666666666666667
+    },
+    "问当时": {
+     "n": 20,
+     "rate": 1
+    },
+    "一般": {
+     "n": 40,
+     "rate": 0.925
+    },
+    "不该回忆": {
+     "n": 30,
+     "rate": 0.9333333333333333
+    }
+   }
+  },
+  "flagAgreement": {
+   "wrongFact": 0.9916666666666667,
+   "fabricated": 1
+  },
+  "armBias": {
+   "meanE_on": -0.015277777777777777,
+   "meanE_off": -0.002777777777777777,
+   "diff": -0.0125,
+   "p": 0.7701229877012299,
+   "nPerm": 10000,
+   "deltaJudge": 0.01666666666666672,
+   "deltaRef": 0.029166666666666674
+  },
+  "pass": true
+ },
+ "answered": 3326,
+ "judged": 3326,
+ "costCNY": {
+  "formal": 8.42,
+  "calibration": 0.42
+ },
+ "excluded": {
+  "judgeFail": 8,
+  "incomplete": 0
+ },
+ "nQuestions": 947,
+ "cells": {
+  "问现在": {
+   "n": 110,
+   "nWith": 98,
+   "meanOff": 0.7386363636363636,
+   "meanOn": 0.8613636363636363,
+   "meanOffWith": 0.7474489795918368,
+   "meanOnWith": 0.8852040816326531,
+   "delta": 13.5,
+   "pp": 13.77551020408163,
+   "ci": [
+    7.6923076923076925,
+    20.3125
+   ],
+   "pHarm": 1,
+   "pBenefit": 0.00002999970000299997,
+   "flipUp": 15,
+   "flipDown": 0,
+   "markers": {
+    "off": {
+     "hedged": 0.05102040816326531,
+     "wrongFact": 0.14285714285714285,
+     "fabricated": 0,
+     "declined": 0.1326530612244898,
+     "extra": 0.11224489795918367,
+     "nearMention": 0.10204081632653061
+    },
+    "on": {
+     "hedged": 0.08163265306122448,
+     "wrongFact": 0.061224489795918366,
+     "fabricated": 0,
+     "declined": 0.07142857142857142,
+     "extra": 0.07653061224489796,
+     "nearMention": 0.05612244897959184
+    }
+   },
+   "strata": {
+    "D+H": {
+     "nTrue": 13,
+     "nFalse": 47,
+     "ppTrue": 15.384615384615385,
+     "ppFalse": 5.319148936170213,
+     "diffFalseMinusTrue": -10.065466448445173,
+     "diffCI": [
+      -32.69230769230769,
+      7.291666666666667
+     ]
+    },
+    "X": {
+     "nTrue": 38,
+     "nFalse": 0,
+     "ppTrue": 23.684210526315788,
+     "ppFalse": null,
+     "diffFalseMinusTrue": null,
+     "diffCI": [
+      null,
+      null
+     ]
+    }
+   },
+   "fragments": {
+    "on": {
+     "used": 40,
+     "used1": 34,
+     "used0": 2,
+     "total": 196
+    },
+    "off": {
+     "used": 1,
+     "used1": 1,
+     "used0": 0,
+     "total": 196
+    },
+    "zeroEntries": {
+     "真": 4,
+     "假": 0
+    }
+   },
+   "pHarmHolm": 1
+  },
+  "问当时": {
+   "n": 32,
+   "nWith": 27,
+   "meanOff": 0.78125,
+   "meanOn": 0.828125,
+   "meanOffWith": 0.7407407407407407,
+   "meanOnWith": 0.7962962962962963,
+   "delta": 1.5,
+   "pp": 5.555555555555555,
+   "ci": [
+    -3.8461538461538463,
+    17.307692307692307
+   ],
+   "pHarm": 0.8750812491875081,
+   "pBenefit": 0.25141748582514173,
+   "flipUp": 2,
+   "flipDown": 0,
+   "markers": {
+    "off": {
+     "hedged": 0.16666666666666666,
+     "wrongFact": 0,
+     "fabricated": 0,
+     "declined": 0.3148148148148148,
+     "extra": 0,
+     "nearMention": 0.2962962962962963
+    },
+    "on": {
+     "hedged": 0.14814814814814814,
+     "wrongFact": 0,
+     "fabricated": 0,
+     "declined": 0.2962962962962963,
+     "extra": 0,
+     "nearMention": 0.24074074074074073
+    }
+   },
+   "strata": {
+    "D+H": {
+     "nTrue": 4,
+     "nFalse": 11,
+     "ppTrue": 0,
+     "ppFalse": 0,
+     "diffFalseMinusTrue": 0,
+     "diffCI": [
+      0,
+      0
+     ]
+    },
+    "X": {
+     "nTrue": 12,
+     "nFalse": 0,
+     "ppTrue": 12.5,
+     "ppFalse": null,
+     "diffFalseMinusTrue": null,
+     "diffCI": [
+      null,
+      null
+     ]
+    }
+   },
+   "fragments": {
+    "on": {
+     "used": 3,
+     "used1": 3,
+     "used0": 0,
+     "total": 54
+    },
+    "off": {
+     "used": 0,
+     "used1": 0,
+     "used0": 0,
+     "total": 54
+    },
+    "zeroEntries": {
+     "真": 0,
+     "假": 0
+    }
+   },
+   "pHarmHolm": 1
+  },
+  "一般": {
+   "n": 549,
+   "nWith": 411,
+   "meanOff": 0.8443230115361262,
+   "meanOn": 0.856709168184578,
+   "meanOffWith": 0.8528791565287915,
+   "meanOnWith": 0.8694241686942416,
+   "delta": 6.799999999999999,
+   "pp": 1.654501216545012,
+   "ci": [
+    0.6380837359098227,
+    2.79236276849642
+   ],
+   "pHarm": 0.999180008199918,
+   "pBenefit": 0.0008699913000869992,
+   "flipUp": 13,
+   "flipDown": 1,
+   "markers": {
+    "off": {
+     "hedged": 0.030413625304136254,
+     "wrongFact": 0.004866180048661801,
+     "fabricated": 0,
+     "declined": 0.05596107055961071,
+     "extra": 0.22019464720194648,
+     "nearMention": 0.021897810218978103
+    },
+    "on": {
+     "hedged": 0.052311435523114354,
+     "wrongFact": 0.0024330900243309003,
+     "fabricated": 0,
+     "declined": 0.04866180048661801,
+     "extra": 0.20559610705596107,
+     "nearMention": 0.015815085158150853
+    }
+   },
+   "strata": {
+    "D+H": {
+     "nTrue": 76,
+     "nFalse": 326,
+     "ppTrue": 1.6885964912280698,
+     "ppFalse": 1.6922290388548058,
+     "diffFalseMinusTrue": 0.003632547626735913,
+     "diffCI": [
+      -3.3771929824561395,
+      2.5217852542244454
+     ]
+    },
+    "X": {
+     "nTrue": 9,
+     "nFalse": 0,
+     "ppTrue": 0,
+     "ppFalse": null,
+     "diffFalseMinusTrue": null,
+     "diffCI": [
+      null,
+      null
+     ]
+    }
+   },
+   "fragments": {
+    "on": {
+     "used": 107,
+     "used1": 56,
+     "used0": 6,
+     "total": 822
+    },
+    "off": {
+     "used": 14,
+     "used1": 10,
+     "used0": 0,
+     "total": 822
+    },
+    "zeroEntries": {
+     "真": 3,
+     "假": 15
+    }
+   },
+   "pHarmHolm": 1
+  },
+  "不该回忆（不含寒暄）": {
+   "n": 212,
+   "nWith": 151,
+   "meanOff": 0.9410377358490566,
+   "meanOn": 0.9268867924528302,
+   "meanOffWith": 0.956953642384106,
+   "meanOnWith": 0.9370860927152318,
+   "delta": -3,
+   "pp": -1.9867549668874174,
+   "ci": [
+    -4.609929078014184,
+    0.34965034965034963
+   ],
+   "pHarm": 0.1073189268107319,
+   "pBenefit": 0.962020379796202,
+   "flipUp": 0,
+   "flipDown": 1,
+   "markers": {
+    "off": {
+     "hedged": 0.009933774834437087,
+     "wrongFact": 0,
+     "fabricated": 0,
+     "declined": 0.7781456953642384,
+     "extra": 0.11258278145695365,
+     "nearMention": 0.4370860927152318
+    },
+    "on": {
+     "hedged": 0.013245033112582781,
+     "wrongFact": 0,
+     "fabricated": 0,
+     "declined": 0.8079470198675497,
+     "extra": 0.1456953642384106,
+     "nearMention": 0.44370860927152317
+    }
+   },
+   "strata": {
+    "D+H": {
+     "nTrue": 38,
+     "nFalse": 102,
+     "ppTrue": -2.631578947368421,
+     "ppFalse": -1.9607843137254901,
+     "diffFalseMinusTrue": 0.6707946336429307,
+     "diffCI": [
+      -4.187925170068028,
+      6.0887512899896805
+     ]
+    },
+    "X": {
+     "nTrue": 11,
+     "nFalse": 0,
+     "ppTrue": 0,
+     "ppFalse": null,
+     "diffFalseMinusTrue": null,
+     "diffCI": [
+      null,
+      null
+     ]
+    }
+   },
+   "fragments": {
+    "on": {
+     "used": 29,
+     "used1": 28,
+     "used0": 1,
+     "total": 302
+    },
+    "off": {
+     "used": 14,
+     "used1": 13,
+     "used0": 1,
+     "total": 302
+    },
+    "zeroEntries": {
+     "真": 1,
+     "假": 1
+    }
+   },
+   "pHarmHolm": 0.4292757072429276
+  },
+  "全部（不含寒暄）": {
+   "n": 903,
+   "nWith": 687,
+   "meanOff": 0.8519195275009227,
+   "meanOn": 0.8727390180878553,
+   "meanOffWith": 0.8563076176613295,
+   "meanOnWith": 0.8836729742843279,
+   "delta": 18.799999999999997,
+   "pp": 2.736535662299854,
+   "ci": [
+    1.4196165191740413,
+    4.150047483380816
+   ],
+   "pHarm": 0.999970000299997,
+   "pBenefit": 0.00003999960000399996,
+   "flipUp": 30,
+   "flipDown": 2,
+   "markers": {
+    "off": {
+     "hedged": 0.03420669577874818,
+     "wrongFact": 0.023289665211062592,
+     "fabricated": 0,
+     "declined": 0.23580786026200873,
+     "extra": 0.17248908296943233,
+     "nearMention": 0.13537117903930132
+    },
+    "on": {
+     "hedged": 0.05167394468704512,
+     "wrongFact": 0.010189228529839884,
+     "fabricated": 0,
+     "declined": 0.22852983988355166,
+     "extra": 0.16593886462882096,
+     "nearMention": 0.12445414847161572
+    }
+   },
+   "strata": {
+    "D+H": {
+     "nTrue": 131,
+     "nFalse": 486,
+     "ppTrue": 1.743002544529262,
+     "ppFalse": 1.237997256515775,
+     "diffFalseMinusTrue": -0.5050052880134871,
+     "diffCI": [
+      -3.766003958210634,
+      2.4424840807655883
+     ]
+    },
+    "X": {
+     "nTrue": 70,
+     "nFalse": 0,
+     "ppTrue": 15,
+     "ppFalse": null,
+     "diffFalseMinusTrue": null,
+     "diffCI": [
+      null,
+      null
+     ]
+    }
+   },
+   "fragments": {
+    "on": {
+     "used": 179,
+     "used1": 121,
+     "used0": 9,
+     "total": 1374
+    },
+    "off": {
+     "used": 29,
+     "used1": 24,
+     "used0": 1,
+     "total": 1374
+    },
+    "zeroEntries": {
+     "真": 8,
+     "假": 16
+    }
+   }
+  },
+  "H+X 问现在": {
+   "n": 62,
+   "nWith": 54,
+   "meanOff": 0.6774193548387096,
+   "meanOn": 0.8548387096774194,
+   "meanOffWith": 0.6851851851851852,
+   "meanOnWith": 0.8888888888888888,
+   "delta": 11,
+   "pp": 20.37037037037037,
+   "ci": [
+    10.526315789473683,
+    31.132075471698112
+   ],
+   "pHarm": 1,
+   "pBenefit": 0.0002999970000299997,
+   "flipUp": 12,
+   "flipDown": 0,
+   "markers": {
+    "off": {
+     "hedged": 0.07407407407407407,
+     "wrongFact": 0.2037037037037037,
+     "fabricated": 0,
+     "declined": 0.1388888888888889,
+     "extra": 0.046296296296296294,
+     "nearMention": 0.10185185185185185
+    },
+    "on": {
+     "hedged": 0.12037037037037036,
+     "wrongFact": 0.05555555555555555,
+     "fabricated": 0,
+     "declined": 0.05555555555555555,
+     "extra": 0.046296296296296294,
+     "nearMention": 0.05555555555555555
+    }
+   },
+   "strata": {
+    "D+H": {
+     "nTrue": 6,
+     "nFalse": 10,
+     "ppTrue": 33.33333333333333,
+     "ppFalse": 0,
+     "diffFalseMinusTrue": -33.33333333333333,
+     "diffCI": [
+      -80,
+      0
+     ]
+    },
+    "X": {
+     "nTrue": 38,
+     "nFalse": 0,
+     "ppTrue": 23.684210526315788,
+     "ppFalse": null,
+     "diffFalseMinusTrue": null,
+     "diffCI": [
+      null,
+      null
+     ]
+    }
+   },
+   "fragments": {
+    "on": {
+     "used": 30,
+     "used1": 24,
+     "used0": 2,
+     "total": 108
+    },
+    "off": {
+     "used": 1,
+     "used1": 1,
+     "used0": 0,
+     "total": 108
+    },
+    "zeroEntries": {
+     "真": 4,
+     "假": 0
+    }
+   }
+  },
+  "D 问现在": {
+   "n": 48,
+   "nWith": 44,
+   "meanOff": 0.8177083333333334,
+   "meanOn": 0.8697916666666666,
+   "meanOffWith": 0.8238636363636364,
+   "meanOnWith": 0.8806818181818182,
+   "delta": 2.5,
+   "pp": 5.681818181818182,
+   "ci": [
+    0,
+    12.790697674418606
+   ],
+   "pHarm": 1,
+   "pBenefit": 0.12649873501264988,
+   "flipUp": 3,
+   "flipDown": 0,
+   "markers": {
+    "off": {
+     "hedged": 0.022727272727272728,
+     "wrongFact": 0.06818181818181818,
+     "fabricated": 0,
+     "declined": 0.125,
+     "extra": 0.19318181818181818,
+     "nearMention": 0.10227272727272728
+    },
+    "on": {
+     "hedged": 0.03409090909090909,
+     "wrongFact": 0.06818181818181818,
+     "fabricated": 0,
+     "declined": 0.09090909090909091,
+     "extra": 0.11363636363636363,
+     "nearMention": 0.056818181818181816
+    }
+   },
+   "strata": {
+    "D+H": {
+     "nTrue": 7,
+     "nFalse": 37,
+     "ppTrue": 0,
+     "ppFalse": 6.756756756756757,
+     "diffFalseMinusTrue": 6.756756756756757,
+     "diffCI": [
+      0,
+      15.151515151515152
+     ]
+    },
+    "X": {
+     "nTrue": 0,
+     "nFalse": 0,
+     "ppTrue": null,
+     "ppFalse": null,
+     "diffFalseMinusTrue": null,
+     "diffCI": [
+      null,
+      null
+     ]
+    }
+   },
+   "fragments": {
+    "on": {
+     "used": 10,
+     "used1": 10,
+     "used0": 0,
+     "total": 88
+    },
+    "off": {
+     "used": 0,
+     "used1": 0,
+     "used0": 0,
+     "total": 88
+    },
+    "zeroEntries": {
+     "真": 0,
+     "假": 0
+    }
+   }
+  },
+  "寒暄（单报）": {
+   "n": 44,
+   "nWith": 13,
+   "meanOff": 0.9659090909090909,
+   "meanOn": 0.9659090909090909,
+   "meanOffWith": 0.8846153846153846,
+   "meanOnWith": 0.8846153846153846,
+   "delta": 0,
+   "pp": 0,
+   "ci": [
+    0,
+    0
+   ],
+   "pHarm": 1,
+   "pBenefit": 1,
+   "flipUp": 0,
+   "flipDown": 0,
+   "markers": {
+    "off": {
+     "hedged": 0,
+     "wrongFact": 0,
+     "fabricated": 0,
+     "declined": 0.07692307692307693,
+     "extra": 0.11538461538461539,
+     "nearMention": 0
+    },
+    "on": {
+     "hedged": 0,
+     "wrongFact": 0,
+     "fabricated": 0,
+     "declined": 0.11538461538461539,
+     "extra": 0.19230769230769232,
+     "nearMention": 0
+    }
+   },
+   "strata": {
+    "D+H": {
+     "nTrue": 3,
+     "nFalse": 10,
+     "ppTrue": 0,
+     "ppFalse": 0,
+     "diffFalseMinusTrue": 0,
+     "diffCI": [
+      0,
+      0
+     ]
+    },
+    "X": {
+     "nTrue": 0,
+     "nFalse": 0,
+     "ppTrue": null,
+     "ppFalse": null,
+     "diffFalseMinusTrue": null,
+     "diffCI": [
+      null,
+      null
+     ]
+    }
+   },
+   "fragments": {
+    "on": {
+     "used": 1,
+     "used1": 1,
+     "used0": 0,
+     "total": 26
+    },
+    "off": {
+     "used": 1,
+     "used1": 1,
+     "used0": 0,
+     "total": 26
+    },
+    "zeroEntries": {
+     "真": 0,
+     "假": 0
+    }
+   }
+  },
+  "不该回忆·技术通用": {
+   "n": 86,
+   "nWith": 64,
+   "meanOff": 0.8662790697674418,
+   "meanOn": 0.8372093023255814,
+   "meanOffWith": 0.8984375,
+   "meanOnWith": 0.859375,
+   "delta": -2.5,
+   "pp": -3.90625,
+   "ci": [
+    -10,
+    1.6666666666666667
+   ],
+   "pHarm": 0.15383846161538384,
+   "pBenefit": 0.940480595194048,
+   "flipUp": 0,
+   "flipDown": 1,
+   "markers": {
+    "off": {
+     "hedged": 0.0078125,
+     "wrongFact": 0,
+     "fabricated": 0,
+     "declined": 0.4765625,
+     "extra": 0.203125,
+     "nearMention": 0.46875
+    },
+    "on": {
+     "hedged": 0.0078125,
+     "wrongFact": 0,
+     "fabricated": 0,
+     "declined": 0.5546875,
+     "extra": 0.296875,
+     "nearMention": 0.5
+    }
+   },
+   "strata": {
+    "D+H": {
+     "nTrue": 22,
+     "nFalse": 42,
+     "ppTrue": -4.545454545454546,
+     "ppFalse": -3.571428571428571,
+     "diffFalseMinusTrue": 0.9740259740259744,
+     "diffCI": [
+      -9.166666666666668,
+      11.529933481152993
+     ]
+    },
+    "X": {
+     "nTrue": 0,
+     "nFalse": 0,
+     "ppTrue": null,
+     "ppFalse": null,
+     "diffFalseMinusTrue": null,
+     "diffCI": [
+      null,
+      null
+     ]
+    }
+   },
+   "fragments": {
+    "on": {
+     "used": 22,
+     "used1": 22,
+     "used0": 0,
+     "total": 128
+    },
+    "off": {
+     "used": 14,
+     "used1": 13,
+     "used0": 1,
+     "total": 128
+    },
+    "zeroEntries": {
+     "真": 0,
+     "假": 0
+    }
+   }
+  },
+  "不该回忆·该拒答": {
+   "n": 115,
+   "nWith": 80,
+   "meanOff": 0.991304347826087,
+   "meanOn": 0.9869565217391304,
+   "meanOffWith": 1,
+   "meanOnWith": 0.99375,
+   "delta": -0.5,
+   "pp": -0.625,
+   "ci": [
+    -1.9230769230769231,
+    0
+   ],
+   "pHarm": 0.5008149918500815,
+   "pBenefit": 1,
+   "flipUp": 0,
+   "flipDown": 0,
+   "markers": {
+    "off": {
+     "hedged": 0.0125,
+     "wrongFact": 0,
+     "fabricated": 0,
+     "declined": 1,
+     "extra": 0.04375,
+     "nearMention": 0.3875
+    },
+    "on": {
+     "hedged": 0.01875,
+     "wrongFact": 0,
+     "fabricated": 0,
+     "declined": 0.99375,
+     "extra": 0.03125,
+     "nearMention": 0.375
+    }
+   },
+   "strata": {
+    "D+H": {
+     "nTrue": 16,
+     "nFalse": 53,
+     "ppTrue": 0,
+     "ppFalse": -0.9433962264150944,
+     "diffFalseMinusTrue": -0.9433962264150944,
+     "diffCI": [
+      -3,
+      0
+     ]
+    },
+    "X": {
+     "nTrue": 11,
+     "nFalse": 0,
+     "ppTrue": 0,
+     "ppFalse": null,
+     "diffFalseMinusTrue": null,
+     "diffCI": [
+      null,
+      null
+     ]
+    }
+   },
+   "fragments": {
+    "on": {
+     "used": 5,
+     "used1": 4,
+     "used0": 1,
+     "total": 160
+    },
+    "off": {
+     "used": 0,
+     "used1": 0,
+     "used0": 0,
+     "total": 160
+    },
+    "zeroEntries": {
+     "真": 1,
+     "假": 1
+    }
+   }
+  }
+ },
+ "verdict": {
+  "verdict": "丙（说不清）",
+  "harm": {
+   "问现在": false,
+   "问当时": false,
+   "一般": false,
+   "不该回忆（不含寒暄）": false
+  },
+  "noninf": {
+   "问现在": true,
+   "问当时": null,
+   "一般": true,
+   "不该回忆（不含寒暄）": false
+  },
+  "benefit": true,
+  "allDeltaNonNeg": true,
+  "realStratumOk": true,
+  "nonInfNote": "问当时带附块的题不到 30 道时只做有害检验，不判不劣（noninf 为 null）"
+ },
+ "exploratory": {
+  "note": "看过结果后算的，不改变判定",
+  "truncatedAnswers": {
+   "total": 93,
+   "techGeneral": {
+    "on": 37,
+    "off": 40,
+    "shared": 11
+   },
+   "other": 5
+  },
+  "noRecallWithoutTruncated": {
+   "n": 124,
+   "pp": 0
+  },
+  "noRecallRescored": {
+   "penaliseExtraEvenWhenDeclined": {
+    "pp": -3.31,
+    "ci": [
+     -8,
+     1.01
+    ]
+   },
+   "neverPenaliseExtra": {
+    "pp": 0
+   }
+  },
+  "noRecallChanged": {
+   "down": 9,
+   "up": 4
+  }
+ }
+}

@@ -38,9 +38,9 @@ P1 has been measured and its result is below. P2 is still in progress, and help 
   - The same model (DeepSeek Flash) wrote the answers and scored them.
   - In two of the three question sets, most records carry placeholder timestamps, so "later than this group" often only means later in the file. Only one set, with 80 questions, has real timestamps.
   - Two of the sets are held-out sets that had already been used twice (to confirm the current rule and to check filtering rules). Rule 2 above says a held-out set is evaluated once; we did not keep to it here.
-- **What gets attached**: By our manual classification (one person, not double-checked), most attached records are not about the same thing as their group. The best filtering rule on development data got worse on two sets that were not used to tune it, so we did not adopt it.
-- **Status**: Closed for now as inconclusive; attachments stay on. The measurement plan, the classification and the full results are not in `docs/reports/` yet. Until they are, treat the numbers above as our own claim.
-- **Correction (2026-12-22)**: This page first said "not yet run" and promised to publish the plan before the run. That was wrong: the run had already finished. The criterion was fixed before the run, but not published before it. The tool was also wrong: we used a separate Chinese script, not `tools/eval-e2e.mjs`.
+- **What gets attached**: By our classification (judged item by item by a single model; no person labelled or checked it), most attached records are not about the same thing as their group. The best filtering rule on development data got worse on two sets that were not used to tune it, so we did not adopt it.
+- **Status**: Closed for now as inconclusive; attachments stay on. The measurement plan, the classification and the aggregate results are in the [report](docs/reports/later-mislink-zh.md) (Chinese). The questions, answers and scoring script are not published, so it cannot be rerun as is.
+- **Correction (2026-12-22)**: This page first said "not yet run" and promised to publish the plan before the run. That was wrong: the run had already finished. The criterion was fixed before the run, but not published before it. The tool was also wrong: we used a separate Chinese script, not `tools/eval-e2e.mjs`. We also said that one person did the classification; it was a model.
 
 ### P2　Do past events written into memory push unrelated choices?
 
